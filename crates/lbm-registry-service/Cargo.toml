@@ -1,0 +1,25 @@
+[package]
+name = "lbm-registry-service"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "HTTP service for LBM semantic module registries: token auth, tenant isolation, quotas, audit and retention"
+
+[[bin]]
+name = "lbm-registry-server"
+path = "src/main.rs"
+
+[dependencies]
+lbm-core.workspace = true
+lbm-ir.workspace = true
+lbm-parser.workspace = true
+lbm-canonical.workspace = true
+lbm-hash.workspace = true
+lbm-verifier.workspace = true
+lbm-registry.workspace = true
+sha2.workspace = true
+hex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

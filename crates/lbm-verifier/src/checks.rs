@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use lbm_canonical::CanonicalModule;
-use lbm_capability::{grant_covers, is_mvp_operation};
+use lbm_capability::{grant_covers, is_supported_operation};
 use lbm_core::{ABI_VERSION, BlockId, DiagCode, Diagnostic, FunctionId, OpcodeId, ValueId};
 use lbm_effects::instruction_effect;
 use lbm_hash::{module_hash, schema_hash};
@@ -1187,7 +1187,7 @@ pub(crate) fn capability_checks(
                 ),
             ));
         }
-        if !is_mvp_operation(&grant.operation) {
+        if !is_supported_operation(&grant.operation) {
             diags.push(Diagnostic::new(
                 DiagCode::CapabilityNotAllowed,
                 format!(

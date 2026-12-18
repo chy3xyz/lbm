@@ -21,7 +21,7 @@ Effort figures are rough engineer-days (one engineer familiar with the code).
 | Area | State at snapshot |
 |------|-------------------|
 | Acceptance criteria | 26 rows in `LBM-0.1.md` §6: 23 MVP rows plus lifecycle (24, ADR-008), registry durability (25, ADR-009) and deterministic deadlines (26, ADR-010); security gate recorded in ADR-011 |
-| Tests | 223 passing, 0 failed (`cargo test --workspace`), green on stable and on MSRV Rust 1.85.0 |
+| Tests | 230 passing, 0 failed (`cargo test --workspace`), green on stable and on MSRV Rust 1.85.0 |
 | Quality gate | `./scripts/check.sh`: fmt, `clippy -D warnings`, workspace tests, 20k deterministic fuzz inputs; CI also runs rustdoc (`docs`) and benchmark regression (`bench`) jobs |
 | Pinned fixtures | 5 fixtures unchanged; pinned hashes in README |
 | Dependencies | `sha2` 0.10 (+ 0.11.0 pinned in `Cargo.lock` for the `ed25519-dalek` 3 chain), `serde`/`serde_json`, `thiserror`, `hex`, `ed25519-dalek` 3.0.0 (`curve25519-dalek` 5.1.0); no `unsafe` anywhere; `cargo audit` and `cargo deny check` clean |
@@ -55,8 +55,8 @@ Effort figures are rough engineer-days (one engineer familiar with the code).
 
 | ID | Work item | Notes | Effort | Status |
 |----|-----------|-------|--------|--------|
-| P2-1 | Registry as a service | HTTP/gRPC API, authentication/authorization, multi-tenancy, replication/HA, retention and GC, quotas | 15–25 | **Deferred** (ADR-022) |
-| P2-2 | Brokered capability expansion | Controlled `FILE_WRITE`, `NET_CONNECT`, `CLOCK_READ`, `CRYPTO_SIGN` hosts with sandboxing, per-resource limits and audit logs on each platform | 10–20 | **Deferred** (ADR-022) |
+| P2-1 | Registry as a service | HTTP/gRPC API, authentication/authorization, multi-tenancy, replication/HA, retention and GC, quotas | 15–25 | **Product-usable single node** (ADR-024): `lbm-registry-server` with bearer-token auth, three roles, tenant-isolated registries, per-tenant quotas, verification-history retention, append-only JSONL audit, health endpoint and fail-closed integrity checks; HTTP/1.1 over `std`, no new dependencies. Replication/HA, TLS and gRPC remain out of scope. |
+| P2-2 | Brokered capability expansion | Controlled `FILE_WRITE`, `NET_CONNECT`, `CLOCK_READ`, `CRYPTO_SIGN` hosts with sandboxing, per-resource limits and audit logs on each platform | 10–20 | **Product-usable opt-in hosts** (ADR-025): `lbm-capability-broker` with sandboxed create-only file writes, `host:port` network allowlist with timeouts and byte caps, logical/system clock, Ed25519 signing, quota limits and JSONL audit of accepted and denied calls; host policy grants still required, module format unchanged. |
 | P2-3 | Embedding and bindings | Python/JS/Go bindings, WASM component, installers (Homebrew formula, container image), HumanView web rendering | 10–15 | **Deferred** (ADR-022) |
 | P2-4 | Capability delegation chains | `delegation_policy` is opaque data; no delegation tokens or chain verification across modules/capsules | 8–12 | **Deferred** (ADR-022) |
 | P2-5 | Interop and standardisation | Conformance suite + golden vectors for third-party implementations, stable specification beyond Architecture Draft | 10–15 | **Deferred** (ADR-022) |
@@ -66,7 +66,9 @@ Effort figures are rough engineer-days (one engineer familiar with the code).
 
 * **M1 — Pilot ready**: P0-1 (done), P0-4, P0-2, P0-6 (Linux/macOS CI, fuzz targets, audit), P1-1, P1-3.
 * **M2 — Production ready**: all P0 items closed, including P0-5, P0-3 decision, P0-7 external review; plus P1-2, P1-4, P1-5, P1-6.
-* **M3 — Platform**: P2 items, starting with the registry service and bindings.
+* **M3 — Platform**: P2-1 single-node registry service and P2-2 brokered
+  capabilities delivered (ADR-024/025); remaining work is bindings,
+  delegation chains, interoperability and forward compatibility.
 
 ## Production-ready exit criteria
 

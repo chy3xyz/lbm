@@ -20,15 +20,38 @@ use sha2::{Digest, Sha256};
 /// verifier and by the reference broker.
 pub const MVP_OPERATIONS: [&str; 4] = ["FILE_READ", "HASH_COMPUTE", "MEMORY_ALLOC", "OUTPUT_EMIT"];
 
+/// Operations added by the opt-in brokered capability extension (ADR-025).
+/// These are *not* available by default: a host policy must explicitly grant
+/// them, and only a broker that implements the corresponding sandbox may be
+/// used as the `CapabilityHost`.
+pub const BROKER_OPERATIONS: [&str; 4] = ["FILE_WRITE", "NET_CONNECT", "CLOCK_READ", "CRYPTO_SIGN"];
+
 /// True when `operation` belongs to the 0.1 MVP capability vocabulary.
 pub fn is_mvp_operation(operation: &str) -> bool {
     MVP_OPERATIONS.contains(&operation)
+}
+
+/// True when `operation` is part of the brokered extension (ADR-025).
+pub fn is_broker_operation(operation: &str) -> bool {
+    BROKER_OPERATIONS.contains(&operation)
+}
+
+/// True when `operation` is in the verifier's supported vocabulary: the four
+/// MVP operations plus the four opt-in brokered extensions. Every other
+/// operation (including `NETWORK`, `PROCESS_SPAWN` and state mutation) remains
+/// unrepresentable in 0.1.
+pub fn is_supported_operation(operation: &str) -> bool {
+    is_mvp_operation(operation) || is_broker_operation(operation)
 }
 
 /// Effects a module must declare to call `operation`, or `None` if unknown.
 pub fn operation_effect(operation: &str) -> Option<EffectSet> {
     match operation {
         "FILE_READ" => Some(EffectSet::FS_READ),
+        "FILE_WRITE" => Some(EffectSet::FS_WRITE),
+        "NET_CONNECT" => Some(EffectSet::NET_CONNECT),
+        "CLOCK_READ" => Some(EffectSet::CLOCK_READ),
+        "CRYPTO_SIGN" => Some(EffectSet::CRYPTO_SIGN),
         "HASH_COMPUTE" | "MEMORY_ALLOC" | "OUTPUT_EMIT" => Some(EffectSet::PURE),
         _ => None,
     }

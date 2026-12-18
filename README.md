@@ -9,7 +9,7 @@ subsystems.
 > **Core principle:** AI can create programs, but it cannot decide its own
 > permissions and cannot prove itself trustworthy.
 
-The repository is a single Rust workspace (27 library/tool crates plus an
+The repository is a single Rust workspace (29 library/tool crates plus an
 integration-test suite, and the separate cargo-fuzz crate under `fuzz/`). It is an engineering reference: every guarantee below
 is backed by code and tests, and every deviation from the draft specification
 is recorded in `docs/decisions/`.
@@ -95,6 +95,11 @@ cargo run -p lbm-cli -- capsule build /tmp/bundle.scp arithmetic=/tmp/arithmetic
 cargo run -p lbm-cli -- capsule inspect /tmp/bundle.scp
 cargo run -p lbm-cli -- registry add /tmp/lbm-registry /tmp/arithmetic.lbm --name arithmetic
 cargo run -p lbm-cli -- registry list /tmp/lbm-registry
+
+# P2 operations: authenticated registry service and brokered capability host
+cargo run -p lbm-registry-service --bin lbm-registry-server -- examples/config/registry-service.json
+cargo run -p lbm-capability-broker --bin lbm-broker -- check examples/config/capability-broker.json
+cargo run -p lbm-capability-broker --bin lbm-broker -- audit examples/config/capability-broker.json 20
 ```
 
 CLI commands: `build <example> [-o out.lbm]`, `plan build <plan.json>
@@ -202,6 +207,8 @@ separate cargo-fuzz crate under `fuzz/` (excluded from the workspace).
 | `lbm-proof` | descriptive proofs over `VerifiedModule`: interprocedural interval analysis with re-checkable `IntervalCertificate`s, parallel deterministic bounded enumeration via the real interpreter, SMT-LIB2 export with `CALL` inlining, external solver invocation with timeout and interpreter-validated models, re-checkable `ProofRecord` |
 | `lbm-scp` | SCP 0.1/0.2 capsules: canonical container, capability requests, evidence references, detached Ed25519 signatures, capsule wire v2 (`issued_at` + 16-byte `nonce`, v1 still decodes), `TrustStore`/`TrustedKey` (rotation overlap, validity windows failing closed without a clock, revocation), `FreshnessPolicy` + `ReplayWindow`/`accept_with_replay`, receiver-side `accept`, fresh `compose`; signed policy bundles (`SignedPolicy`: deterministic encoding, Ed25519 over `LBM-POLICY-SIGNATURE-V0.1 || policy_hash`, hash-mismatch rejection, trust-store verification) |
 | `lbm-registry` | Semantic Module Registry: content-addressed modules, pinned `(module_id, version)`, audit records, revocation, crash-safe atomic directory persistence with `RegistryLock` and object integrity checks on load, format-version gate, re-verification on `instantiate` |
+| `lbm-registry-service` | `lbm-registry-server`: HTTP/1.1 registry facade with bearer-token auth, read/write/admin roles, tenant isolation, quotas, verification-history retention, JSONL audit and fail-closed integrity checks (ADR-024) |
+| `lbm-capability-broker` | Opt-in hosted `FILE_WRITE`, `NET_CONNECT`, `CLOCK_READ` and `CRYPTO_SIGN` with path/network allowlists, byte quotas, host-call budgets and JSONL audit; `lbm-broker` operator CLI (ADR-025) |
 | `lbm-wasm` | **diagnostic-only** numeric WASM 1.0 backend for verified pure `u64`/`bool` functions (checked ops, traps, bounded-loop counters, acyclic `CALL` to separate WASM functions); no metering, no capabilities, never called by the runtime or CLI `run` (ADR-013) |
 | `lbm-fuzz` | deterministic fuzzing library + `lbm-fuzz` binary for module, capsule and registry byte boundaries, plus the `fuzz_*` entry points and corpus generator used by the cargo-fuzz targets in `fuzz/` |
 | `lbm-sdk` | facade re-exports (including SCP, `SignedPolicy`, registry, proof/certificates, verification cache, execution events and WASM types) and convenience helpers |
@@ -365,10 +372,13 @@ dependency to `lbm-verifier`, `lbm-ir` or `lbm-interpreter`.
 
 ## Guarantees and limits
 
-* Only `FILE_READ`, `HASH_COMPUTE`, `MEMORY_ALLOC`, `OUTPUT_EMIT` are available
-  capability operations. `NETWORK`, `PROCESS_SPAWN`, `FILE_WRITE`, `CRYPTO_SIGN`
-  and `EXTERNAL_STATE_MUTATION` are unavailable even though their effect bits
-  exist in `EffectSet`.
+* The 0.1 core capability vocabulary is `FILE_READ`, `HASH_COMPUTE`,
+  `MEMORY_ALLOC`, `OUTPUT_EMIT`. The opt-in broker (ADR-025) adds
+  `FILE_WRITE`, `NET_CONNECT`, `CLOCK_READ` and `CRYPTO_SIGN` under explicit
+  host grants, sandbox rules, quotas and audit; the default policy remains
+  deny-all. `NETWORK`, `PROCESS_SPAWN`, `NET_SEND`, `RANDOM_READ` and
+  `EXTERNAL_STATE_MUTATION` remain unrepresentable even though their effect
+  bits exist in `EffectSet`.
 * Unknown opcodes are rejected. Terminators may not appear as instructions.
 * Cycles are allowed only through headers declaring a legal `LOOP.BOUND`; back
   edges to undeclared targets remain `UNBOUNDED_LOOP`. The bound is enforced by
@@ -419,6 +429,8 @@ dependency to `lbm-verifier`, `lbm-ir` or `lbm-interpreter`.
 | `docs/guide/observability.md` | `lbm-cli/1` JSON envelopes, execution events, sink composition, diagnostic reference |
 | `docs/operations/PERFORMANCE.md` | benchmark harness, baseline and regression gate, verification cache, interpreter allocation notes |
 | `docs/operations/POLICY.md` | signed policy bundles: wire format, CLI, distribution/pinning, rotation and policy incident runbooks |
+| `docs/operations/REGISTRY-SERVICE.md` | `lbm-registry-server`: config, bearer tokens, roles, tenant quotas, API, retention and audit |
+| `docs/operations/CAPABILITY-BROKER.md` | `lbm-broker`: config, sandbox rules, host integration, audit and limits |
 | `docs/ROADMAP-production.md` | prioritized production-readiness plan (P0/P1/P2 gaps, milestones, exit criteria) |
 | `docs/specification/LBM-0.1.md` | overview, pipeline, frozen decisions, dependency DAG, deviations, acceptance mapping |
 | `docs/specification/BSIR-0.1.md` | semantic IR, block arguments, terminators, bounded loop headers, effect/capability model |
@@ -460,6 +472,8 @@ dependency to `lbm-verifier`, `lbm-ir` or `lbm-interpreter`.
 | `docs/decisions/ADR-021-signed-policy-bundles.md` | `SignedPolicy` bundles, CLI policy surface, trust boundary and dependency direction |
 | `docs/decisions/ADR-022-p2-deferred.md` | P2 platform/ecosystem items deferred beyond the 0.1 production milestone |
 | `docs/decisions/ADR-023-fuzz-campaign-gate-waiver.md` | 72-hour fuzz campaign gate not run; pilot waiver and public-release requirement |
+| `docs/decisions/ADR-024-registry-service.md` | single-node authenticated registry service: auth, tenants, quotas, retention, audit and explicit non-goals |
+| `docs/decisions/ADR-025-brokered-capabilities.md` | opt-in brokered `FILE_WRITE`/`NET_CONNECT`/`CLOCK_READ`/`CRYPTO_SIGN`: sandbox, quotas, audit and trust boundary |
 | `docs/operations/KEY-MANAGEMENT.md` | trust-store rotation/overlap, revocation and host signing key procedure |
 
 ## Examples and checks
@@ -507,8 +521,8 @@ pure-Rust structural checks.
 
 ## Testing
 
-`cargo test --workspace` runs 223 tests: crate unit/integration tests plus
-nineteen integration suites in `tests/suite/tests/`:
+`cargo test --workspace` runs 230 tests: crate unit/integration tests plus
+twenty-one integration suites in `tests/suite/tests/`:
 
 * `binary.rs` — framing, bounds, ordering, overlap, per-section hashes, TLV rules
 * `verifier.rs` — every check family, positive and negative cases
@@ -544,6 +558,8 @@ nineteen integration suites in `tests/suite/tests/`:
 * `performance.rs` — `VerificationCache` behaviour and benchmark baseline schema
 * `governance.rs` — per-crate lint gates (`forbid(unsafe_code)`, `deny(missing_docs)`), versioning/changelog documents, and policy/waiver record assertions
 * `policy.rs` — signed policy bundles: deterministic encoding, signature/tamper binding, malformed-input rejection, trust-store rotation/revocation, and verifier authority over signed policies
+* `p2_broker.rs` — brokered `FILE_WRITE` end to end under a verified module, sandbox/audit assertions, and continued rejection of unknown operations
+* `p2_service.rs` — HTTP registry service: health, bearer authentication, register/list/instantiate/revoke, and access-log assertions
 
 Crate-level suites: `lbm-proof` (9 tests: static proofs, bounded proofs,
 counterexamples, record forgery, SMT script obligations, certificates and
@@ -600,9 +616,14 @@ governance (ADR-019), P1-6 signed policy bundles and policy operations
 records a written pilot-scoped risk acceptance, so production-ready exit
 criterion 2 remains unmet. The 72-hour coverage-guided fuzz campaign has not
 been run; ADR-023 waives it for the pilot and keeps it a required public-release
-gate (audit, deny and SBOM checks are clean and enforced in CI). P2 platform
-items are deferred beyond 0.1 by ADR-022. The workspace is therefore
-pilot-ready under written waivers, not unconditionally production-ready.
+gate (audit, deny and SBOM checks are clean and enforced in CI). P2-1 and P2-2
+are now product-usable: `lbm-registry-server` provides an authenticated,
+multi-tenant single-node registry service (ADR-024) and
+`lbm-capability-broker` provides opt-in sandboxed `FILE_WRITE`,
+`NET_CONNECT`, `CLOCK_READ` and `CRYPTO_SIGN` hosts (ADR-025). The remaining
+P2 platform/ecosystem items are deferred by ADR-022. The workspace is
+therefore pilot-ready under written waivers, not unconditionally
+production-ready.
 
 Versioning at a glance: crate version `0.1.0`, module format `0.1.0`, ABI `1`,
 specification revision `0.1.1` (the bounded-loop and call extensions are an
@@ -611,10 +632,11 @@ the first three separately; see `docs/SEMVER.md`.
 
 Still out of scope: an LLM-backed generator model (the repair trait and
 JSON-Lines sidecar bridge exist; the model itself is external), in-process SMT
-solving (an external solver is invoked as a process), native code backends, a
-networked multi-writer registry service, capabilities/byte operations in the
-WASM backend, recursion (internal calls must be acyclic), and semantic
-termination proofs beyond explicit loop bounds.
+solving (an external solver is invoked as a process), native code backends,
+registry replication/HA (the included service is single-node), capabilities
+and byte operations in the WASM backend, recursion (internal calls must be
+acyclic), `PROCESS_SPAWN`/`NET_SEND`/state mutation, and semantic termination
+proofs beyond explicit loop bounds.
 
 ## License
 

@@ -81,7 +81,7 @@
 
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use lbm_canonical::{CanonicalModule, CodecLimits, from_parsed};
-use lbm_capability::is_mvp_operation;
+use lbm_capability::is_supported_operation;
 use lbm_core::{Diagnostic, EffectSet, Hash256, ModuleVersion};
 use lbm_hash::{module_hash, sha256_parts};
 use lbm_ir::CapabilityGrant;
@@ -1027,7 +1027,7 @@ impl Capsule {
         }
 
         for request in &self.request {
-            if !is_mvp_operation(&request.operation) {
+            if !is_supported_operation(&request.operation) {
                 return Err(ScpError::InvalidRequest {
                     capability_id: request.capability_id.clone(),
                     operation: request.operation.clone(),

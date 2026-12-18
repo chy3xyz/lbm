@@ -219,6 +219,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "lbm-capability-broker"
+version = "0.1.0"
+dependencies = [
+ "ed25519-dalek",
+ "hex",
+ "lbm-capability",
+ "lbm-core",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror",
+]
+
+[[package]]
 name = "lbm-cli"
 version = "0.1.0"
 dependencies = [
@@ -240,9 +254,11 @@ name = "lbm-conformance"
 version = "0.1.0"
 dependencies = [
  "ed25519-dalek",
+ "hex",
  "lbm-binary",
  "lbm-canonical",
  "lbm-capability",
+ "lbm-capability-broker",
  "lbm-core",
  "lbm-encoder",
  "lbm-evidence",
@@ -255,6 +271,7 @@ dependencies = [
  "lbm-parser",
  "lbm-proof",
  "lbm-registry",
+ "lbm-registry-service",
  "lbm-resource",
  "lbm-runtime",
  "lbm-scp",
@@ -431,6 +448,24 @@ dependencies = [
  "lbm-hash",
  "lbm-parser",
  "lbm-verifier",
+ "thiserror",
+]
+
+[[package]]
+name = "lbm-registry-service"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "lbm-canonical",
+ "lbm-core",
+ "lbm-hash",
+ "lbm-ir",
+ "lbm-parser",
+ "lbm-registry",
+ "lbm-verifier",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
  "thiserror",
 ]
 

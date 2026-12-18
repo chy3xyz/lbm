@@ -98,10 +98,17 @@ pub struct CapabilityGrant {
 
 impl CapabilityGrant {
     /// Effect that invoking this capability exercises. Returns `None` for
-    /// operations outside the 0.1 capability vocabulary.
+    /// operations outside the supported vocabulary. The four brokered
+    /// operations (ADR-025) are included here because they use the effect bits
+    /// already defined in 0.1; they are still unavailable unless a host policy
+    /// grants them and a broker implements them.
     pub fn required_effect(&self) -> Option<EffectSet> {
         match self.operation.as_str() {
             "FILE_READ" => Some(EffectSet::FS_READ),
+            "FILE_WRITE" => Some(EffectSet::FS_WRITE),
+            "NET_CONNECT" => Some(EffectSet::NET_CONNECT),
+            "CLOCK_READ" => Some(EffectSet::CLOCK_READ),
+            "CRYPTO_SIGN" => Some(EffectSet::CRYPTO_SIGN),
             "HASH_COMPUTE" | "MEMORY_ALLOC" | "OUTPUT_EMIT" => Some(EffectSet::PURE),
             _ => None,
         }

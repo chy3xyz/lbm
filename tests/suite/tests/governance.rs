@@ -134,6 +134,31 @@ fn policy_operations_and_waivers_are_recorded() {
     let adr23 = read("docs/decisions/ADR-023-fuzz-campaign-gate-waiver.md");
     assert!(adr23.contains("72-hour"));
     assert!(adr23.contains("waived"));
+    let adr24 = read("docs/decisions/ADR-024-registry-service.md");
+    assert!(adr24.contains("P2-1"));
+    assert!(adr24.contains("tenant"));
+    let adr25 = read("docs/decisions/ADR-025-brokered-capabilities.md");
+    assert!(adr25.contains("P2-2"));
+    assert!(adr25.contains("CRYPTO_SIGN"));
+    let service_ops = read("docs/operations/REGISTRY-SERVICE.md");
+    for needle in [
+        "lbm-registry-server",
+        "token_sha256",
+        "quota",
+        "audit.jsonl",
+    ] {
+        assert!(
+            service_ops.contains(needle),
+            "REGISTRY-SERVICE.md must cover {needle:?}"
+        );
+    }
+    let broker_ops = read("docs/operations/CAPABILITY-BROKER.md");
+    for needle in ["lbm-broker", "FILE_WRITE", "allowlist", "audit"] {
+        assert!(
+            broker_ops.contains(needle),
+            "CAPABILITY-BROKER.md must cover {needle:?}"
+        );
+    }
 
     let roadmap = read("docs/ROADMAP-production.md");
     for needle in [

@@ -1,0 +1,15 @@
+{
+  "root": "./lbm-broker-data",
+  "allow_write": ["out/*"],
+  "network_allowlist": ["example.com:443"],
+  "max_read_bytes": 1048576,
+  "max_write_bytes": 65536,
+  "max_network_bytes": 65536,
+  "max_sign_bytes": 65536,
+  "connect_timeout_ms": 2000,
+  "signing_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+  "signer_id": "example-broker",
+  "logical_now": 0,
+  "revoked": [],
+  "audit_path": "./lbm-broker-data/audit.jsonl"
+}

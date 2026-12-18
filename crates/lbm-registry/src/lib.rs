@@ -481,6 +481,21 @@ impl Registry {
         &self.records
     }
 
+    /// Retain only the newest `keep` verification records, returning how many
+    /// were removed.
+    ///
+    /// Retention hook for long-running services: sequence numbers are never
+    /// reused, so pruning old attempts does not change the meaning of the
+    /// remaining self-checking records. Module entries and revocation state
+    /// are never pruned — only verification attempts are.
+    pub fn prune_records(&mut self, keep: usize) -> usize {
+        let removed = self.records.len().saturating_sub(keep);
+        if removed > 0 {
+            self.records.drain(..removed);
+        }
+        removed
+    }
+
     /// Verification records concerning one module, in sequence order.
     pub fn records_for(&self, module_hash: &Hash256) -> Vec<&VerificationRecord> {
         self.records

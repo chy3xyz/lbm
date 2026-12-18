@@ -1,0 +1,21 @@
+[package]
+name = "lbm-capability-broker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Opt-in brokered capability hosts for LBM 0.1: sandboxed file writes, network, clock and signing with quotas and audit logs"
+
+[[bin]]
+name = "lbm-broker"
+path = "src/main.rs"
+
+[dependencies]
+lbm-capability.workspace = true
+lbm-core.workspace = true
+sha2.workspace = true
+ed25519-dalek.workspace = true
+hex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

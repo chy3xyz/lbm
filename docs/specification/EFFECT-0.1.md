@@ -97,10 +97,15 @@ A grant (`CapabilityGrant`) is a *request*, stored in the module's CAP section:
 ### Checks (`capability_checks`)
 
 1. Capability ids are unique in the module (`DUPLICATE_CAPABILITY`).
-2. Every declared operation is in `MVP_OPERATIONS` and has an effect mapping
-   (`CAPABILITY_NOT_ALLOWED` otherwise). `NETWORK`, `PROCESS_SPAWN`,
-   `FILE_WRITE`, `CRYPTO_SIGN`, `EXTERNAL_STATE_MUTATION` are not operations in
-   0.1 and cannot be declared.
+2. Every declared operation is in the supported vocabulary and has an effect
+   mapping (`CAPABILITY_NOT_ALLOWED` otherwise). The supported vocabulary is
+   `MVP_OPERATIONS` (the four 0.1 core operations) plus the opt-in
+   `BROKER_OPERATIONS` (`FILE_WRITE`, `NET_CONNECT`, `CLOCK_READ`,
+   `CRYPTO_SIGN`, ADR-025); the new operations use the effect bits already
+   defined in 0.1 and are unavailable unless a host policy grants them and a
+   broker implements them. `NETWORK`, `PROCESS_SPAWN`, `NET_SEND`,
+   `RANDOM_READ`, `EXTERNAL_STATE_MUTATION` and any other operation are not
+   representable and cannot be declared.
 3. Each module grant is covered by at least one grant in
    `policy.allowed_capabilities` (`CAPABILITY_NOT_ALLOWED`).
 4. Every `CAP.CALL` instruction carries a `CapabilityRef` that points to an
@@ -198,7 +203,11 @@ default delegation (its file operations are local and bounded).
 * `MEMORY_ALLOC`: returns `argument.len()` zero bytes, bounded by `max_read_bytes`.
 * `OUTPUT_EMIT`: records the argument in the host's output log, bounded by
   `max_output_bytes`; returns empty bytes.
-* Any non-MVP operation is refused (`CAPABILITY_UNSUPPORTED`).
+* Any operation outside the supported vocabulary is refused (`CAPABILITY_UNSUPPORTED`).
+* `lbm-capability-broker` (ADR-025) additionally implements `FILE_WRITE`,
+  `NET_CONNECT`, `CLOCK_READ` and `CRYPTO_SIGN` under allowlists, byte quotas,
+  host-call budgets and an append-only audit log. Its grants still require
+  verifier acceptance; see `docs/operations/CAPABILITY-BROKER.md`.
 
 `OUTPUT_EMIT` is also bounded by `module.resources.output_limit`, checked by the
 interpreter **before** the host is invoked (`OutputLimitExceeded`).

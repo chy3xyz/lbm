@@ -10,6 +10,19 @@ with every entry.
 
 ### Added
 
+- **Registry service (P2-1, ADR-024).** `lbm-registry-service` and the
+  `lbm-registry-server` binary: HTTP/1.1 over `std`, bearer-token auth with
+  hashed tokens, read/write/admin roles, tenant-isolated registries,
+  per-tenant module and byte quotas, verification-history retention, an
+  append-only JSONL access log and fail-closed integrity checks. Replication,
+  TLS and gRPC remain out of scope.
+- **Brokered capability extension (P2-2, ADR-025).** `lbm-capability-broker`
+  and the `lbm-broker` CLI: opt-in `FILE_WRITE`, `NET_CONNECT`, `CLOCK_READ`
+  and `CRYPTO_SIGN` hosts with path/network allowlists, byte quotas,
+  host-call budgets and JSONL audit of accepted and denied calls. Module
+  format, ABI and verifier authority are unchanged; unknown operations are
+  still rejected.
+
 - **Trust store and signed evidence (P0-5, ADR-012).** `TrustStore` /
   `TrustedKey` with rotation overlap, validity windows (fail closed without a
   clock) and revocation; `ReceivePolicy` trust/freshness fields; capsule wire

@@ -1,0 +1,14 @@
+{
+  "listen": "127.0.0.1:8080",
+  "data_dir": "./lbm-registry-data",
+  "retention_records": 4096,
+  "tenants": [
+    {
+      "id": "team-a",
+      "token_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "role": "write",
+      "max_modules": 128,
+      "max_module_bytes": 8388608
+    }
+  ]
+}
