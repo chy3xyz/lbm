@@ -1,0 +1,72 @@
+[workspace]
+resolver = "2"
+exclude = ["fuzz"]
+members = [
+    "crates/lbm-core",
+    "crates/lbm-ir",
+    "crates/lbm-types",
+    "crates/lbm-opcode",
+    "crates/lbm-binary",
+    "crates/lbm-parser",
+    "crates/lbm-encoder",
+    "crates/lbm-canonical",
+    "crates/lbm-hash",
+    "crates/lbm-verifier",
+    "crates/lbm-effects",
+    "crates/lbm-resource",
+    "crates/lbm-capability",
+    "crates/lbm-runtime",
+    "crates/lbm-interpreter",
+    "crates/lbm-memory",
+    "crates/lbm-evidence",
+    "crates/lbm-generator",
+    "crates/lbm-sdk",
+    "crates/lbm-humanview",
+    "crates/lbm-proof",
+    "crates/lbm-scp",
+    "crates/lbm-registry",
+    "crates/lbm-wasm",
+    "crates/lbm-fuzz",
+    "crates/lbm-bench",
+    "crates/lbm-cli",
+    "tests/suite",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+rust-version = "1.85"
+
+[workspace.dependencies]
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+ed25519-dalek = "3"
+hex = "0.4"
+
+lbm-core = { path = "crates/lbm-core", version = "0.1.0" }
+lbm-types = { path = "crates/lbm-types", version = "0.1.0" }
+lbm-opcode = { path = "crates/lbm-opcode", version = "0.1.0" }
+lbm-ir = { path = "crates/lbm-ir", version = "0.1.0" }
+lbm-hash = { path = "crates/lbm-hash", version = "0.1.0" }
+lbm-binary = { path = "crates/lbm-binary", version = "0.1.0" }
+lbm-effects = { path = "crates/lbm-effects", version = "0.1.0" }
+lbm-resource = { path = "crates/lbm-resource", version = "0.1.0" }
+lbm-capability = { path = "crates/lbm-capability", version = "0.1.0" }
+lbm-parser = { path = "crates/lbm-parser", version = "0.1.0" }
+lbm-canonical = { path = "crates/lbm-canonical", version = "0.1.0" }
+lbm-encoder = { path = "crates/lbm-encoder", version = "0.1.0" }
+lbm-verifier = { path = "crates/lbm-verifier", version = "0.1.0" }
+lbm-memory = { path = "crates/lbm-memory", version = "0.1.0" }
+lbm-evidence = { path = "crates/lbm-evidence", version = "0.1.0" }
+lbm-interpreter = { path = "crates/lbm-interpreter", version = "0.1.0" }
+lbm-runtime = { path = "crates/lbm-runtime", version = "0.1.0" }
+lbm-generator = { path = "crates/lbm-generator", version = "0.1.0" }
+lbm-humanview = { path = "crates/lbm-humanview", version = "0.1.0" }
+lbm-sdk = { path = "crates/lbm-sdk", version = "0.1.0" }
+lbm-proof = { path = "crates/lbm-proof", version = "0.1.0" }
+lbm-scp = { path = "crates/lbm-scp", version = "0.1.0" }
+lbm-registry = { path = "crates/lbm-registry", version = "0.1.0" }
+lbm-wasm = { path = "crates/lbm-wasm", version = "0.1.0" }

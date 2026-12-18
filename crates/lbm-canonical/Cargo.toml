@@ -1,0 +1,16 @@
+[package]
+name = "lbm-canonical"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Canonicalization, IR<->TLV codec and canonical module assembly for LBM 0.1"
+
+[dependencies]
+lbm-core.workspace = true
+lbm-types.workspace = true
+lbm-ir.workspace = true
+lbm-binary.workspace = true
+lbm-parser.workspace = true
+lbm-hash.workspace = true
+thiserror.workspace = true

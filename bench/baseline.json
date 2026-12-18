@@ -1,0 +1,17 @@
+{
+  "results": {
+    "canonicalize_arithmetic": 5997,
+    "capsule_accept_arithmetic": 16381,
+    "capsule_encode": 1672,
+    "execute_branch": 175,
+    "parse_arithmetic": 2984,
+    "prove_bounded_branch": 20741,
+    "prove_interval_arithmetic": 912,
+    "registry_instantiate": 4556,
+    "registry_register": 13633,
+    "runtime_run_branch": 2764,
+    "verify_arithmetic": 2822,
+    "verify_branch": 4118
+  },
+  "schema": "lbm-bench/1"
+}

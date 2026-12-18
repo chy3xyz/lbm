@@ -1,0 +1,156 @@
+//! P1-5: crate lint gates and documentation governance artifacts.
+
+use std::fs;
+use std::path::PathBuf;
+
+fn repo_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+}
+
+#[test]
+fn every_crate_keeps_safety_and_doc_gates() {
+    let root = repo_root();
+    let mut libraries = 0usize;
+    let mut binaries = 0usize;
+    let mut entries: Vec<_> = fs::read_dir(root.join("crates"))
+        .expect("workspace has crates/")
+        .map(|entry| entry.expect("readable directory entry").path())
+        .filter(|path| path.join("Cargo.toml").is_file())
+        .collect();
+    entries.sort();
+    assert!(
+        entries.len() >= 24,
+        "expected the workspace crates, found {}",
+        entries.len()
+    );
+    for crate_dir in entries {
+        let name = crate_dir
+            .file_name()
+            .expect("crate directory has a name")
+            .to_string_lossy()
+            .into_owned();
+        let lib = crate_dir.join("src").join("lib.rs");
+        if lib.is_file() {
+            let source = fs::read_to_string(&lib).expect("lib.rs is readable");
+            assert!(
+                source.contains("#![forbid(unsafe_code)]"),
+                "{name}/src/lib.rs must keep #![forbid(unsafe_code)]"
+            );
+            assert!(
+                source.contains("#![deny(missing_docs)]"),
+                "{name}/src/lib.rs must keep #![deny(missing_docs)]"
+            );
+            libraries += 1;
+        }
+        let binary = crate_dir.join("src").join("main.rs");
+        if binary.is_file() {
+            let source = fs::read_to_string(&binary).expect("main.rs is readable");
+            assert!(
+                source.contains("#![forbid(unsafe_code)]"),
+                "{name}/src/main.rs must keep #![forbid(unsafe_code)]"
+            );
+            binaries += 1;
+        }
+    }
+    assert!(
+        libraries >= 23,
+        "expected library crates, found {libraries}"
+    );
+    assert!(binaries >= 3, "expected binary crates, found {binaries}");
+}
+
+#[test]
+fn versioning_and_changelog_documents_are_present() {
+    let root = repo_root();
+    let semver =
+        fs::read_to_string(root.join("docs").join("SEMVER.md")).expect("docs/SEMVER.md exists");
+    for needle in [
+        "0.1.1 extension",
+        "module format",
+        "ABI",
+        "CHANGELOG.md",
+        "deny(missing_docs)",
+        "lbm-cli/1",
+    ] {
+        assert!(
+            semver.contains(needle),
+            "docs/SEMVER.md must cover {needle:?}"
+        );
+    }
+    let changelog = fs::read_to_string(root.join("CHANGELOG.md")).expect("CHANGELOG.md exists");
+    assert!(changelog.contains("## [Unreleased]"));
+    assert!(changelog.contains("Keep a Changelog"));
+    let adr = fs::read_to_string(
+        root.join("docs")
+            .join("decisions")
+            .join("ADR-019-api-and-documentation-governance.md"),
+    )
+    .expect("ADR-019 exists");
+    assert!(adr.contains("P1-5"));
+    let contributing =
+        fs::read_to_string(root.join("CONTRIBUTING.md")).expect("CONTRIBUTING.md exists");
+    assert!(contributing.contains("docs/SEMVER.md"));
+    assert!(contributing.contains("CHANGELOG.md"));
+}
+
+#[test]
+fn policy_operations_and_waivers_are_recorded() {
+    let root = repo_root();
+    let read = |relative: &str| {
+        fs::read_to_string(root.join(relative))
+            .unwrap_or_else(|error| panic!("{relative}: {error}"))
+    };
+
+    let policy = read("docs/operations/POLICY.md");
+    for needle in [
+        "SignedPolicy",
+        "LBM-POLICY-SIGNATURE-V0.1",
+        "PolicyHashMismatch",
+        "lbm policy sign",
+        "--policy-bundle",
+        "Incident runbook",
+        "P1-6",
+    ] {
+        assert!(
+            policy.contains(needle),
+            "docs/operations/POLICY.md must cover {needle:?}"
+        );
+    }
+    let keys = read("docs/operations/KEY-MANAGEMENT.md");
+    assert!(keys.contains("SignedPolicy"));
+
+    let adr20 = read("docs/decisions/ADR-020-external-review-waiver.md");
+    assert!(adr20.contains("P0-7"));
+    assert!(adr20.contains("not completed"));
+    assert!(adr20.contains("unmet"));
+    let adr21 = read("docs/decisions/ADR-021-signed-policy-bundles.md");
+    assert!(adr21.contains("P1-6"));
+    assert!(adr21.contains("SignedPolicy"));
+    let adr22 = read("docs/decisions/ADR-022-p2-deferred.md");
+    assert!(adr22.contains("P2-1"));
+    assert!(adr22.contains("deferred"));
+    let adr23 = read("docs/decisions/ADR-023-fuzz-campaign-gate-waiver.md");
+    assert!(adr23.contains("72-hour"));
+    assert!(adr23.contains("waived"));
+
+    let roadmap = read("docs/ROADMAP-production.md");
+    for needle in [
+        "P1-6",
+        "ADR-021",
+        "ADR-020",
+        "ADR-023",
+        "Production status at snapshot",
+        "Not met",
+    ] {
+        assert!(
+            roadmap.contains(needle),
+            "docs/ROADMAP-production.md must cover {needle:?}"
+        );
+    }
+    let changelog = read("CHANGELOG.md");
+    assert!(changelog.contains("P1-6"));
+    assert!(changelog.contains("ADR-021"));
+    assert!(changelog.contains("truncated v2 capsule header"));
+}

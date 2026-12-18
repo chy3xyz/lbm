@@ -1,0 +1,621 @@
+# LBM 0.1 — Latent Binary Module
+
+Reference implementation of **LBM 0.1**: a semantic program representation,
+a canonical binary format, an independent verifier, and a metered runtime for
+AI-generated programs — plus the 0.1.1 bounded-loop and acyclic internal-call
+extensions and the post-0.1 exchange, proof, registry, WASM and fuzzing
+subsystems.
+
+> **Core principle:** AI can create programs, but it cannot decide its own
+> permissions and cannot prove itself trustworthy.
+
+The repository is a single Rust workspace (27 library/tool crates plus an
+integration-test suite, and the separate cargo-fuzz crate under `fuzz/`). It is an engineering reference: every guarantee below
+is backed by code and tests, and every deviation from the draft specification
+is recorded in `docs/decisions/`.
+
+## Pipeline
+
+```text
+intent / model plan ──► generator ──► BSIR (IR mode) ──────┐
+                              └─────► binary (direct) ─────┼─► parser ──► canonicalizer ──► bytes + ModuleHash
+                                                            │                                   │
+                                          same canonical IR ◄───────────────────────────────────┘
+                                                                                                │
+                                              Independent Verifier ◄── VerifyPolicy              │
+                                                                                                │
+                                                                                         VerifiedModule
+                                                                                                │
+                     Runtime: bind policy, re-hash bytes, enforce min(budgets)                 │
+                                                                                                │
+   Interpreter + fuel / memory / opt-in wall-clock guard / output + CapabilityHost             │
+                                                                                                │
+                                        ExecutionResult + ExecutionEvidence ◄──────────────────┘
+
+Side rails, none of which can grant authority:
+  lbm-proof     descriptive proofs over VerifiedModule (interprocedural interval + certificates /
+                parallel bounded / SMT export + external solver invocation with model validation)
+  lbm-scp       capsule exchange: freshness/replay + multi-key trust store + receiver verifier
+  lbm-registry  content-addressed store + audit records; instantiate re-verifies
+  lbm-wasm      diagnostic-only numeric WASM backend for differential testing (not a production engine)
+  lbm-fuzz      deterministic campaign + cargo-fuzz targets over untrusted bytes
+```
+
+Both generation modes always pass through the same parser, canonicalizer and
+verifier; "generate binary directly" never skips semantic checks.
+
+## Quick start
+
+```sh
+cd lbm
+cargo build --workspace
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+
+# build a built-in example, inspect it, verify and run it
+cargo run -p lbm-cli -- build arithmetic -o /tmp/arithmetic.lbm
+cargo run -p lbm-cli -- hash /tmp/arithmetic.lbm
+cargo run -p lbm-cli -- inspect /tmp/arithmetic.lbm
+cargo run -p lbm-cli -- verify /tmp/arithmetic.lbm
+cargo run -p lbm-cli -- run /tmp/arithmetic.lbm
+
+# an example that needs a host capability grant (reads example.txt from cwd)
+cargo run -p lbm-cli -- build file-digest -o /tmp/file-digest.lbm
+cargo run -p lbm-cli -- verify /tmp/file-digest.lbm --example-policy file-digest
+cargo run -p lbm-cli -- run /tmp/file-digest.lbm --example-policy file-digest
+
+# parameterized modules take typed inputs (repeatable, in parameter order)
+cargo run -p lbm-cli -- build branch -o /tmp/branch.lbm
+cargo run -p lbm-cli -- run /tmp/branch.lbm --input u64:3      # output[0] : u64(6)
+
+# author a program as a declarative JSON plan (see docs/guide/authoring-programs.md)
+cargo run -p lbm-cli -- plan build examples/plans/sum_with_helper.plan.json -o /tmp/sum.lbm
+cargo run -p lbm-cli -- verify /tmp/sum.lbm
+cargo run -p lbm-cli -- run /tmp/sum.lbm --input u64:4         # output[0] : u64(10)
+cargo run -p lbm-cli -- run /tmp/sum.lbm --function 1 --input u64:40 --input u64:2
+cargo run -p lbm-cli -- wasm /tmp/sum.lbm --function 0 -o /tmp/sum.wasm
+
+# capability lifecycle: a timed grant runs before its deadline, fails after it
+# (run from a directory containing example.txt; see docs/guide/authoring-programs.md)
+cargo run -p lbm-cli -- plan build examples/plans/timed_digest.plan.json -o /tmp/timed.lbm
+cargo run -p lbm-cli -- run /tmp/timed.lbm --allow-effects FS_READ \
+  --allow-capability FILE_READ:rev-example --now 99          # RETURNED
+# --now 100, no --now, or --revoke rev-example -> CAPABILITY_EXPIRED / CAPABILITY_REVOKED
+
+# deterministic fuzz campaign (prints coverage; saves failing input to fuzz-artifacts/)
+cargo run -p lbm-fuzz -- --seed 0x4c424d5f46555a5a --iterations 100000
+
+# full lifecycle tour: model plan -> verify -> proof -> registry -> signed capsule -> WASM
+cargo run -p lbm-sdk --example lifecycle
+
+# side-rail tooling through the lbm CLI
+cargo run -p lbm-cli -- prove /tmp/arithmetic.lbm --function 0 --property no-overflow --smt
+cargo run -p lbm-cli -- wasm /tmp/arithmetic.lbm --function 0 -o /tmp/arithmetic.wasm
+cargo run -p lbm-cli -- capsule build /tmp/bundle.scp arithmetic=/tmp/arithmetic.lbm
+cargo run -p lbm-cli -- capsule inspect /tmp/bundle.scp
+cargo run -p lbm-cli -- registry add /tmp/lbm-registry /tmp/arithmetic.lbm --name arithmetic
+cargo run -p lbm-cli -- registry list /tmp/lbm-registry
+```
+
+CLI commands: `build <example> [-o out.lbm]`, `plan build <plan.json>
+[-o out.lbm] [--mode ir|binary] [--goal text] [--max-fuel N] [--max-memory N]`,
+`hash <module.lbm>`, `inspect <module.lbm> [--json] [policy options]`,
+`verify <module.lbm> [policy options]`, `run <module.lbm> [--function N]
+[--input <type:value>]... [--now N] [--revoke <revocation-id>]... [--fuel N]
+[--memory N] [--timeout-ms N] [policy options]`, `prove <module.lbm> --function N --property <P> [--max-u64 N]
+[--smt] [--record out.json] [policy options]` (`<P>`: `no-trap`,
+`no-overflow`, `no-div`, `returns:<u64,...>`), `wasm <module.lbm> --function N
+-o out.wasm [policy options]`, `capsule build <out.scp>
+<name>=<module.lbm> ...`, `capsule inspect <capsule.scp>`, `registry add
+<dir> <module.lbm> --name <name> [policy options]`, `registry list <dir>`,
+`registry instantiate <dir> <module-hash> [policy options]`, `registry revoke
+<dir> <module-hash> <reason>`, `policy hash [policy options]`, `policy sign
+<out.policy> [policy options] --key <64-hex-seed> [--signer <id>]`, `policy
+inspect <out.policy>`, `policy verify <out.policy> [--key <64-hex-pubkey>]
+[--hash <64-hex>] [--signer <id>]`, `help` / `--help`, and `version` /
+`--version` (prints CLI, module format and ABI versions). Examples:
+`arithmetic`, `file-digest`, `branch`, `division`, `emit`.
+
+Plan authoring: `plan build` lowers a declarative `ProgramPlan` JSON file to
+a canonical module (default output `<plan>.lbm` next to the plan) in IR mode
+or direct-binary mode (`--mode binary`, parsed and canonicalized before
+writing, so both modes yield identical canonical bytes). It does not verify;
+run `lbm verify` (or `lbm run`, which verifies) separately. Example plans
+live in `examples/plans/` and the format is documented in
+`docs/guide/authoring-programs.md`.
+
+Typed `--input` values for `run`: `u64:<n>`, `bool:<true|false>`,
+`bytes:<text>`, `bytes:hex:<hex>`, `hash256:<64 hex>`. `--function N` selects
+a function other than the first. Capability lifecycle: `--now N` supplies the
+host's logical clock and repeatable `--revoke <id>` marks a revocation id as
+revoked; an expired or revoked grant stops before the host is invoked with
+status `CAPABILITY_EXPIRED` / `CAPABILITY_REVOKED`, and a timed grant
+(`expiry != 0`) fails closed as expired when no clock is supplied. Execution
+budgets: `--fuel` and `--memory` are deterministic ceilings; `--timeout-ms N`
+is an **opt-in** wall-clock guard (default `0` = no wall-clock deadline,
+deterministic fuel-only mode). When enabled it is capped by the module budget
+and each capability call receives the remaining milliseconds as a
+`HostCallBudget`; a host that stops at the budget returns `CAPABILITY_TIMEOUT`
+(status `TIMEOUT`), and a result or emission arriving after the deadline is
+discarded. Exit codes across the CLI: `0` success (accepted/proved/returned),
+`1` rejected/refuted/trapped/runtime or data error, `2` usage error (including
+malformed `--input`, `--now`/`--revoke` and policy flags).
+
+Policy options (`inspect` / `verify` / `run` / `prove` / `wasm` / `registry
+add|instantiate`): `--example-policy <name>`, `--max-fuel N`, `--max-memory N`,
+`--allow-effects <name[,name...]>` (repeatable; adds to the allowed effect
+set) and `--allow-capability <OPERATION>[:<revocation-id>[:<quota>]]`
+(repeatable wildcard host grant, empty revocation id covers any, quota 0 is
+unlimited). Alternatively `--policy-bundle <file>` loads a signed policy
+bundle and must be authenticated with `--policy-key <64-hex-pubkey>` and/or
+`--policy-hash <64-hex>` (optional `--policy-signer <id>`); combining it with
+the flags above is a usage error. The default remains deny-all (`PURE`, no
+grants). Policy signing, distribution, pinning and incident procedures are in
+`docs/operations/POLICY.md`.
+
+Side-rail CLI notes: `prove` exits 0 only for `PROVED` (1 for rejected/refuted/
+unknown, 2 for usage errors) and `--smt` prints the SMT-LIB2 script instead of
+running the built-in engines; `--max-u64` defaults to 16. `capsule build` packs
+already canonical modules (no implicit verification; receiver acceptance is a
+library call); `capsule inspect` prints the capsule id and every module/
+request/evidence entry. `registry add` and `registry instantiate` persist the
+registry even when the verifier rejects the request, so rejected attempts stay
+in the audit log (`registry list` always prints both entries and records).
+Registry writes take an advisory writer lock for the whole read-modify-write
+cycle, replace the index and objects atomically (temp file → fsync → rename),
+and `load` re-checks every object file against the index; a held or orphaned
+`registry.lock` makes write commands fail closed (exit 1) and a corrupt or
+missing object is reported instead of served.
+
+Rust 2024 edition, MSRV 1.85. The only third-party dependencies are `sha2`
+(0.10 for workspace crates; 0.11.0 pinned in `Cargo.lock` for the
+`ed25519-dalek` 3 chain so MSRV 1.85 holds), `serde`/`serde_json` (JSON
+boundary formats), `thiserror`, `hex` and `ed25519-dalek` 3.0.0
+(`curve25519-dalek` 5.1.0, fixing RUSTSEC-2026-0620). WASM encoding and
+deterministic fuzzing are hand-written; `libfuzzer-sys` is used only by the
+separate cargo-fuzz crate under `fuzz/` (excluded from the workspace).
+`cargo audit` and `cargo deny check` are clean (no ignored advisories).
+
+## Crates
+
+| Crate | Role |
+|-------|------|
+| `lbm-core` | ids (`ModuleId`, `FunctionId`, `BlockId`, `ValueId`, `TypeId`, `OpcodeId`, `TrapCode`), `Hash256`, `EffectSet`, `DiagCode`, `Diagnostic`, spec versions |
+| `lbm-types` | `TypeKind` / `TypeDefinition` / `TypeTable` (structured types, bounded Bytes/String/Array) |
+| `lbm-opcode` | static opcode registry: signatures, effects, determinism, `CostModel`, `LOOP.BOUND` |
+| `lbm-ir` | BSIR: `Module`, `Function`, `BasicBlock`, block arguments, instructions, terminators, intent/effect/capability/resource structures |
+| `lbm-binary` | header, section entries, TLV codec, framing constants and errors |
+| `lbm-parser` | untrusted bytes → `ParsedModule` (bounds, overlap, per-section hashes, required sections, TLV decode limits) |
+| `lbm-canonical` | typed TLV codec for all required sections, normalization, deterministic layout, `CanonicalModule`, `encode_section_bodies` |
+| `lbm-hash` | domain-separated SHA-256: module, section, schema |
+| `lbm-encoder` | `Module` → canonical bytes / `CanonicalModule` |
+| `lbm-effects` | actual effects of instructions/functions/modules (dynamic effect of `CAP.CALL`) |
+| `lbm-resource` | static fuel bounds (unknown lengths bounded by `max(input_limit, memory_limit)`), loop-bound multiplier, interprocedural call bounds, capability-call counts, constant payload accounting |
+| `lbm-verifier` | six check families → `VerificationReport` + policy-bound `VerifiedModule`; bounded `VerificationCache` keyed by `(module_hash, policy_hash)` (rejections never cached) |
+| `lbm-memory` | `MemoryMeter` |
+| `lbm-capability` | operations, grants, `grant_covers`, `grant_state` (`GrantState`), `CapabilityHost` lifecycle hooks (`now`, `is_revoked`) and budget-aware `invoke_within` (`HostCallBudget`, `CAPABILITY_TIMEOUT_CODE`), `DenyAllHost`, `LocalHost` (`with_clock`, `with_revoked`) |
+| `lbm-interpreter` | deterministic fuel-only execution by default, opt-in wall-clock guard with host-call budgets and post-call deadline enforcement, checked arithmetic, hash, capability calls (quota and pre-invoke expiry/revocation checks), outputs, metering, bounded-loop counters, call frames sharing one budget; borrowed operands (no per-operand clone); `ExecutionEvent` + object-safe `EventSink` via `execute_with_events` |
+| `lbm-runtime` | policy binding, integrity re-hash, evidence generation; `run_with_events` / `run_with_inputs_and_events` / `run_function_with_events` |
+| `lbm-evidence` | verification certificate, execution evidence digest, external Ed25519 signature envelope, host-signed `SignedEvidence` (Ed25519 over the evidence digest) |
+| `lbm-generator` | generator boundary (`ModuleGenerator`), `ExampleGenerator`, model-driven `ProgramPlan` lowering, `IntentModel` / `ModelGenerator` / `RuleModel` / `PlanModel`, bounded validate-and-repair loop (`RepairingIntentModel`, `generate_with_repair`, `JsonLinesModel`, `IntentModelAdapter`), dual IR/binary modes |
+| `lbm-humanview` | auditable, hash-traceable human view (`text`, `json`) of a module and its verdict |
+| `lbm-proof` | descriptive proofs over `VerifiedModule`: interprocedural interval analysis with re-checkable `IntervalCertificate`s, parallel deterministic bounded enumeration via the real interpreter, SMT-LIB2 export with `CALL` inlining, external solver invocation with timeout and interpreter-validated models, re-checkable `ProofRecord` |
+| `lbm-scp` | SCP 0.1/0.2 capsules: canonical container, capability requests, evidence references, detached Ed25519 signatures, capsule wire v2 (`issued_at` + 16-byte `nonce`, v1 still decodes), `TrustStore`/`TrustedKey` (rotation overlap, validity windows failing closed without a clock, revocation), `FreshnessPolicy` + `ReplayWindow`/`accept_with_replay`, receiver-side `accept`, fresh `compose`; signed policy bundles (`SignedPolicy`: deterministic encoding, Ed25519 over `LBM-POLICY-SIGNATURE-V0.1 || policy_hash`, hash-mismatch rejection, trust-store verification) |
+| `lbm-registry` | Semantic Module Registry: content-addressed modules, pinned `(module_id, version)`, audit records, revocation, crash-safe atomic directory persistence with `RegistryLock` and object integrity checks on load, format-version gate, re-verification on `instantiate` |
+| `lbm-wasm` | **diagnostic-only** numeric WASM 1.0 backend for verified pure `u64`/`bool` functions (checked ops, traps, bounded-loop counters, acyclic `CALL` to separate WASM functions); no metering, no capabilities, never called by the runtime or CLI `run` (ADR-013) |
+| `lbm-fuzz` | deterministic fuzzing library + `lbm-fuzz` binary for module, capsule and registry byte boundaries, plus the `fuzz_*` entry points and corpus generator used by the cargo-fuzz targets in `fuzz/` |
+| `lbm-sdk` | facade re-exports (including SCP, `SignedPolicy`, registry, proof/certificates, verification cache, execution events and WASM types) and convenience helpers |
+| `lbm-bench` | dependency-free release-mode timing harness (`lbm-bench` binary): 12 metrics, `--json`, baseline comparison/update, `--min-ms` (see `docs/operations/PERFORMANCE.md`) |
+| `lbm-cli` | `lbm` binary: build/hash/inspect/verify/run plus prove/wasm/capsule/registry/policy (`hash`, `sign`, `inspect`, `verify`, `--policy-bundle`); every command accepts `--json` (`lbm-cli/1` envelope) |
+
+Dependency rules: `lbm-ir` never depends on the binary crates; the verifier
+never depends on the generator; the interpreter never depends on the runtime;
+no cycles. The new crates sit above or beside the verifier and add no
+dependency to `lbm-verifier`, `lbm-ir` or `lbm-interpreter`.
+
+## Beyond the 0.1.0 core
+
+* **Bounded loops (0.1.1, ADR-005).** `LOOP.BOUND = 0x0305` is a
+  non-terminator control instruction that must be the first (and only)
+  instruction of a loop-header block with a non-zero `u64` immediate. Back
+  edges are legal only to such headers; the interpreter counts header entries
+  and traps with `LOOP_BOUND` (4) past the declared bound; static fuel bounds
+  are multiplied by the product of all declared bounds. Modules without the
+  marker keep the original acyclic behaviour and fixture hashes.
+* **Internal calls (0.1.1, ADR-007).** `CALL = 0x0306` is a non-terminator
+  instruction whose `u64` immediate names a single-return function of the same
+  module. The verifier types operands and result from the callee, rejects
+  undefined targets (`INVALID_CALL`) and recursive call cycles
+  (`RECURSIVE_CALL`), requires callers to declare callee effects, and charges
+  the callee's full static fuel/payload bound. The interpreter runs calls in
+  fresh frames sharing one fuel/memory/timeout/output/capability budget; the
+  WASM backend emits one WASM function per reachable callee. Modules without
+  `CALL` keep their bytes and hashes unchanged.
+* **Model-driven generator and repair loop (ADR-015).** An AI-provided
+  `ProgramPlan` is a declarative JSON document (data, not authority) lowered
+  mechanically to BSIR. Operations cover constants, checked arithmetic and
+  comparisons, hashing, `cap_call`, `loop_bound` and acyclic internal `call`
+  (0.1.1 `CALL`). `ModelGenerator` supports IR mode and direct-binary mode
+  (deliberately reversed sections) which converge on identical canonical bytes
+  after receiver-side parsing. `RuleModel` and `PlanModel` are deterministic
+  stand-ins. For real models, `generate_with_repair` runs a bounded
+  validate-and-repair loop (`DEFAULT_MAX_ATTEMPTS = 3`) over the
+  provider-agnostic `RepairingIntentModel` trait: each candidate goes through
+  parse → lower → generation policy → canonicalize → verify, every rejection
+  (`Rejection { attempt, stage, messages }`) is fed back to the provider, and
+  success returns `GeneratedProgram`. `IntentModelAdapter` wraps an existing
+  `IntentModel`; `JsonLinesModel` reads one compact-JSON plan per line from a
+  sidecar process (no network dependency in the workspace). Example plans in
+  `examples/plans/` can be built with `lbm plan build`; the format is
+  documented in `docs/guide/authoring-programs.md`.
+* **Descriptive proofs (`lbm-proof`, ADR-016).** Properties: `NoTrap`,
+  `NoOverflow`, `NoDivisionByZero`, `ReturnsConstant`. Engines: interprocedural
+  interval abstract interpretation (acyclic `CALL`s bind callee parameters to
+  caller argument abstractions and hull returns; loop-bearing callees defer to
+  bounded enumeration), bounded enumeration through the real interpreter
+  (`MAX_CASES = 1_000_000`, parallel across up to 16 workers with a
+  deterministic smallest-index counterexample), and SMT-LIB2 (`QF_BV`) export
+  with `CALL` inlining. `prove_static_certified` emits a re-checkable
+  `IntervalCertificate` that `check_interval_certificate` verifies locally
+  without running the fixpoint. `solve_with_solver` runs an external solver
+  with a wall-clock timeout, re-executes `sat` models on the reference
+  interpreter before reporting a counterexample, and maps `unknown` to
+  `SolverOutcome::Unknown`. `ProofRecord::verify` re-runs the recorded engine.
+  Proofs never change a verification verdict.
+* **SCP and trust store (`lbm-scp`, ADR-012).** Capsules carry canonical
+  modules, capability requests and opaque evidence references. Capsule wire v2
+  adds `issued_at` and a 16-byte `nonce` while v1 still decodes; `accept`
+  re-parses and re-verifies every module under the receiver's policy; requests
+  are never grants, evidence never affects the verdict, signatures prove
+  origin/integrity only, and `compose` produces a new capsule that must be
+  accepted from scratch. `TrustStore` supports several keys per signer id
+  (rotation overlap), validity windows that fail closed when no receiver clock
+  is supplied, and revocation; `FreshnessPolicy` + stateful `ReplayWindow`
+  (`accept_with_replay`) enforce capsule age, future skew, optional nonce and
+  replay rejection. Execution evidence can be host-signed as `SignedEvidence`
+  (Ed25519 over the evidence digest; binary encode/decode/verify). Key rotation
+  and incident procedures are in `docs/operations/KEY-MANAGEMENT.md`.
+* **Registry (`lbm-registry`).** Content-addressed by `ModuleHash`, with
+  pinned logical identity, audit records (self-checking digests), revocation
+  retained for audit, deterministic persistence (`registry.lbmreg` +
+  `objects/<hash>.lbm`) and fresh verification on `instantiate` under the
+  caller's own policy. Persistence is crash-safe (ADR-009): atomic
+  temp→fsync→rename replacement with directory fsync, objects written before
+  the index, advisory writer lock (`RegistryLock::acquire`,
+  `save_to_dir_locked`), stale `.tmp` recovery, byte-for-byte object
+  re-validation on load (`CorruptObject`), and a format-version gate with a
+  `migrate_image` hook.
+* **Deterministic deadlines (ADR-010).** Execution is fuel-only and reads no
+  wall clock by default (`ExecutionConfig::timeout_ms == 0`);
+  `timeout_ms > 0` opts into a wall-clock guard capped by the module budget.
+  Active guards pass or `None` (fuel-only) to
+  `CapabilityHost::invoke_within(request, budget)`; a budget-aware host stops
+  with `CAPABILITY_TIMEOUT`, the interpreter re-checks the deadline after the
+  call and discards a late result/emission as `Timeout`. A host that ignores
+  its budget still blocks the calling thread — documented, not hidden.
+* **Security gate (ADR-011).** `fuzz/` holds five cargo-fuzz targets
+  (`parser`, `verifier`, `runtime`, `capsule`, `registry`) with committed seed
+  corpora under `fuzz/corpus/`; `scripts/fuzz-targets.sh` runs them against a
+  scratch copy. `deny.toml` + `cargo audit`/`cargo deny check` gate
+  advisories, licenses, wildcards and sources; `scripts/sbom.py` emits a
+  deterministic CycloneDX 1.5 SBOM; `SECURITY.md` documents disclosure and
+  scope; CI covers Linux/macOS/Windows × stable/1.85; `.github/workflows/
+  release.yml` builds tag releases with `SHA256SUMS`, keyless Sigstore
+  signatures and build provenance attestations (`docs/RELEASE.md`).
+* **WASM backend (`lbm-wasm`, diagnostic-only per ADR-013).** Translates
+  verified pure numeric functions into a standalone WASM module exporting
+  `run` and a `trap` global; every function reachable through `CALL` becomes
+  its own WASM function. Emission rejects effects, unsupported types/returns
+  and every opcode outside `CONST.U64`, arithmetic/comparison, `CALL`,
+  `LOOP.BOUND`, branches/return/trap. It has no fuel/memory metering, no
+  capability channel and is never called by `lbm-runtime` or `lbm run`; it
+  exists for differential testing of the numeric fragment and is validated
+  under Node.js against the interpreter (skipped if Node is unavailable). The
+  reference interpreter driven by `lbm-runtime` is the only production
+  execution engine.
+* **Deterministic fuzzing (`lbm-fuzz`).** Dependency-free xorshift64* campaign
+  over module bytes, capsules and registry images; checks panic-freedom,
+  canonicalization idempotence, encoder/decoder agreement, verifier report
+  consistency and container round-trips. Failures report seed/iteration/input;
+  CI runs a 100k-input job. The same invariant bodies are exposed as
+  `fuzz_parser` / `fuzz_verifier` / `fuzz_runtime` / `fuzz_capsule` /
+  `fuzz_registry` for the coverage-guided cargo-fuzz targets, whose committed
+  seed corpora are generated by `lbm-fuzz --write-corpus fuzz/corpus` and
+  replay-tested.
+* **Machine-readable CLI and observability (ADR-017).** Every `lbm` command
+  accepts `--json` and prints one envelope
+  `{"schema":"lbm-cli/1","command":...,"ok":bool,"data":...,"error":...}`;
+  errors keep the envelope and the existing exit codes. `run --json` includes
+  typed outputs, evidence digest, evidence record and the execution event
+  list. The library exposes `ExecutionEvent` (`FunctionEntered`,
+  `FunctionReturned`, `CapabilityRequested`, `TrapRaised`, `Finished`), an
+  object-safe `EventSink` (`NoopEventSink`, `Vec<ExecutionEvent>`) and
+  `execute_with_events` / `Runtime::run_with_events`; events are descriptive
+  and cannot alter execution. `DiagCode::ALL` and
+  `docs/specification/DIAGNOSTICS-0.1.md` document every diagnostic code.
+  Schema and event details are in `docs/guide/observability.md`.
+* **Performance baseline and verified-module cache (ADR-018).** `lbm-bench`
+  measures parse, canonicalize, verify, execute, runtime, interval/bounded
+  proof, capsule and registry paths in release mode; `bench/baseline.json`
+  (`lbm-bench/1`) stores reference ns/op numbers and `./scripts/bench.sh`
+  fails on regression beyond a factor (default 2.0 locally, 10.0 in the CI
+  `bench` job). `VerificationCache` is an opt-in bounded FIFO cache keyed by
+  `(module_hash, policy_hash)`. Interpreter operands are borrowed from the SSA
+  environment instead of cloned; procedure in `docs/operations/PERFORMANCE.md`.
+* **API and documentation governance (ADR-019).** Every library crate keeps
+  `#![deny(missing_docs)]` alongside `#![forbid(unsafe_code)]`, CI runs
+  `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`, and
+  `docs/SEMVER.md` defines the semver policy, changelog discipline and the
+  four version axes. In particular **"0.1.1 extension" is a specification
+  revision, not a crate or format version**: modules using `LOOP.BOUND`/`CALL`
+  remain module format 0.1.0 / ABI 1, and `lbm --version` prints the CLI
+  version, module format (0.1.0) and ABI (1) separately. `CHANGELOG.md`
+  records user-visible changes under `Unreleased`.
+* **Signed policy bundles and policy operations (P1-6, ADR-021).**
+  `SignedPolicy` in `lbm-scp` distributes a `VerifyPolicy` with a deterministic
+  binary encoding and an Ed25519 signature over
+  `"LBM-POLICY-SIGNATURE-V0.1" || policy_hash`. Decode rejects stale embedded
+  hashes (`PolicyHashMismatch`), unsorted grants, unknown effect bits and
+  trailing bytes; `TrustStore` verification reuses the capsule rotation,
+  validity-window and revocation rules. CLI `lbm policy hash|sign|inspect|
+  verify` plus `--policy-bundle <file> --policy-key/--policy-hash
+  [--policy-signer]` on every policy-taking command. A bundle signature proves
+  distribution origin only — the receiver's verifier remains authoritative.
+  Procedures: `docs/operations/POLICY.md` and `docs/operations/KEY-MANAGEMENT.md`.
+
+## Guarantees and limits
+
+* Only `FILE_READ`, `HASH_COMPUTE`, `MEMORY_ALLOC`, `OUTPUT_EMIT` are available
+  capability operations. `NETWORK`, `PROCESS_SPAWN`, `FILE_WRITE`, `CRYPTO_SIGN`
+  and `EXTERNAL_STATE_MUTATION` are unavailable even though their effect bits
+  exist in `EffectSet`.
+* Unknown opcodes are rejected. Terminators may not appear as instructions.
+* Cycles are allowed only through headers declaring a legal `LOOP.BOUND`; back
+  edges to undeclared targets remain `UNBOUNDED_LOOP`. The bound is enforced by
+  the interpreter (trap `LOOP_BOUND = 4`) and mirrored by the WASM backend; it
+  is an explicit visit bound, not a semantic termination proof.
+* Default policy is deny-all: `PURE` effects, no capability grants. A module
+  holds only *claims*; the host policy and the `CapabilityHost` hold authority.
+* Capability lifecycle is enforced at call time, before quota is charged or the
+  host is invoked: `grant_state` reads the host's logical clock (`now()`) and
+  revocation oracle (`is_revoked()`); a grant with `expiry != 0` expires when
+  `now >= expiry` and fails closed when the host has no clock, while a
+  non-empty `revocation_id` reported by the host yields
+  `CAPABILITY_REVOKED`. `expiry == 0` never expires; default hosts report no
+  clock and nothing revoked.
+* Budgets are enforced twice: static estimates at verification, and interpreter
+  metering at runtime (`min(caller config, module budget)` for fuel, memory and
+  the opt-in wall-clock guard). Fuel is the deterministic deadline; the
+  wall-clock guard is off by default and its `Timeout` is timing-dependent by
+  definition. `input_limit` is checked before execution; `output_limit` is
+  checked before the `OUTPUT_EMIT` host call, so an over-limit emission never
+  reaches the host. Arithmetic is checked; overflow and division by zero trap.
+* Registry persistence never exposes a torn write: files are replaced
+  atomically and objects are written before the index; `load` re-validates
+  every referenced object, and a missing/altered object is an error rather
+  than a silent fallback. The writer lock is advisory and an orphaned lock
+  fails closed until an operator removes it (ADR-009).
+* Modules may declare several functions; `Runtime::run` executes the first and
+  `Runtime::run_function` selects a function by id. Internal `CALL`s are
+  acyclic and share the caller's budgets; recursion is rejected statically.
+* Unknown TLV tags are rejected in 0.1, including non-critical ones.
+* A signature proves origin/integrity of bytes only, never permission. A module
+  cannot ship its own proof; EVIDENCE/DATA/VIEW extras are preserved but ignored
+  by the verifier. Stored registry records, SCP requests/evidence and proof
+  records never substitute for verification.
+* `VerifiedModule` is constructible only by `lbm-verifier` and is bound to one
+  `policy_hash`; the runtime re-checks acceptance, policy hash and module hash
+  before every execution.
+
+## Documentation
+
+| Document | Content |
+|----------|---------|
+| `docs/guide/authoring-programs.md` | user guide: authoring `ProgramPlan` JSON, bounded loops and calls, CLI build/verify/run with typed inputs, policy flags and capability lifecycle |
+| `SECURITY.md` | vulnerability reporting, scope, verification controls, embedder hardening |
+| `docs/RELEASE.md` | release runbook: pipeline stages, cutting a release, verifying signed artifacts, rollback |
+| `docs/SEMVER.md` | versioning policy: crate semver rules, public API definition, changelog discipline, specification revision vs module format/ABI, auxiliary schema ids |
+| `CHANGELOG.md` | user-visible changes (Keep a Changelog; `Unreleased` section for pending entries) |
+| `docs/guide/observability.md` | `lbm-cli/1` JSON envelopes, execution events, sink composition, diagnostic reference |
+| `docs/operations/PERFORMANCE.md` | benchmark harness, baseline and regression gate, verification cache, interpreter allocation notes |
+| `docs/operations/POLICY.md` | signed policy bundles: wire format, CLI, distribution/pinning, rotation and policy incident runbooks |
+| `docs/ROADMAP-production.md` | prioritized production-readiness plan (P0/P1/P2 gaps, milestones, exit criteria) |
+| `docs/specification/LBM-0.1.md` | overview, pipeline, frozen decisions, dependency DAG, deviations, acceptance mapping |
+| `docs/specification/BSIR-0.1.md` | semantic IR, block arguments, terminators, bounded loop headers, effect/capability model |
+| `docs/specification/TYPE-0.1.md` | type table and type kinds |
+| `docs/specification/OPCODE-0.1.md` | opcode ids, signatures, costs, effects, `LOOP.BOUND` semantics |
+| `docs/specification/BINARY-0.1.md` | header, section table, TLV tags, canonicalization, hash domains |
+| `docs/specification/VERIFIER-0.1.md` | policy, six check families, diagnostics, acceptance |
+| `docs/specification/EFFECT-0.1.md` | effect bits, declared vs actual effects, capability grants, delegation, hosts |
+| `docs/specification/RESOURCE-0.1.md` | budgets, fuel cost model, static estimate with loop multiplier, runtime meters |
+| `docs/specification/EVIDENCE-0.1.md` | report, certificate, execution evidence, Ed25519 envelope, HumanView |
+| `docs/specification/PROOF-0.1.md` | properties, three proof engines, records, trust boundary |
+| `docs/specification/SCP-0.1.md` | capsule wire format, signature envelope, receiver acceptance, composition |
+| `docs/specification/REGISTRY-0.1.md` | model, audit records, revocation, image format, re-verification on instantiation |
+| `docs/specification/WASM-0.1.md` | supported fragment, exports, trap global, control-flow encoding, tests |
+| `docs/specification/FUZZ-0.1.md` | deterministic campaign, generator, invariants, CLI, limits |
+| `docs/specification/DIAGNOSTICS-0.1.md` | reference table of every `DiagCode` and its meaning |
+| `docs/architecture/system-architecture.md` | layers, data flow, trust-boundary objects |
+| `docs/architecture/trust-model.md` | parties, threats, TCB, out-of-scope |
+| `docs/architecture/execution-model.md` | lifecycle, semantics, budgets, traps, evidence |
+| `docs/decisions/ADR-001-ir.md` | why an in-tree BSIR |
+| `docs/decisions/ADR-002-binary.md` | why fixed header + TLV, and the recorded field-shape decisions |
+| `docs/decisions/ADR-003-runtime.md` | why a Rust interpreter + explicit runtime/broker |
+| `docs/decisions/ADR-004-verification.md` | why six check families, policy-bound tokens, non-authoritative evidence |
+| `docs/decisions/ADR-005-bounded-loops.md` | `LOOP.BOUND` extension: rules, static multiplier, alternatives |
+| `docs/decisions/ADR-006-post-0.1-boundaries.md` | boundaries for proof, SCP, registry, WASM, fuzz |
+| `docs/decisions/ADR-007-internal-calls.md` | `CALL` extension: acyclic call graph, typing, effects, budgets, alternatives |
+| `docs/decisions/ADR-008-capability-lifecycle.md` | capability expiry and revocation enforced at call time via host clock and revocation oracle |
+| `docs/decisions/ADR-009-registry-durability.md` | crash-safe registry writes, writer lock, object integrity on load, format-version migration hook |
+| `docs/decisions/ADR-010-deterministic-deadlines.md` | fuel-only default, opt-in wall-clock guard, host-call budgets and post-call deadline enforcement |
+| `docs/decisions/ADR-011-security-gate.md` | cargo-fuzz targets/corpora, audit/deny/SBOM gate, CI matrix, advisory upgrade, signed release workflow |
+| `docs/decisions/ADR-012-trust-store-and-signed-evidence.md` | multi-key trust store with rotation/revocation, capsule v2 freshness/replay, host-signed evidence |
+| `docs/decisions/ADR-013-production-execution-engine.md` | interpreter is the only production engine; WASM is diagnostic-only |
+| `docs/decisions/ADR-015-repairing-model-generation-loop.md` | provider-agnostic bounded validate-and-repair generation loop and JSON-Lines sidecar bridge |
+| `docs/decisions/ADR-016-proof-engine-depth.md` | solver invocation with model validation, interprocedural interval, certificates, parallel deterministic BMC, SMT call inlining |
+| `docs/decisions/ADR-017-cli-json-and-events.md` | `lbm-cli/1` JSON envelopes, execution events and object-safe sink, diagnostics reference |
+| `docs/decisions/ADR-018-performance-baseline-and-cache.md` | dependency-free benchmark harness, committed baseline and CI gate, verified-module cache, operand borrowing |
+| `docs/decisions/ADR-019-api-and-documentation-governance.md` | semver policy, version-axis clarity, changelog discipline, `missing_docs` and rustdoc gates |
+| `docs/decisions/ADR-020-external-review-waiver.md` | P0-7 waiver: no independent security review performed; pilot-scoped risk acceptance and compensating controls |
+| `docs/decisions/ADR-021-signed-policy-bundles.md` | `SignedPolicy` bundles, CLI policy surface, trust boundary and dependency direction |
+| `docs/decisions/ADR-022-p2-deferred.md` | P2 platform/ecosystem items deferred beyond the 0.1 production milestone |
+| `docs/decisions/ADR-023-fuzz-campaign-gate-waiver.md` | 72-hour fuzz campaign gate not run; pilot waiver and public-release requirement |
+| `docs/operations/KEY-MANAGEMENT.md` | trust-store rotation/overlap, revocation and host signing key procedure |
+
+## Examples and checks
+
+```sh
+# author programs from declarative plans (also try examples/plans/file_digest.plan.json)
+cargo run -p lbm-cli -- plan build examples/plans/arithmetic.plan.json -o /tmp/arithmetic-plan.lbm
+cargo run -p lbm-cli -- prove /tmp/arithmetic-plan.lbm --function 0 --property returns:2097152
+cargo run -p lbm-cli -- plan build examples/plans/sum_with_helper.plan.json -o /tmp/sum.lbm
+cargo run -p lbm-cli -- run /tmp/sum.lbm --input u64:4
+
+# end-to-end SDK tour: dual-mode generation, verification, execution, evidence, HumanView
+cargo run -p lbm-sdk --example end_to_end
+
+# side-rail lifecycle: model plan, bounded proof, registry persistence, signed capsule, WASM
+cargo run -p lbm-sdk --example lifecycle
+
+# one-shot local gate: fmt check + clippy -D warnings + workspace tests + 20k fuzz inputs
+./scripts/check.sh
+
+# rebuild tests/fixtures/*.lbm from the built-in examples
+./tools/regenerate-fixtures.sh
+
+# security gate: advisories, license/ban/source policy, deterministic SBOM
+cargo audit
+cargo deny check
+python3 scripts/sbom.py --check > /dev/null
+
+# coverage-guided fuzzing (needs nightly + `cargo install cargo-fuzz --locked`)
+./scripts/fuzz-targets.sh 10
+```
+
+CI (`.github/workflows/ci.yml`) runs `scripts/check.sh` on Linux, macOS and
+Windows for both stable Rust and the MSRV 1.85.0, plus a `docs` job
+(`RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`), a `bench` job
+(`./scripts/bench.sh 10.0`), a `fuzz` job (`cargo test -p lbm-fuzz` and a
+100k-input campaign), a `fuzz-targets` job (cargo-fuzz, 20 s per target) and a
+`security` job (cargo-audit, cargo-deny, CycloneDX SBOM artifact). Tags `v*`
+trigger `.github/workflows/release.yml`
+(tests + release binary per OS, archives with docs, SBOM, `SHA256SUMS`,
+keyless Sigstore signature bundles, build provenance attestations and a GitHub
+Release; see `docs/RELEASE.md`). The WASM differential tests automatically run
+when `node` is on `PATH` and otherwise skip execution while keeping the
+pure-Rust structural checks.
+
+## Testing
+
+`cargo test --workspace` runs 223 tests: crate unit/integration tests plus
+nineteen integration suites in `tests/suite/tests/`:
+
+* `binary.rs` — framing, bounds, ordering, overlap, per-section hashes, TLV rules
+* `verifier.rs` — every check family, positive and negative cases
+* `runtime.rs` — execution, limits, traps, capability mediation and lifecycle
+  (expiry/revocation refused before the host is invoked), policy binding
+* `interoperability.rs` — fixtures, pinned hashes, dual-mode convergence,
+  HumanView traceability, forged-proof rejection, Ed25519 envelope
+* `fuzz_smoke.rs` — deterministic mutation smoke runs (no panics, bounded time)
+* `loops.rs` — bounded loops: verification, runtime traps, fuel multiplier,
+  malformed `LOOP.BOUND` declarations
+* `calls.rs` — internal `CALL`: typing from the callee, undefined target,
+  recursion/diamond call graphs, effect propagation, interprocedural fuel and
+  payload bounds, callee loop traps, bounded proofs across calls
+* `model_generator.rs` — declarative plans (including `loop_bound` and `call`
+  ops, shipped example plans and verifier-side call checks), `RuleModel`,
+  dual-mode convergence, policy checks
+* `scp.rs` — capsule canonical bytes, tampering/order rejection, receiver
+  acceptance, signatures, requests/evidence non-authority, composition
+* `registry.rs` — content addressing, audit records, revocation, persistence
+  and fresh re-verification on instantiation
+* `registry_durability.rs` — atomic saves, stale-temp recovery, object
+  integrity on load, truncated/newer format rejection, writer lock and
+  concurrent/threaded contention
+* `deadlines.rs` — fuel-only determinism with slow hosts, opt-in wall-clock
+  guard, module-budget capping, host-call budgets, cooperative
+  `CAPABILITY_TIMEOUT` and late-result/emission discard
+* `wasm.rs` — WASM structural validity and Node.js differential execution
+  against the interpreter, including multi-function `CALL` modules and the
+  shipped loop + call plan (skipped without Node)
+* `trust.rs` — trust store rotation/validity/revocation, capsule v2 freshness/replay, signed evidence
+* `model_repair.rs` — bounded validate-and-repair loop, typed rejections, JSON-Lines candidate bridge, adversarial plans
+* `observability.rs` — runtime events, sink composition, diagnostic reference coverage
+* `performance.rs` — `VerificationCache` behaviour and benchmark baseline schema
+* `governance.rs` — per-crate lint gates (`forbid(unsafe_code)`, `deny(missing_docs)`), versioning/changelog documents, and policy/waiver record assertions
+* `policy.rs` — signed policy bundles: deterministic encoding, signature/tamper binding, malformed-input rejection, trust-store rotation/revocation, and verifier authority over signed policies
+
+Crate-level suites: `lbm-proof` (9 tests: static proofs, bounded proofs,
+counterexamples, record forgery, SMT script obligations, certificates and
+solver invocation), `lbm-fuzz` (6 campaign tests including committed
+cargo-fuzz corpus replay and drift checks), `lbm-cli` (13 black-box CLI
+tests covering prove/SMT/records, JSON envelopes,
+WASM output, capsule build/inspect/tamper rejection, the registry
+add/list/instantiate/revoke/audit lifecycle and lock/corruption fail-closed
+behaviour, typed `run --input` / `--function`, `plan build` in IR and
+direct-binary modes, policy flags for capability plans, capability lifecycle
+`--now` / `--revoke`, `policy hash/sign/inspect/verify` and `--policy-bundle`
+authentication, JSON envelopes and version/help output), plus unit tests in `lbm-hash`,
+`lbm-memory`, `lbm-opcode`, `lbm-resource`, `lbm-capability` (including
+`invoke_within` default delegation) and `lbm-sdk`.
+
+Pinned example hashes (canonical bytes are byte-identical across processes
+and unchanged by the 0.1.1 extension):
+
+| Example | ModuleHash |
+|---------|------------|
+| arithmetic | `5fbdceb9734dd2d4131295f0b46efccd1d17555efd356da9ee813f1de9ae8e5e` |
+| file-digest | `0de0111392e2138679e6946ed07906d5f4f368c1354c1cbbde649cc3a5622b37` |
+| branch | `1c4ae009c6c1f2f41edb5a4a245e0b8f14c323f9fd7e3838032cc79ef5cf026d` |
+| division | `66300b71893bfd52184c9470e577213bda45f7fadecd1da1d55a9f6e4069bfa5` |
+| emit | `b59d3be10e44141831dc2837a5d81988ba173126925dd5a375c48fa77633eb6b` |
+
+`tests/fixtures/*.lbm` are generated from those examples with `lbm build`.
+
+## Status
+
+Delivered: the full 0.1 core (spec, binary format, parser, canonicalizer,
+encoder, hash domains, pinned fixtures, verifier, interpreter/runtime,
+evidence, HumanView, generator boundary, SDK, CLI) and the subsequent
+extensions — bounded loops, acyclic internal calls, model-driven generator,
+descriptive proofs, SCP exchange, semantic registry, numeric WASM backend,
+deterministic fuzzing in CI. End-user authoring is available through
+`lbm plan build` (IR and direct-binary modes), typed `lbm run --input` /
+`--function`, policy flags for capability-using modules, and call-time
+capability lifecycle enforcement (host clock + revocation oracle, CLI
+`--now` / `--revoke`), documented in `docs/guide/authoring-programs.md` with
+example plans in `examples/plans/`.
+
+Production-readiness work is tracked in `docs/ROADMAP-production.md`:
+**done** — P0-1 capability lifecycle (ADR-008), P0-4 registry durability
+(ADR-009), P0-2 deterministic deadlines and host-call budgets (ADR-010),
+P0-6 security engineering gate (ADR-011), P0-5 trust store and signed
+evidence (ADR-012), P0-3 production execution-engine decision (ADR-013),
+P1-1 model repair loop (ADR-015), P1-2 proof engine depth (ADR-016),
+P1-3 CLI JSON envelopes and observability events (ADR-017), P1-4 performance
+baseline and verification cache (ADR-018), P1-5 API and documentation
+governance (ADR-019), P1-6 signed policy bundles and policy operations
+(ADR-021).
+**Waived / open** — P0-7 external review has not been performed; ADR-020
+records a written pilot-scoped risk acceptance, so production-ready exit
+criterion 2 remains unmet. The 72-hour coverage-guided fuzz campaign has not
+been run; ADR-023 waives it for the pilot and keeps it a required public-release
+gate (audit, deny and SBOM checks are clean and enforced in CI). P2 platform
+items are deferred beyond 0.1 by ADR-022. The workspace is therefore
+pilot-ready under written waivers, not unconditionally production-ready.
+
+Versioning at a glance: crate version `0.1.0`, module format `0.1.0`, ABI `1`,
+specification revision `0.1.1` (the bounded-loop and call extensions are an
+additive specification revision on top of format 0.1.0). `lbm --version` prints
+the first three separately; see `docs/SEMVER.md`.
+
+Still out of scope: an LLM-backed generator model (the repair trait and
+JSON-Lines sidecar bridge exist; the model itself is external), in-process SMT
+solving (an external solver is invoked as a process), native code backends, a
+networked multi-writer registry service, capabilities/byte operations in the
+WASM backend, recursion (internal calls must be acyclic), and semantic
+termination proofs beyond explicit loop bounds.
+
+## License
+
+Apache-2.0. See `LICENSE`.

@@ -1,0 +1,25 @@
+[package]
+name = "lbm-proof"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Formal properties for LBM 0.1 pure functions: interval proofs, bounded exhaustive model checking and SMT-LIB2 obligations"
+
+[dependencies]
+lbm-core.workspace = true
+lbm-types.workspace = true
+lbm-opcode.workspace = true
+lbm-ir.workspace = true
+lbm-hash.workspace = true
+lbm-verifier.workspace = true
+lbm-interpreter.workspace = true
+lbm-capability.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+lbm-generator.workspace = true
+lbm-canonical.workspace = true
+serde_json.workspace = true

@@ -1,0 +1,12 @@
+[package]
+name = "lbm-capability"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Capability broker interface, grants, delegation and reference hosts"
+
+[dependencies]
+lbm-core.workspace = true
+lbm-ir.workspace = true
+sha2.workspace = true

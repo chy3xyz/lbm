@@ -1,0 +1,16 @@
+[package]
+name = "lbm-fuzz"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Deterministic, dependency-free fuzzing campaign for the LBM untrusted-input boundary (parser, canonicalizer, verifier, runtime, SCP and registry decoders)"
+
+[dependencies]
+lbm-sdk.workspace = true
+lbm-scp.workspace = true
+lbm-registry.workspace = true
+
+[[bin]]
+name = "lbm-fuzz"
+path = "src/main.rs"

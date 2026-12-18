@@ -1,0 +1,11 @@
+# Build artifacts
+/target/
+/fuzz/target/
+/fuzz/artifacts/
+/fuzz/coverage/
+fuzz-artifacts/
+
+# OS / editor noise
+.DS_Store
+*.swp
+*~

@@ -1,0 +1,11 @@
+[package]
+name = "lbm-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "LBM shared identifiers, effect sets, hashes, versions and diagnostics"
+
+[dependencies]
+serde.workspace = true
+hex.workspace = true

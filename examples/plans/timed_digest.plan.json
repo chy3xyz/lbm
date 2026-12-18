@@ -1,0 +1,37 @@
+{
+  "module_id": "lbm.plan.timed-digest",
+  "declared_effects": ["FS_READ"],
+  "capabilities": [
+    {
+      "capability_id": "cap-read-example",
+      "resource_id": "example.txt",
+      "operation": "FILE_READ",
+      "scope": "example-data",
+      "quota": 1,
+      "expiry": 100,
+      "delegation_policy": 0,
+      "revocation_id": "rev-example"
+    }
+  ],
+  "functions": [
+    {
+      "id": 0,
+      "name": "digest_example_file",
+      "params": [],
+      "returns": ["hash256"],
+      "effects": ["FS_READ"],
+      "blocks": [
+        {
+          "id": 0,
+          "args": [],
+          "ops": [
+            {"op": "const_bytes", "result": 1, "bytes": "seed"},
+            {"op": "cap_call", "result": 2, "argument": 1, "capability": 0},
+            {"op": "hash_sha256", "result": 3, "input": 2}
+          ],
+          "terminator": {"kind": "return", "values": [3]}
+        }
+      ]
+    }
+  ]
+}

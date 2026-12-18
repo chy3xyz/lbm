@@ -1,0 +1,12 @@
+[package]
+name = "lbm-effects"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Effect analysis: computes actual effect sets of functions and modules"
+
+[dependencies]
+lbm-core.workspace = true
+lbm-ir.workspace = true
+lbm-opcode.workspace = true

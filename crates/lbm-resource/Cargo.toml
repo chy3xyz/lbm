@@ -1,0 +1,12 @@
+[package]
+name = "lbm-resource"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Static resource analysis and fuel estimation for LBM functions"
+
+[dependencies]
+lbm-core.workspace = true
+lbm-ir.workspace = true
+lbm-opcode.workspace = true

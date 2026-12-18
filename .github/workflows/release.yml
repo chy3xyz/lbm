@@ -1,0 +1,117 @@
+name: release
+
+# Tag-driven release pipeline:
+#   build (Linux / macOS / Windows, tests + release binary)
+#   -> package + CycloneDX SBOM + SHA256SUMS
+#   -> keyless Sigstore (cosign) blob signatures + build provenance attestations
+#   -> GitHub Release with all assets and their .bundle files.
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            binary: target/release/lbm
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            binary: target/release/lbm
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            binary: target/release/lbm.exe
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Test
+        run: cargo test --workspace --locked
+      - name: Build release binary
+        run: cargo build --release --locked -p lbm-cli --bin lbm
+      - name: Smoke test the binary
+        shell: bash
+        run: |
+          "${{ matrix.binary }}" --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lbm-${{ matrix.target }}
+          path: ${{ matrix.binary }}
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Package archives
+        run: |
+          set -euo pipefail
+          mkdir -p release staging
+          for dir in artifacts/lbm-*; do
+            target="${dir#artifacts/lbm-}"
+            stage="staging/lbm-${GITHUB_REF_NAME}-${target}"
+            mkdir -p "$stage"
+            if [ -f "$dir/lbm.exe" ]; then
+              bin="lbm.exe"
+            else
+              bin="lbm"
+            fi
+            cp "$dir/$bin" "$stage/$bin"
+            chmod +x "$stage/$bin" || true
+            cp LICENSE README.md SECURITY.md "$stage/"
+            if [ "$bin" = "lbm.exe" ]; then
+              (cd staging && zip -qr "../release/lbm-${GITHUB_REF_NAME}-${target}.zip" "lbm-${GITHUB_REF_NAME}-${target}")
+            else
+              tar -C staging -czf "release/lbm-${GITHUB_REF_NAME}-${target}.tar.gz" "lbm-${GITHUB_REF_NAME}-${target}"
+            fi
+          done
+          ls -l release
+      - name: Generate CycloneDX SBOM and checksums
+        run: |
+          set -euo pipefail
+          python3 scripts/sbom.py --output release/sbom.cdx.json --check
+          cd release
+          sha256sum lbm-*.tar.gz lbm-*.zip sbom.cdx.json | sort -k2 > SHA256SUMS
+          cat SHA256SUMS
+      - uses: sigstore/cosign-installer@v3
+      - name: Sign artifacts (keyless Sigstore)
+        run: |
+          set -euo pipefail
+          cd release
+          for file in lbm-*.tar.gz lbm-*.zip sbom.cdx.json SHA256SUMS; do
+            cosign sign-blob --yes --bundle "${file}.bundle" "$file"
+          done
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            release/lbm-*.tar.gz
+            release/lbm-*.zip
+            release/sbom.cdx.json
+            release/SHA256SUMS
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release create "$GITHUB_REF_NAME" release/* \
+            --verify-tag \
+            --generate-notes \
+            --title "LBM $GITHUB_REF_NAME"

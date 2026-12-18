@@ -1,0 +1,101 @@
+# LBM production readiness roadmap
+
+Status: living plan · Snapshot: 2026-12-18
+
+This document turns the "MVP → production" gap analysis into an ordered,
+verifiable work plan. The MVP is a single-process reference implementation with
+a complete trust-boundary story for the 0.1 language, the 0.1.1 extensions and
+the post-0.1 side rails (proof, SCP, registry, WASM, fuzz). Production requires
+deployable, operable and auditable behaviour around that core.
+
+Priorities:
+
+* **P0** — blockers for handling real permissions or real data.
+* **P1** — required before a team pilot or external trial.
+* **P2** — platform scale, ecosystem and long-term evolution.
+
+Effort figures are rough engineer-days (one engineer familiar with the code).
+
+## Current snapshot
+
+| Area | State at snapshot |
+|------|-------------------|
+| Acceptance criteria | 26 rows in `LBM-0.1.md` §6: 23 MVP rows plus lifecycle (24, ADR-008), registry durability (25, ADR-009) and deterministic deadlines (26, ADR-010); security gate recorded in ADR-011 |
+| Tests | 223 passing, 0 failed (`cargo test --workspace`), green on stable and on MSRV Rust 1.85.0 |
+| Quality gate | `./scripts/check.sh`: fmt, `clippy -D warnings`, workspace tests, 20k deterministic fuzz inputs; CI also runs rustdoc (`docs`) and benchmark regression (`bench`) jobs |
+| Pinned fixtures | 5 fixtures unchanged; pinned hashes in README |
+| Dependencies | `sha2` 0.10 (+ 0.11.0 pinned in `Cargo.lock` for the `ed25519-dalek` 3 chain), `serde`/`serde_json`, `thiserror`, `hex`, `ed25519-dalek` 3.0.0 (`curve25519-dalek` 5.1.0); no `unsafe` anywhere; `cargo audit` and `cargo deny check` clean |
+| CI | `check` matrix Linux/macOS/Windows × {stable, 1.85.0}; `docs` (`RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`); `bench` (`scripts/bench.sh 10.0`); `fuzz` (100k campaign); `fuzz-targets` (cargo-fuzz, 5 targets); `security` (cargo-audit, cargo-deny, SBOM); tag-driven `release` workflow (keyless Sigstore signatures + provenance attestations, SBOM attached) |
+| Governance | `docs/SEMVER.md`, `CHANGELOG.md`, `#![deny(missing_docs)]` on every library crate, `tests/suite/tests/governance.rs` (ADR-019); signed policy bundles + operations runbooks (ADR-021) |
+
+## P0 — required before handling real permissions or data
+
+| ID | Work item | Gap today | Definition of done | Effort | Status |
+|----|-----------|-----------|--------------------|--------|--------|
+| P0-1 | Runtime capability lifecycle | `expiry`, `revocation_id` were data only; nothing checked them at call time | Host hooks (`now`, `is_revoked`) + `grant_state`; interpreter refuses expired/revoked grants before `CapabilityHost::invoke`; CLI `run --now/--revoke`; tests + ADR | 1–2 | **Done** (ADR-008) |
+| P0-2 | Deterministic deadlines and host-call isolation | Timeout is wall-clock `elapsed()` polled per instruction; a blocking `CapabilityHost::invoke` cannot be interrupted | Document deterministic fuel-only mode; move deadlines to host-provided monotonic budgets or run host calls with cancellation/timeout; deterministic tests for deadline behaviour | 3–5 | **Done** (ADR-010): fuel-only is the default (`timeout_ms == 0` = no wall-clock deadline, default config 0); wall-clock guard is opt-in and capped by the module budget; `invoke_within(request, Option<HostCallBudget>)` hands the host remaining ms; `CAPABILITY_TIMEOUT` error code maps to `Timeout`; deadline re-checked after return (late result/emission discarded); 5 deadline tests + CLI fuel-only check; blocking-host obligation documented |
+| P0-3 | Decide the production execution engine | WASM backend is a numeric differential-testing backend (no capabilities/bytes, tested under Node only) | Either integrate a Rust WASM engine with fuel/memory metering for untrusted numeric code, or state explicitly in README/spec that the interpreter is the only production engine and WASM is diagnostic | 3–8 | **Done** (ADR-013): decision recorded — `lbm-runtime` driven interpreter is the only production execution engine; `lbm-wasm` is diagnostic-only (no metering, no capabilities/bytes, no trust token, never called by `run`), stated in crate docs, `WASM-0.1.md`, README and system-architecture; a metered engine requires a new ADR |
+| P0-4 | Crash-safe registry persistence and concurrency | `lbm-registry` writes `registry.lbmreg` and objects with plain `fs::write`; no temp-file rename, fsync, locking, recovery, or migration | Atomic temp+rename writes, fsync, advisory lock rejecting concurrent writers, integrity re-check on load, recovery test simulating a partial write, on-disk format version + migration hook | 3–5 | **Done** (ADR-009): atomic temp→fsync→rename→dir fsync; `RegistryLock` (`create_new` `registry.lock`), CLI holds it across load→save; load re-checks every object (`CorruptObject`); stale `.tmp` swept; version gate + `migrate_image` hook; 7 durability tests + CLI lock/corruption test |
+| P0-5 | Trust store and signed evidence | SCP accepts a single `trusted_signer`; no key rotation/revocation, no capsule freshness/replay window; execution evidence is unsigned | Multi-key trust store with key ids and rotation; capsule timestamp/nonce policy; host-signed execution evidence; documented key-management procedure | 3–5 | **Done** (ADR-012): `TrustStore`/`TrustedKey` (rotation overlap, validity windows failing closed without a clock, revocation, `UnknownSigner`/`SignerRevoked`/`SignatureOutsideValidity`), capsule wire v2 with `issued_at` + 16-byte `nonce` (v1 still decodes), `FreshnessPolicy` + `ReplayWindow`/`accept_with_replay`, `SignedEvidence` (Ed25519 over the evidence digest, encode/decode/verify), CLI `run --evidence-key/--evidence-signer` + `evidence_digest`; `docs/operations/KEY-MANAGEMENT.md`; 5 tests in `trust.rs` + CLI test |
+| P0-6 | Security engineering gate | No coverage-guided fuzzing, no `cargo-audit`/`cargo-deny`, no SBOM, no `SECURITY.md`, CI only on Linux/stable (MSRV 1.85 untested) | `cargo-fuzz` targets for parser/verifier/runtime/capsule/registry with committed corpora; audit/deny/SBOM job; `SECURITY.md`; CI matrix Linux/macOS/Windows × stable + 1.85; signed release artifacts | 4–6 | **Done** (ADR-011): 5 cargo-fuzz targets in `fuzz/` + committed corpora + `scripts/fuzz-targets.sh` (locally built, ~150k–200k execs each clean); `deny.toml` + `cargo audit`/`cargo deny check` clean (RUSTSEC-2026-0620 fixed by `ed25519-dalek` 3.0.0 / `curve25519-dalek` 5.1.0, `sha2` 0.11.0 pinned for MSRV); deterministic CycloneDX SBOM `scripts/sbom.py`; `SECURITY.md`; CI matrix tested locally on 1.85; tag release workflow with keyless Sigstore signing + provenance attestations (`docs/RELEASE.md`) |
+| P0-7 | External review | No independent security review of the parser, verifier, interpreter or capability host | Third-party review scoped to the TCB crates; findings triaged and fixed with regression tests | depends on team | **Waived** (ADR-020): no review has been performed; written risk acceptance limits use to a controlled pilot with compensating controls and reopens before any public production release. Exit criterion 2 remains unmet |
+
+## P1 — required before a team pilot or external trial
+
+| ID | Work item | Gap today | Definition of done | Effort | Status |
+|----|-----------|-----------|--------------------|--------|--------|
+| P1-1 | Real model generation loop | Only `RuleModel`/`PlanModel` deterministic stand-ins; no provider adapter, no validate-and-repair retry, no cost/time caps, no adversarial plan corpus | Provider-agnostic plan-generation trait impl (HTTP adapter behind a feature or separate crate); failures fed back into bounded repair attempts; plan validation corpus including malformed/adversarial plans | 5–8 | **Done** (ADR-015): `RepairingIntentModel` trait + bounded `generate_with_repair` (default 3 attempts) feeding typed `Rejection { attempt, stage, messages }` (parse → lower → generation policy → canonicalize → verify) back to the provider; `IntentModelAdapter` over existing models; `JsonLinesModel` sidecar bridge (one compact-JSON plan per line, no network dependency); `GeneratedProgram` on success, `RepairExhausted` with history on exhaustion; 5 tests including an adversarial plan corpus |
+| P1-2 | Proof engine depth | SMT-LIB2 is exported, not solved or checked; interval analysis treats `CALL` as `Unknown` and SMT export rejects it; 4 properties; bounded enumeration is single-threaded and capped at 1,000,000 | External solver invocation with timeout and model validation; interprocedural interval analysis; optional proof certificates re-checkable without re-running the engine; parallel enumeration | 8–12 | **Done** (ADR-016): `solve_with_solver` external solver process with wall-clock timeout, `unsat`→Proved, `sat` models decoded and re-executed on the reference interpreter before `Refuted`, `unknown`→Unknown; interprocedural interval (callee entry bound to caller argument abstractions, hulled returns, recursion stack); `IntervalCertificate` + `prove_static_certified` + `check_interval_certificate` local re-check without the fixpoint; parallel deterministic bounded enumeration (up to 16 workers, smallest-index counterexample); SMT `CALL` inlining; 4 certificate/solver tests + 5 existing proof tests |
+| P1-3 | Machine-readable output and observability | Only `inspect --json`; `verify`/`run`/`prove` print text; library has no event/metrics hooks | `--json` for all commands (stable schema), library-level event callback or tracing feature, diagnostic-code reference covering every `DiagCode` | 3–5 | **Done** (ADR-017): every CLI command accepts `--json` and prints one `lbm-cli/1` envelope `{schema,command,ok,data,error}` (errors keep the envelope and exit codes; `run --json` includes outputs/evidence/events; schema documented in `docs/guide/observability.md`); `ExecutionEvent` + object-safe `EventSink` trait with `execute_with_events` and `Runtime::run_with_events`/`run_with_inputs_and_events`/`run_function_with_events` (no-op sink for existing paths, `Vec<ExecutionEvent>` recording sink); `DiagCode::ALL` + `docs/specification/DIAGNOSTICS-0.1.md` covering all 57 codes with a coverage test; 1 CLI JSON test + 3 observability tests |
+| P1-4 | Performance baseline | No benchmarks or budgets; interpreter allocates per operand list and clones values | Criterion benchmarks for parse/verify/execute/prove/capsule/registry; CI regression threshold; verified-module cache; allocation reduction where benchmarks justify it | 5–8 | **Done** (ADR-018): dependency-free `lbm-bench` harness (12 metrics, `--json`, `--baseline`, `--max-regression`, ns/op over doubling batches); committed `bench/baseline.json` (`lbm-bench/1`) + `scripts/bench.sh` (default factor 2.0, `--update`); CI `bench` job (factor 10.0 for shared runners); `VerificationCache` keyed by `(module_hash, policy_hash)` (bounded FIFO, rejections never cached); interpreter borrows operands from the SSA environment instead of cloning per operand; `docs/operations/PERFORMANCE.md`; 2 performance tests |
+| P1-5 | API and documentation governance | No semver policy, changelog, `missing_docs` gate, rustdoc publishing; "0.1.1 extension" label vs module format 0.1.0 can confuse | Documented semver policy for public crates, changelog discipline, `#![deny(missing_docs)]` on stable crates, docs build job, explicit spec-version vs format-version note | 3–5 | **Done** (ADR-019): `docs/SEMVER.md` (crate semver rules, public API definition, changelog discipline, four version axes and auxiliary schemas); explicit note that "0.1.1 extensions" are a specification revision while modules stay format 0.1.0 / ABI 1 (`lbm --version` prints CLI, format and ABI; `version --json` exposes `cli_version`/`format_version`/`abi_version`); `CHANGELOG.md` (Keep a Changelog); `#![deny(missing_docs)]` on every library crate with all public items documented; CI `docs` job (`RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`); `tests/suite/tests/governance.rs` asserts the gates and documents |
+| P1-6 | Host policy operations | Policies are plain Rust values; no policy signing, distribution or pinning workflow beyond `policy_hash` | Signed policy bundles, documented pinning/rotation procedure, CLI surface to inspect policy hashes; runbook for policy incidents | 3–5 | **Done** (ADR-021): `SignedPolicy` in `lbm-scp` (magic `LBMPOL01` v1, canonical grant ordering, Ed25519 over `LBM-POLICY-SIGNATURE-V0.1 || policy_hash`, rejects stale embedded hash with `PolicyHashMismatch`, trust-store verification sharing rotation/validity/revocation rules); CLI `policy hash|sign|inspect|verify` and `--policy-bundle` with mandatory `--policy-key`/`--policy-hash` + optional `--policy-signer`; `docs/operations/POLICY.md` (distribution, pinning, rotation, incident runbooks) and key-management update; 5 suite tests (`policy.rs`) + CLI test |
+
+## P2 — platform scale, ecosystem and evolution
+
+| ID | Work item | Notes | Effort | Status |
+|----|-----------|-------|--------|--------|
+| P2-1 | Registry as a service | HTTP/gRPC API, authentication/authorization, multi-tenancy, replication/HA, retention and GC, quotas | 15–25 | **Deferred** (ADR-022) |
+| P2-2 | Brokered capability expansion | Controlled `FILE_WRITE`, `NET_CONNECT`, `CLOCK_READ`, `CRYPTO_SIGN` hosts with sandboxing, per-resource limits and audit logs on each platform | 10–20 | **Deferred** (ADR-022) |
+| P2-3 | Embedding and bindings | Python/JS/Go bindings, WASM component, installers (Homebrew formula, container image), HumanView web rendering | 10–15 | **Deferred** (ADR-022) |
+| P2-4 | Capability delegation chains | `delegation_policy` is opaque data; no delegation tokens or chain verification across modules/capsules | 8–12 | **Deferred** (ADR-022) |
+| P2-5 | Interop and standardisation | Conformance suite + golden vectors for third-party implementations, stable specification beyond Architecture Draft | 10–15 | **Deferred** (ADR-022) |
+| P2-6 | Forward compatibility and migration | Unknown TLV tags are rejected in 0.1; future minor versions need optional-tag skipping, module feature negotiation, migration tooling | 5–8 | **Deferred** (ADR-022) |
+
+## Milestones
+
+* **M1 — Pilot ready**: P0-1 (done), P0-4, P0-2, P0-6 (Linux/macOS CI, fuzz targets, audit), P1-1, P1-3.
+* **M2 — Production ready**: all P0 items closed, including P0-5, P0-3 decision, P0-7 external review; plus P1-2, P1-4, P1-5, P1-6.
+* **M3 — Platform**: P2 items, starting with the registry service and bindings.
+
+## Production-ready exit criteria
+
+A release is "production ready" only when all of the following hold and are
+recorded in the repository:
+
+1. Every P0 and P1 item is closed or explicitly waived with a written risk
+   acceptance in `docs/decisions/`.
+2. External security review of the TCB crates is complete and findings are
+   resolved.
+3. Fuzz campaign with coverage guidance runs for at least 72 hours clean;
+   `cargo audit`/`cargo deny` are clean; SBOM is published with the release.
+
+## Production status at snapshot (2026-12-18)
+
+| Criterion | Status |
+|-----------|--------|
+| 1. Every P0/P1 item closed or explicitly waived in `docs/decisions/` | **Met**: P0-1…P0-6 and P1-1…P1-6 are done (ADR-008…019, 021); P0-7 is waived (ADR-020). |
+| 2. External security review complete, findings resolved | **Not met**: no third-party review has been performed; waived for controlled pilot use only by ADR-020. |
+| 3. 72-hour coverage-guided fuzz campaign clean; audit/deny clean; SBOM with release | **Partly met**: `cargo audit` and `cargo deny check` are clean, SBOM generation is deterministic and validated in CI and wired into the tag release workflow (no tagged release executed in this snapshot); the 72-hour campaign has not been run and is waived for pilot by ADR-023, remaining a required public-release gate. |
+
+The workspace is therefore **pilot-ready under written waivers, not
+unconditionally production-ready**. Exit criterion 2 and the 72-hour duration
+of criterion 3 remain outstanding until the external review and long-running
+campaign are completed and recorded.
+4. Crash/concurrency tests demonstrate no registry corruption; expiry and
+   revocation are covered end to end in tests and documented in `EFFECT-0.1.md`.
+5. CI is green on Linux, macOS and Windows, on stable Rust and the declared
+   MSRV, with benchmarks within the recorded baseline.
+6. Installation from the published artifact (not only `cargo run`) works on
+   all supported platforms; the CLI reports its version and the module format
+   it implements.

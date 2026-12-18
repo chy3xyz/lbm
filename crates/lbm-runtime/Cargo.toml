@@ -1,0 +1,18 @@
+[package]
+name = "lbm-runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Execution lifecycle: policy binding, re-verification, capability-mediated execution and evidence recording"
+
+[dependencies]
+lbm-core.workspace = true
+lbm-ir.workspace = true
+lbm-canonical.workspace = true
+lbm-hash.workspace = true
+lbm-verifier.workspace = true
+lbm-interpreter.workspace = true
+lbm-capability.workspace = true
+lbm-evidence.workspace = true
+thiserror.workspace = true

@@ -1,0 +1,36 @@
+[package]
+name = "lbm-conformance"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Conformance and acceptance tests for LBM 0.1 (Sprint 1 + verifier/runtime/interop)"
+
+[dependencies]
+
+[dev-dependencies]
+lbm-sdk.workspace = true
+lbm-core.workspace = true
+lbm-types.workspace = true
+lbm-opcode.workspace = true
+lbm-ir.workspace = true
+lbm-binary.workspace = true
+lbm-parser.workspace = true
+lbm-canonical.workspace = true
+lbm-encoder.workspace = true
+lbm-hash.workspace = true
+lbm-verifier.workspace = true
+lbm-runtime.workspace = true
+lbm-interpreter.workspace = true
+lbm-evidence.workspace = true
+lbm-generator.workspace = true
+lbm-humanview.workspace = true
+lbm-capability.workspace = true
+lbm-scp.workspace = true
+lbm-registry.workspace = true
+lbm-wasm.workspace = true
+lbm-proof.workspace = true
+lbm-resource.workspace = true
+ed25519-dalek.workspace = true
+serde_json.workspace = true

@@ -1,0 +1,15 @@
+[package]
+name = "lbm-registry"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Semantic Module Registry 0.1: content-addressed canonical modules, verification records, revocation and receiver-side re-verification on instantiation"
+
+[dependencies]
+lbm-core.workspace = true
+lbm-hash.workspace = true
+lbm-parser.workspace = true
+lbm-canonical.workspace = true
+lbm-verifier.workspace = true
+thiserror.workspace = true

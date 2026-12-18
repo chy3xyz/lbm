@@ -1,0 +1,16 @@
+[package]
+name = "lbm-evidence"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Evidence objects: verification certificates, execution attestations and Ed25519 signature envelopes"
+
+[dependencies]
+lbm-core.workspace = true
+lbm-canonical.workspace = true
+lbm-verifier.workspace = true
+lbm-hash.workspace = true
+ed25519-dalek.workspace = true
+serde.workspace = true
+thiserror.workspace = true

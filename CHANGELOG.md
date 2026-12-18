@@ -1,0 +1,100 @@
+# Changelog
+
+All notable changes to the LBM workspace are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the versioning
+rules are in `docs/SEMVER.md`. Versions are workspace crate versions; the
+module format has its own version (currently 0.1.0, ABI 1) and does not change
+with every entry.
+
+## [Unreleased]
+
+### Added
+
+- **Trust store and signed evidence (P0-5, ADR-012).** `TrustStore` /
+  `TrustedKey` with rotation overlap, validity windows (fail closed without a
+  clock) and revocation; `ReceivePolicy` trust/freshness fields; capsule wire
+  v2 with `issued_at` and nonce (v1 still decodes); `FreshnessPolicy`,
+  `ReplayWindow` and `Capsule::accept_with_replay`; `SignedEvidence` over the
+  execution-evidence digest; CLI `run --evidence-key/--evidence-signer` and
+  `evidence_digest`.
+- **Repairing generation loop (P1-1, ADR-015).** `RepairingIntentModel`,
+  bounded `generate_with_repair` with typed `Rejection` history, `JsonLinesModel`
+  sidecar bridge and `GeneratedProgram`.
+- **Proof engine depth (P1-2, ADR-016).** External solver invocation
+  (`solve_with_solver`) with timeout and interpreter-validated models, SMT
+  `CALL` inlining, interprocedural interval analysis, re-checkable
+  `IntervalCertificate` (`prove_static_certified`,
+  `check_interval_certificate`) and parallel deterministic bounded model
+  checking.
+- **CLI JSON envelopes and observability events (P1-3, ADR-017).** Every CLI
+  command accepts `--json` and prints one `lbm-cli/1` envelope;
+  `ExecutionEvent` / `EventSink` with `execute_with_events` and
+  `Runtime::run_with_events`; `DiagCode::ALL` and
+  `docs/specification/DIAGNOSTICS-0.1.md`.
+- **Performance baseline and verified-module cache (P1-4, ADR-018).** New
+  `lbm-bench` crate, `bench/baseline.json`, `scripts/bench.sh`, CI `bench` job,
+  `VerificationCache` in `lbm-verifier` keyed by `(module_hash, policy_hash)`,
+  and interpreter allocation reduction (borrowed operands).
+- **Documentation governance (P1-5, ADR-019).** `#![deny(missing_docs)]` on
+  every library crate, `docs/SEMVER.md`, this changelog, CI `docs` job
+  (`RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`), governance
+  test, explicit note on specification revision vs module format version.
+- **External review waiver (P0-7, ADR-020).** Written risk acceptance stating
+  that no independent third-party security review has been performed and the
+  conditions under which the project may be trialled.
+- **Signed policy bundles and policy operations (P1-6, ADR-021).**
+  `lbm_scp::SignedPolicy` (deterministic `LBMPOL01` v1 encoding, Ed25519 over
+  `"LBM-POLICY-SIGNATURE-V0.1" || policy_hash`, `PolicyHashMismatch` on stale
+  embedded hash, `verify` / `verify_key_bytes` / `verify_in_store` reusing
+  `TrustStore` rotation, validity-window and revocation rules); CLI
+  `policy hash|sign|inspect|verify` and `--policy-bundle` with mandatory
+  `--policy-key`/`--policy-hash` on policy-taking commands;
+  `docs/operations/POLICY.md`, policy-key section in KEY-MANAGEMENT.md,
+  JSON schema rows in `docs/guide/observability.md`; `ScpError` gains
+  `PolicyHashMismatch`; 5 suite tests (`policy.rs`) + CLI test.
+- **Fuzz-campaign gate waiver (ADR-023) and P2 deferral (ADR-022).** Written
+  record that the 72-hour coverage-guided campaign has not run (pilot waiver,
+  required before public production release) and that P2 platform/ecosystem
+  items are out of scope for the 0.1 production milestone; roadmap production
+  status table records exit-criteria state honestly.
+
+### Changed
+
+- `lbm-runtime` interpreter is documented as the only production execution
+  engine; `lbm-wasm` is diagnostic-only and never called by `run` (P0-3,
+  ADR-013).
+- Execution is deterministic fuel-only by default (`timeout_ms == 0`); the
+  wall-clock guard is opt-in and bounded by the module budget (P0-2, ADR-010).
+- Registry persistence uses atomic temp+fsync+rename writes, an advisory
+  writer lock and full integrity re-checks on load (P0-4, ADR-009).
+- The interpreter borrows operands from the SSA environment instead of cloning
+  each value per instruction.
+
+### Fixed
+
+- `lbm-scp`: a truncated v2 capsule header (shorter than the 60-byte header)
+  no longer underflows in `Capsule::decode`; it returns
+  `ScpError::Malformed` (found by the coverage-guided fuzzing work, covered
+  by `truncated_v2_header_is_rejected`).
+
+### Security
+
+- CI matrix (Linux/macOS/Windows × stable/1.85.0), `cargo audit`,
+  `cargo deny check`, deterministic SBOM and signed release workflow with
+  keyless Sigstore signatures and provenance attestations (P0-6, ADR-011).
+- Coverage-guided cargo-fuzz targets with committed corpora for parser,
+  verifier, runtime, capsule and registry boundaries.
+
+## [0.1.0] - 2026-12-18
+
+### Added
+
+- Initial reference implementation of LBM 0.1: canonical BSIR, binary
+  container, parser/canonicalizer/encoder, independent verifier, metered
+  reference interpreter, runtime policy binding and evidence recording.
+- 0.1.1 specification revision: bounded loops via `LOOP.BOUND` (ADR-005) and
+  acyclic internal calls via `CALL` (ADR-007), without changing module format
+  0.1.0 or ABI 1.
+- Side rails: HumanView, proof engine, SCP capsule exchange, registry,
+  diagnostic WASM backend, deterministic fuzz campaign, generator and SDK
+  facade, reference CLI.

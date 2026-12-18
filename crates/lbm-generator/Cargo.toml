@@ -1,0 +1,21 @@
+[package]
+name = "lbm-generator"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "AI generator interface: dual-mode IR and direct-binary generation converging on one verifier"
+
+[dependencies]
+lbm-core.workspace = true
+lbm-types.workspace = true
+lbm-ir.workspace = true
+lbm-opcode.workspace = true
+lbm-canonical.workspace = true
+lbm-encoder.workspace = true
+lbm-hash.workspace = true
+lbm-verifier.workspace = true
+lbm-binary.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

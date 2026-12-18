@@ -1,0 +1,24 @@
+[package]
+name = "lbm-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Command line interface for LBM 0.1: build, verify, inspect, run, hash, prove, wasm, capsule and registry tools"
+
+[[bin]]
+name = "lbm"
+path = "src/main.rs"
+
+[dependencies]
+lbm-core.workspace = true
+lbm-parser.workspace = true
+lbm-canonical.workspace = true
+lbm-verifier.workspace = true
+lbm-runtime.workspace = true
+lbm-evidence.workspace = true
+lbm-generator.workspace = true
+lbm-humanview.workspace = true
+lbm-sdk.workspace = true
+serde_json.workspace = true
+hex.workspace = true

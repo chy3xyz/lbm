@@ -1,0 +1,87 @@
+{
+  "module_id": "lbm.example.plan-sum-with-helper.0.1",
+  "declared_effects": ["PURE"],
+  "capabilities": [],
+  "functions": [
+    {
+      "id": 0,
+      "name": "sum_to",
+      "params": ["u64"],
+      "returns": ["u64"],
+      "effects": [],
+      "blocks": [
+        {
+          "id": 0,
+          "args": [{"value": 1, "ty": "u64"}],
+          "ops": [{"op": "const_u64", "result": 2, "value": 0}],
+          "terminator": {"kind": "branch", "target": 1, "args": [1, 2]}
+        },
+        {
+          "id": 1,
+          "args": [
+            {"value": 10, "ty": "u64"},
+            {"value": 11, "ty": "u64"}
+          ],
+          "ops": [
+            {"op": "loop_bound", "max_iterations": 8},
+            {"op": "const_u64", "result": 15, "value": 0},
+            {"op": "eq_u64", "result": 14, "lhs": 10, "rhs": 15}
+          ],
+          "terminator": {
+            "kind": "cond_branch",
+            "condition": 14,
+            "then_block": 2,
+            "then_args": [11],
+            "else_block": 3,
+            "else_args": [10, 11]
+          }
+        },
+        {
+          "id": 2,
+          "args": [{"value": 16, "ty": "u64"}],
+          "ops": [],
+          "terminator": {"kind": "return", "values": [16]}
+        },
+        {
+          "id": 3,
+          "args": [
+            {"value": 17, "ty": "u64"},
+            {"value": 18, "ty": "u64"}
+          ],
+          "ops": [
+            {"op": "const_u64", "result": 12, "value": 1},
+            {"op": "sub_u64", "result": 13, "lhs": 17, "rhs": 12},
+            {"op": "call", "result": 19, "function": 1, "args": [18, 17]}
+          ],
+          "terminator": {"kind": "branch", "target": 1, "args": [13, 19]}
+        }
+      ]
+    },
+    {
+      "id": 1,
+      "name": "add",
+      "params": ["u64", "u64"],
+      "returns": ["u64"],
+      "effects": [],
+      "blocks": [
+        {
+          "id": 0,
+          "args": [
+            {"value": 20, "ty": "u64"},
+            {"value": 21, "ty": "u64"}
+          ],
+          "ops": [{"op": "add_u64", "result": 22, "lhs": 20, "rhs": 21}],
+          "terminator": {"kind": "return", "values": [22]}
+        }
+      ]
+    }
+  ],
+  "resources": {
+    "fuel_limit": 10000,
+    "memory_limit": 4096,
+    "timeout_ms": 1000,
+    "input_limit": 64,
+    "output_limit": 64,
+    "capability_call_limit": 0
+  }
+}

@@ -1,0 +1,10 @@
+[package]
+name = "lbm-memory"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Bounded memory meter used by the LBM interpreter"
+
+[dependencies]
+thiserror.workspace = true

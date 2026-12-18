@@ -1,0 +1,13 @@
+[package]
+name = "lbm-parser"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Untrusted-input parser for LBM 0.1 binaries: bounded, checked, non-recursive framing"
+
+[dependencies]
+lbm-core.workspace = true
+lbm-binary.workspace = true
+lbm-hash.workspace = true
+thiserror.workspace = true

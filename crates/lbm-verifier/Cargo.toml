@@ -1,0 +1,21 @@
+[package]
+name = "lbm-verifier"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Independent static verifier for LBM 0.1: syntax, types, CFG/SSA, effects, capabilities, resources"
+
+[dependencies]
+lbm-core.workspace = true
+lbm-types.workspace = true
+lbm-opcode.workspace = true
+lbm-ir.workspace = true
+lbm-effects.workspace = true
+lbm-resource.workspace = true
+lbm-capability.workspace = true
+lbm-binary.workspace = true
+lbm-hash.workspace = true
+lbm-canonical.workspace = true
+lbm-parser.workspace = true
+thiserror.workspace = true

@@ -1,0 +1,15 @@
+[package]
+name = "lbm-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Numeric WASM backend for verified LBM modules: compiles pure u64/bool functions (including bounded loops) into standalone WebAssembly modules for differential testing"
+
+[dependencies]
+lbm-core.workspace = true
+lbm-types.workspace = true
+lbm-opcode.workspace = true
+lbm-ir.workspace = true
+lbm-verifier.workspace = true
+thiserror.workspace = true

@@ -1,0 +1,12 @@
+[package]
+name = "lbm-encoder"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Binary encoder for LBM 0.1: canonical module bytes from BSIR"
+
+[dependencies]
+lbm-core.workspace = true
+lbm-ir.workspace = true
+lbm-canonical.workspace = true

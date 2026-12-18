@@ -1,0 +1,26 @@
+{
+  "module_id": "lbm.example.plan-arithmetic.0.1",
+  "declared_effects": ["PURE"],
+  "capabilities": [],
+  "functions": [
+    {
+      "id": 0,
+      "name": "main",
+      "params": [],
+      "returns": ["u64"],
+      "effects": [],
+      "blocks": [
+        {
+          "id": 0,
+          "args": [],
+          "ops": [
+            {"op": "const_u64", "result": 1, "value": 1024},
+            {"op": "add_u64", "result": 2, "lhs": 1, "rhs": 1},
+            {"op": "mul_u64", "result": 3, "lhs": 2, "rhs": 1}
+          ],
+          "terminator": {"kind": "return", "values": [3]}
+        }
+      ]
+    }
+  ]
+}

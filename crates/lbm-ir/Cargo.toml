@@ -1,0 +1,11 @@
+[package]
+name = "lbm-ir"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "BSIR: typed SSA control-flow intermediate representation for LBM modules"
+
+[dependencies]
+lbm-core.workspace = true
+lbm-types.workspace = true

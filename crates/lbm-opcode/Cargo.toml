@@ -1,0 +1,11 @@
+[package]
+name = "lbm-opcode"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "LBM 0.1 opcode registry: stable identifiers, signatures, effects and cost models"
+
+[dependencies]
+lbm-core.workspace = true
+lbm-types.workspace = true
