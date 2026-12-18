@@ -276,7 +276,8 @@ fn emits_structurally_valid_wasm_for_pure_numeric_functions() {
         );
         assert_wellformed(&bytes);
         if has_node {
-            let dump = format!("/tmp/lbm-wasm-check-{name}-{}.wasm", std::process::id());
+            let dump = std::env::temp_dir()
+                .join(format!("lbm-wasm-check-{name}-{}.wasm", std::process::id()));
             std::fs::write(&dump, &bytes).unwrap();
             let output = Command::new("node")
                 .arg("-e")
