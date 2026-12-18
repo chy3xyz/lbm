@@ -21,7 +21,7 @@ Effort figures are rough engineer-days (one engineer familiar with the code).
 | Area | State at snapshot |
 |------|-------------------|
 | Acceptance criteria | 26 rows in `LBM-0.1.md` §6: 23 MVP rows plus lifecycle (24, ADR-008), registry durability (25, ADR-009) and deterministic deadlines (26, ADR-010); security gate recorded in ADR-011 |
-| Tests | 230 passing, 0 failed (`cargo test --workspace`), green on stable and on MSRV Rust 1.85.0 |
+| Tests | 245 passing, 0 failed (`cargo test --workspace`), green on stable and on MSRV Rust 1.85.0 |
 | Quality gate | `./scripts/check.sh`: fmt, `clippy -D warnings`, workspace tests, 20k deterministic fuzz inputs; CI also runs rustdoc (`docs`) and benchmark regression (`bench`) jobs |
 | Pinned fixtures | 5 fixtures unchanged; pinned hashes in README |
 | Dependencies | `sha2` 0.10 (+ 0.11.0 pinned in `Cargo.lock` for the `ed25519-dalek` 3 chain), `serde`/`serde_json`, `thiserror`, `hex`, `ed25519-dalek` 3.0.0 (`curve25519-dalek` 5.1.0); no `unsafe` anywhere; `cargo audit` and `cargo deny check` clean |
@@ -61,6 +61,7 @@ Effort figures are rough engineer-days (one engineer familiar with the code).
 | P2-4 | Capability delegation chains | `delegation_policy` is opaque data; no delegation tokens or chain verification across modules/capsules | 8–12 | **Deferred** (ADR-022) |
 | P2-5 | Interop and standardisation | Conformance suite + golden vectors for third-party implementations, stable specification beyond Architecture Draft | 10–15 | **Deferred** (ADR-022) |
 | P2-6 | Forward compatibility and migration | Unknown TLV tags are rejected in 0.1; future minor versions need optional-tag skipping, module feature negotiation, migration tooling | 5–8 | **Deferred** (ADR-022) |
+| P2-7 | MCP agent interface | Model Context Protocol server so AI agents can call build/verify/run/prove without shelling out to text CLI | 2–4 | **Done** (ADR-026): `lbm-mcp` stdio JSON-RPC server exposing four tools as a thin CLI adapter returning verbatim `lbm-cli/1` envelopes; `LBM_BIN` pinning, host-controlled policy, no new dependencies, no authority change; 15 protocol and round-trip tests |
 
 ## Milestones
 

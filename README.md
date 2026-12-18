@@ -9,7 +9,7 @@ subsystems.
 > **Core principle:** AI can create programs, but it cannot decide its own
 > permissions and cannot prove itself trustworthy.
 
-The repository is a single Rust workspace (29 library/tool crates plus an
+The repository is a single Rust workspace (30 library/tool crates plus an
 integration-test suite, and the separate cargo-fuzz crate under `fuzz/`). It is an engineering reference: every guarantee below
 is backed by code and tests, and every deviation from the draft specification
 is recorded in `docs/decisions/`.
@@ -39,6 +39,8 @@ Side rails, none of which can grant authority:
   lbm-registry  content-addressed store + audit records; instantiate re-verifies
   lbm-wasm      diagnostic-only numeric WASM backend for differential testing (not a production engine)
   lbm-fuzz      deterministic campaign + cargo-fuzz targets over untrusted bytes
+  lbm-mcp       MCP stdio server exposing build/verify/run/prove to AI agents
+                (thin CLI adapter; grants no authority)
 ```
 
 Both generation modes always pass through the same parser, canonicalizer and
@@ -100,6 +102,10 @@ cargo run -p lbm-cli -- registry list /tmp/lbm-registry
 cargo run -p lbm-registry-service --bin lbm-registry-server -- examples/config/registry-service.json
 cargo run -p lbm-capability-broker --bin lbm-broker -- check examples/config/capability-broker.json
 cargo run -p lbm-capability-broker --bin lbm-broker -- audit examples/config/capability-broker.json 20
+
+# MCP server for AI agents (newline-delimited JSON-RPC on stdio)
+cargo build -p lbm-cli -p lbm-mcp
+LBM_BIN="$PWD/target/debug/lbm" ./target/debug/lbm-mcp
 ```
 
 CLI commands: `build <example> [-o out.lbm]`, `plan build <plan.json>
@@ -214,6 +220,7 @@ separate cargo-fuzz crate under `fuzz/` (excluded from the workspace).
 | `lbm-sdk` | facade re-exports (including SCP, `SignedPolicy`, registry, proof/certificates, verification cache, execution events and WASM types) and convenience helpers |
 | `lbm-bench` | dependency-free release-mode timing harness (`lbm-bench` binary): 12 metrics, `--json`, baseline comparison/update, `--min-ms` (see `docs/operations/PERFORMANCE.md`) |
 | `lbm-cli` | `lbm` binary: build/hash/inspect/verify/run plus prove/wasm/capsule/registry/policy (`hash`, `sign`, `inspect`, `verify`, `--policy-bundle`); every command accepts `--json` (`lbm-cli/1` envelope) |
+| `lbm-mcp` | `lbm-mcp` binary: MCP stdio server exposing `lbm_build`/`lbm_verify`/`lbm_run`/`lbm_prove` to AI agents as a thin CLI adapter; returns verbatim `lbm-cli/1` envelopes, grants no authority (ADR-026) |
 
 Dependency rules: `lbm-ir` never depends on the binary crates; the verifier
 never depends on the generator; the interpreter never depends on the runtime;
@@ -431,6 +438,8 @@ dependency to `lbm-verifier`, `lbm-ir` or `lbm-interpreter`.
 | `docs/operations/POLICY.md` | signed policy bundles: wire format, CLI, distribution/pinning, rotation and policy incident runbooks |
 | `docs/operations/REGISTRY-SERVICE.md` | `lbm-registry-server`: config, bearer tokens, roles, tenant quotas, API, retention and audit |
 | `docs/operations/CAPABILITY-BROKER.md` | `lbm-broker`: config, sandbox rules, host integration, audit and limits |
+| `docs/operations/MCP-SERVER.md` | `lbm-mcp`: client config, handshake, four tools, argv mapping, `lbm-cli/1` result envelope and security model |
+| `docs/decisions/ADR-026-mcp-agent-interface.md` | MCP stdio server decision: thin CLI adapter, no new dependencies, no authority change |
 | `docs/ROADMAP-production.md` | prioritized production-readiness plan (P0/P1/P2 gaps, milestones, exit criteria) |
 | `docs/specification/LBM-0.1.md` | overview, pipeline, frozen decisions, dependency DAG, deviations, acceptance mapping |
 | `docs/specification/BSIR-0.1.md` | semantic IR, block arguments, terminators, bounded loop headers, effect/capability model |
@@ -521,8 +530,9 @@ pure-Rust structural checks.
 
 ## Testing
 
-`cargo test --workspace` runs 230 tests: crate unit/integration tests plus
-twenty-one integration suites in `tests/suite/tests/`:
+`cargo test --workspace` runs 245 tests: crate unit/integration tests (including
+15 MCP protocol/round-trip tests) plus twenty-one integration suites in
+`tests/suite/tests/`:
 
 * `binary.rs` — framing, bounds, ordering, overlap, per-section hashes, TLV rules
 * `verifier.rs` — every check family, positive and negative cases

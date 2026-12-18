@@ -10,6 +10,16 @@ with every entry.
 
 ### Added
 
+- **MCP agent interface (ADR-026).** `lbm-mcp` and the `lbm-mcp` binary: a
+  Model Context Protocol server over newline-delimited JSON-RPC stdio exposing
+  `lbm_build`, `lbm_verify`, `lbm_run` and `lbm_prove` to AI agents. It is a
+  thin adapter that spawns the real `lbm` CLI and returns the verbatim
+  `lbm-cli/1` envelope as MCP tool content, adding no dependencies beyond
+  `serde_json` and granting no authority. `LBM_BIN` pins the CLI binary.
+  Client config and the security model are in `docs/operations/MCP-SERVER.md`;
+  15 protocol and round-trip tests cover the handshake, argv mapping and the
+  full build/verify/run/prove cycle.
+
 - **Registry service (P2-1, ADR-024).** `lbm-registry-service` and the
   `lbm-registry-server` binary: HTTP/1.1 over `std`, bearer-token auth with
   hashed tokens, read/write/admin roles, tenant-isolated registries,

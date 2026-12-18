@@ -1,0 +1,18 @@
+[package]
+name = "lbm-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Model Context Protocol stdio server exposing LBM 0.1 build/verify/run/prove to AI agents"
+
+[lib]
+name = "lbm_mcp"
+path = "src/lib.rs"
+
+[[bin]]
+name = "lbm-mcp"
+path = "src/main.rs"
+
+[dependencies]
+serde_json.workspace = true

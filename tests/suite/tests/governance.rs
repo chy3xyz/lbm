@@ -140,6 +140,30 @@ fn policy_operations_and_waivers_are_recorded() {
     let adr25 = read("docs/decisions/ADR-025-brokered-capabilities.md");
     assert!(adr25.contains("P2-2"));
     assert!(adr25.contains("CRYPTO_SIGN"));
+    let adr26 = read("docs/decisions/ADR-026-mcp-agent-interface.md");
+    for needle in [
+        "lbm-mcp",
+        "lbm_build",
+        "lbm_verify",
+        "lbm_run",
+        "lbm_prove",
+        "Consequences for authority",
+    ] {
+        assert!(adr26.contains(needle), "ADR-026 must cover {needle:?}");
+    }
+    let mcp_ops = read("docs/operations/MCP-SERVER.md");
+    for needle in [
+        "LBM_BIN",
+        "lbm-cli/1",
+        "isError",
+        "tools/call",
+        "2024-11-05",
+    ] {
+        assert!(
+            mcp_ops.contains(needle),
+            "MCP-SERVER.md must cover {needle:?}"
+        );
+    }
     let service_ops = read("docs/operations/REGISTRY-SERVICE.md");
     for needle in [
         "lbm-registry-server",
