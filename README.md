@@ -1,18 +1,69 @@
 # LBM 0.1 — Latent Binary Module
 
+[![CI](https://github.com/chy3xyz/lbm/actions/workflows/ci.yml/badge.svg)](https://github.com/chy3xyz/lbm/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
+[![Rust 1.85+](https://img.shields.io/badge/rustc-1.85%2B-orange.svg)](https://www.rust-lang.org/)
+[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
+[![Tests](https://img.shields.io/badge/tests-245%20passing-success)](#testing)
+
+> **Run code written by AI — without giving it the keys to your machine.**
+> LBM is a verifiable execution protocol: a canonical binary format, an
+> independent verifier, and a metered runtime. The host decides every
+> permission and budget; the program only makes claims.
+
+If you are building with AI-generated code, agents, or any untrusted program,
+the hard question is not "can it run?" — it is **"can I trust what it will do?"**
+LBM answers that with verifier-checked modules, host-controlled capabilities,
+deterministic resource budgets, and optionally signed evidence — so you can
+ship AI-produced programs inside a real trust boundary.
+
+> **Core principle:** AI can create programs, but it cannot decide its own
+> permissions and cannot prove itself trustworthy.
+
+### Who is this for?
+
+* **AI / agent builders** — give model-generated programs a safe, verifiable
+  execution target instead of running generated code directly.
+* **Platform & security engineers** — enforce least-privilege capabilities,
+  deterministic budgets, expiry/revocation and auditable evidence at the host.
+* **Tooling & language enthusiasts** — study or extend a small, `unsafe`-free
+  protocol with a canonical binary format, six verifier check families and a
+  from-scratch fuzzing story.
+
+### Highlights
+
+* 🔒 **Verify before you run** — only `VerifiedModule` values are executable;
+  the runtime re-hashes bytes and re-checks the policy on every execution.
+* 🎯 **Capability-based security** — deny-all by default; grants carry scope,
+  quota, expiry and revocation, enforced *before* the host is called.
+* ⏱️ **Deterministic budgets** — fuel-only by default (no wall clock); opt-in
+  wall-clock guard is capped by the module budget.
+* 📜 **Auditable by design** — every command speaks `--json` (`lbm-cli/1`),
+  execution emits structured events, signatures prove origin only, never
+  permission.
+* 🤖 **Agent-ready** — an MCP server exposes `build/verify/run/prove` to AI
+  agents over stdio (ADR-026).
+* 🧪 **Batteries included** — 245 tests, five cargo-fuzz targets, CI on
+  Linux/macOS/Windows × stable/1.85, audit/deny/SBOM gates.
+
+> **Honest status:** this is an engineering reference at **pilot readiness**,
+> not unconditionally production-ready. An independent security review and the
+> 72-hour coverage-guided fuzz campaign have not been run; both are recorded
+> as written waivers scoped to a controlled pilot (`ADR-020`, `ADR-023`). See
+> [Status](#status) for the exact boundary.
+
 Reference implementation of **LBM 0.1**: a semantic program representation,
 a canonical binary format, an independent verifier, and a metered runtime for
 AI-generated programs — plus the 0.1.1 bounded-loop and acyclic internal-call
 extensions and the post-0.1 exchange, proof, registry, WASM and fuzzing
 subsystems.
 
-> **Core principle:** AI can create programs, but it cannot decide its own
-> permissions and cannot prove itself trustworthy.
-
 The repository is a single Rust workspace (30 library/tool crates plus an
-integration-test suite, and the separate cargo-fuzz crate under `fuzz/`). It is an engineering reference: every guarantee below
+integration-test suite, and the separate cargo-fuzz crate under `fuzz/`). Every guarantee below
 is backed by code and tests, and every deviation from the draft specification
-is recorded in `docs/decisions/`.
+is recorded in `docs/decisions/`. New here? Start with the
+[quick start](#quick-start), then the [use cases](docs/guide/use-cases.md) to
+see what you can build.
 
 ## Pipeline
 
@@ -428,6 +479,7 @@ dependency to `lbm-verifier`, `lbm-ir` or `lbm-interpreter`.
 
 | Document | Content |
 |----------|---------|
+| `docs/guide/use-cases.md` | task-oriented tour: 8 real scenarios (author, security owner, policy admin, audit, supply chain, operator, CI/SDK, AI agent) with commands and visible results |
 | `docs/guide/authoring-programs.md` | user guide: authoring `ProgramPlan` JSON, bounded loops and calls, CLI build/verify/run with typed inputs, policy flags and capability lifecycle |
 | `SECURITY.md` | vulnerability reporting, scope, verification controls, embedder hardening |
 | `docs/RELEASE.md` | release runbook: pipeline stages, cutting a release, verifying signed artifacts, rollback |

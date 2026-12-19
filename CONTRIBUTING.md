@@ -1,5 +1,35 @@
 # Contributing
 
+Thanks for your interest in LBM — contributions of **code, docs, tests, issue
+reports and examples** are all welcome. This is a reference implementation with
+a strong safety story, so a few rules keep changes safe and reviewable. Please
+read them once; after that they become second nature.
+
+## Ways to contribute
+
+| What | Good first step |
+|------|-----------------|
+| 🐛 **Report a bug** | Open an issue with the version (`lbm --version`), the exact command, expected vs. actual result, and the `lbm-cli/1` JSON if you used `--json`. |
+| 📖 **Improve docs** | Fix a stale command, clarify a guide, or translate a page. Docs-only PRs are the easiest way to start. |
+| 🧪 **Add a test** | Every verifier change needs an accept *and* a reject case; every bug fix needs a test that fails before the fix. |
+| 🔧 **Implement a feature** | Check [the roadmap](docs/ROADMAP-production.md) and open an issue first for anything that touches the verifier, runtime or capability model. |
+| 💬 **Ask / discuss** | Open a GitHub Issue for questions and design ideas — `Docs`/`question` labels are fine. |
+
+**Looking for a place to start?** Good first contributions are: an example plan
+in `examples/plans/`, a new use case in
+[`docs/guide/use-cases.md`](docs/guide/use-cases.md), or a missing diagnostic
+explanation in `docs/specification/DIAGNOSTICS-0.1.md`. They exercise the same
+build/verify/test loop without touching the trusted computing base.
+
+## Before you open a PR
+
+1. Open or claim an issue so work is not duplicated.
+2. Keep the change focused; one idea per PR makes review fast.
+3. Run the checks below — CI runs the same gates on three OSes and two
+   toolchains, so a green local run saves a round trip.
+4. Describe **what changed, why, and which tests prove it**. Do not claim
+   guarantees that are not covered by a test.
+
 ## Ground rules
 
 1. **IR never depends on binary.** `lbm-ir` must not import `lbm-binary`,
