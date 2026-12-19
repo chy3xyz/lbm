@@ -6,6 +6,11 @@
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 [![Tests](https://img.shields.io/badge/tests-245%20passing-success)](#testing)
 
+![LBM 30-second demo: build, verify, run and prove an arithmetic module](docs/assets/demo.gif)
+
+> *30-second tour — build → verify → run → prove. The transcript is captured
+> from the real `lbm` CLI; regenerate it with `python3 scripts/demo_gif.py`.*
+
 > **Run code written by AI — without giving it the keys to your machine.**
 > LBM is a verifiable execution protocol: a canonical binary format, an
 > independent verifier, and a metered runtime. The host decides every
