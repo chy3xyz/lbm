@@ -1,0 +1,21 @@
+[package]
+name = "lbm-compat"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+description = "P2-6 forward-compatibility tooling: unknown section/TLV classification, feature negotiation and migration checks for LBM 0.1 containers"
+
+[[bin]]
+name = "lbm-compat"
+path = "src/main.rs"
+
+[dependencies]
+lbm-core.workspace = true
+lbm-binary.workspace = true
+lbm-hash.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+hex.workspace = true
+thiserror.workspace = true

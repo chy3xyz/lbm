@@ -270,6 +270,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "lbm-compat"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "lbm-binary",
+ "lbm-core",
+ "lbm-hash",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "lbm-conformance"
 version = "0.1.0"
 dependencies = [
@@ -280,6 +293,7 @@ dependencies = [
  "lbm-capability",
  "lbm-capability-broker",
  "lbm-chaos",
+ "lbm-compat",
  "lbm-core",
  "lbm-differential",
  "lbm-encoder",

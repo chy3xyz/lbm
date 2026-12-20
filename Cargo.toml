@@ -36,6 +36,7 @@ members = [
     "crates/lbm-release-gate",
     "crates/lbm-flywheel",
     "crates/lbm-install-check",
+    "crates/lbm-compat",
     "crates/lbm-fuzz",
     "crates/lbm-bench",
     "crates/lbm-cli",
@@ -92,3 +93,4 @@ lbm-release-gate = { path = "crates/lbm-release-gate", version = "0.1.0" }
 lbm-flywheel = { path = "crates/lbm-flywheel", version = "0.1.0" }
 lbm-fuzz = { path = "crates/lbm-fuzz", version = "0.1.0" }
 lbm-install-check = { path = "crates/lbm-install-check", version = "0.1.0" }
+lbm-compat = { path = "crates/lbm-compat", version = "0.1.0" }

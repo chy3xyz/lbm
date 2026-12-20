@@ -60,7 +60,7 @@ Effort figures are rough engineer-days (one engineer familiar with the code).
 | P2-3 | Embedding and bindings | Python/JS/Go bindings, WASM component, installers (Homebrew formula, container image), HumanView web rendering | 10–15 | **Deferred** (ADR-022) |
 | P2-4 | Capability delegation chains | `delegation_policy` is opaque data; no delegation tokens or chain verification across modules/capsules | 8–12 | **Deferred** (ADR-022) |
 | P2-5 | Interop and standardisation | Conformance suite + golden vectors for third-party implementations, stable specification beyond Architecture Draft | 10–15 | **Deferred** (ADR-022) |
-| P2-6 | Forward compatibility and migration | Unknown TLV tags are rejected in 0.1; future minor versions need optional-tag skipping, module feature negotiation, migration tooling | 5–8 | **Deferred** (ADR-022) |
+| P2-6 | Forward compatibility and migration | Unknown TLV tags are rejected in 0.1; future minor versions need optional-tag skipping, module feature negotiation, migration tooling | 5–8 | **Deferred** (ADR-022); analysis tooling added (ADR-027): `lbm-compat` classifies unknown sections/TLVs, negotiates compatibility and checks migration feasibility (`docs/guide/COMPAT.md`) — still requires a format revision to close |
 | P2-7 | MCP agent interface | Model Context Protocol server so AI agents can call build/verify/run/prove without shelling out to text CLI | 2–4 | **Done** (ADR-026): `lbm-mcp` stdio JSON-RPC server exposing four tools as a thin CLI adapter returning verbatim `lbm-cli/1` envelopes; `LBM_BIN` pinning, host-controlled policy, no new dependencies, no authority change; 15 protocol and round-trip tests |
 
 ## Milestones

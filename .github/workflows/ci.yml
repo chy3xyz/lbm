@@ -90,6 +90,8 @@ jobs:
         run: cargo run -q -p lbm-release-gate -- --root . --mode pilot
       - name: Data flywheel (committed seeds must match and replay cleanly)
         run: cargo run -q -p lbm-flywheel -- --root . --check --replay
+      - name: Forward-compatibility analysis (P2-6 tooling)
+        run: cargo run -q -p lbm-compat -- --root . --full
       - uses: actions/upload-artifact@v4
         with:
           name: sbom

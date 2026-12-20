@@ -1,0 +1,1120 @@
+{
+  "schema": "lbm-compat-report/1",
+  "unknown_policy": "fixtures=reject, synthetic=skip_optional",
+  "inspections": [
+    {
+      "source": "tests/fixtures/arithmetic.lbm",
+      "framing": {
+        "version": "0.1.0",
+        "abi_version": 1,
+        "schema_hash": "813d367aebe35efb805cf6102d42da61580a03638869962a3a69c3a5e557e827",
+        "section_count": 5,
+        "sections": [
+          {
+            "index": 0,
+            "section_type": 1,
+            "name": "INTENT",
+            "flags": 0,
+            "known": true,
+            "required": true,
+            "tlvs": [
+              {
+                "tag": 1,
+                "flags": 0,
+                "value_len": 17,
+                "known": true,
+                "critical": false
+              },
+              {
+                "tag": 2,
+                "flags": 0,
+                "value_len": 40,
+                "known": true,
+                "critical": false
+              },
+              {
+                "tag": 3,
+                "flags": 0,
+                "value_len": 9,
+                "known": true,
+                "critical": false
+              },
+              {
+                "tag": 4,
+                "flags": 0,
+                "value_len": 7,
+                "known": true,
+                "critical": false
+              },
+              {
+                "tag": 6,
+                "flags": 0,
+                "value_len": 26,
+                "known": true,
+                "critical": false
+              }
+            ]
+          },
+          {
+            "index": 1,
+            "section_type": 2,
+            "name": "TYPE",
+            "flags": 0,
+            "known": true,
+            "required": true,
+            "tlvs": [
+              {
+                "tag": 1,
+                "flags": 0,
+                "value_len": 9,
+                "known": true,
+                "critical": false
+              }
+            ]
+          },
+          {
+            "index": 2,
+            "section_type": 3,
+            "name": "GRAPH",
+            "flags": 0,
+            "known": true,
+            "required": true,
+            "tlvs": [
+              {
+                "tag": 1,
+                "flags": 0,
+                "value_len": 268,
+                "known": true,
+                "critical": false
+              },
+              {
+                "tag": 2,
+                "flags": 0,
+                "value_len": 44,
+                "known": true,
+                "critical": false
+              }
+            ]
+          },
+          {
+            "index": 3,
+            "section_type": 4,
+            "name": "EFFECT",
+            "flags": 0,
+            "known": true,
+            "required": true,
+            "tlvs": [
+              {
+                "tag": 1,
+                "flags": 0,
+                "value_len": 8,
+                "known": true,
+                "critical": false
+              }
+            ]
+          },
+          {
+            "index": 4,
+            "section_type": 5,
+            "name": "CAP",
+            "flags": 0,
+            "known": true,
+            "required": true,
+            "tlvs": []
+          }
+        ]
+      },
+      "negotiation": "compatible",
+      "migration": [],
+      "migratable": true
+    },
+    {
+      "source": "tests/fixtures/branch.lbm",
+      "framing": {
+        "version": "0.1.0",
+        "abi_version": 1,
+        "schema_hash": "813d367aebe35efb805cf6102d42da61580a03638869962a3a69c3a5e557e827",
+        "section_count": 5,
+        "sections": [
+          {
+            "index": 0,
+            "section_type": 1,
+            "name": "INTENT",
+            "flags": 0,
+            "known": true,
+            "required": true,
+            "tlvs": [
+              {
+                "tag": 1,
+                "flags": 0,
+                "value_len": 13,
+                "known": true,
+                "critical": false
+              },
+              {
+                "tag": 2,
+                "flags": 0,
+                "value_len": 40,
+                "known": true,
+                "critical": false
+              },
+              {
+                "tag": 3,
+                "flags": 0,
+                "value_len": 16,
+                "known": true,
+                "critical": false
+              },
+              {
+                "tag": 4,
+                "flags": 0,
+                "value_len": 7,
+                "known": true,
+                "critical": false
+              },
+              {
+                "tag": 6,
+                "flags": 0,
+                "value_len": 22,
+                "known": true,
+                "critical": false
+              }
+            ]
+          },
+          {
+            "index": 1,
+            "section_type": 2,
+            "name": "TYPE",
+            "flags": 0,
+            "known": true,
+            "required": true,
+            "tlvs": [
+              {
+                "tag": 1,
+                "flags": 0,
+                "value_len": 9,
+                "known": true,
+                "critical": false
+              }
+            ]
+          },
+          {
+            "index": 2,
+            "section_type": 3,
+            "name": "GRAPH",
+            "flags": 0,
+            "known": true,
+            "required": true,
+            "tlvs": [
+              {
+                "tag": 1,
+                "flags": 0,
+                "value_len": 570,
+                "known": true,
+                "critical": false
+              },
+              {
+                "tag": 2,
+                "flags": 0,
+                "value_len": 44,
+                "known": true,
+                "critical": false
+              }
+            ]
+          },
+          {
+            "index": 3,
+            "section_type": 4,
+            "name": "EFFECT",
+            "flags": 0,
+            "known": true,
+            "required": true,
+            "tlvs": [
+              {
+                "tag": 1,
+                "flags": 0,
+                "value_len": 8,
+                "known": true,
+                "critical": false
+              }
+            ]
+          },
+          {
+            "index": 4,
+            "section_type": 5,
+            "name": "CAP",
+            "flags": 0,
+            "known": true,
+            "required": true,
+            "tlvs": []
+          }
+        ]
+      },
+      "negotiation": "compatible",
+      "migration": [],
+      "migratable": true
+    },
+    {
+      "source": "tests/fixtures/division.lbm",
+      "framing": {
+        "version": "0.1.0",
+        "abi_version": 1,
+        "schema_hash": "813d367aebe35efb805cf6102d42da61580a03638869962a3a69c3a5e557e827",
+        "section_count": 5,
+        "sections": [
+          {
+            "index": 0,
+            "section_type": 1,
+            "name": "INTENT",
+            "flags": 0,
+            "known": true,
+            "required": true,
+            "tlvs": [
+              {
+                "tag": 1,
+                "flags": 0,
+                "value_len": 15,
+                "known": true,
+                "critical": false
+              },
+              {
+                "tag": 2,
+                "flags": 0,
+                "value_len": 32,
+                "known": true,
+                "critical": false
+              },
+              {
+                "tag": 3,
+                "flags": 0,
+                "value_len": 24,
+                "known": true,
+                "critical": false
+              },
+              {
+                "tag": 4,
+                "flags": 0,
+                "value_len": 16,
+                "known": true,
+                "critical": false
+              },
+              {
+                "tag": 6,
+                "flags": 0,
+                "value_len": 24,
+                "known": true,
+                "critical": false
+              }
+            ]
+          },
+          {
+            "index": 1,
+            "section_type": 2,
+            "name": "TYPE",
+            "flags": 0,
+            "known": true,
+            "required": true,
+            "tlvs": [
+              {
+                "tag": 1,
+                "flags": 0,
+                "value_len": 9,
+                "known": true,
+                "critical": false
+              }
+            ]
+          },
+          {
+            "index": 2,
+            "section_type": 3,
+            "name": "GRAPH",
+            "flags": 0,
+            "known": true,
+            "required": true,
+            "tlvs": [
+              {
+                "tag": 1,
+                "flags": 0,
+                "value_len": 225,
+                "known": true,
+                "critical": false
+              },
+              {
+                "tag": 2,
+                "flags": 0,
+                "value_len": 44,
+                "known": true,
+                "critical": false
+              }
+            ]
+          },
+          {
+            "index": 3,
+            "section_type": 4,
+            "name": "EFFECT",
+            "flags": 0,
+            "known": true,
+            "required": true,
+            "tlvs": [
+              {
+                "tag": 1,
+                "flags": 0,
+                "value_len": 8,
+                "known": true,
+                "critical": false
+              }
+            ]
+          },
+          {
+            "index": 4,
+            "section_type": 5,
+            "name": "CAP",
+            "flags": 0,
+            "known": true,
+            "required": true,
+            "tlvs": []
+          }
+        ]
+      },
+      "negotiation": "compatible",
+      "migration": [],
+      "migratable": true
+    },
+    {
+      "source": "tests/fixtures/emit.lbm",
+      "framing": {
+        "version": "0.1.0",
+        "abi_version": 1,
+        "schema_hash": "813d367aebe35efb805cf6102d42da61580a03638869962a3a69c3a5e557e827",
+        "section_count": 5,
+        "sections": [
+          {
+            "index": 0,
+            "section_type": 1,
+            "name": "INTENT",
+            "flags": 0,
+            "known": true,
+            "required": true,
+            "tlvs": [
+              {
+                "tag": 1,
+                "flags": 0,
+                "value_len": 11,
+                "known": true,
+                "critical": false
+              },
+              {
+                "tag": 2,
+                "flags": 0,
+                "value_len": 37,
+                "known": true,
+                "critical": false
+              },
+              {
+                "tag": 3,
+                "flags": 0,
+                "value_len": 9,
+                "known": true,
+                "critical": false
+              },
+              {
+                "tag": 4,
+                "flags": 0,
+                "value_len": 11,
+                "known": true,
+                "critical": false
+              },
+              {
+                "tag": 6,
+                "flags": 0,
+                "value_len": 20,
+                "known": true,
+                "critical": false
+              }
+            ]
+          },
+          {
+            "index": 1,
+            "section_type": 2,
+            "name": "TYPE",
+            "flags": 0,
+            "known": true,
+            "required": true,
+            "tlvs": [
+              {
+                "tag": 1,
+                "flags": 0,
+                "value_len": 13,
+                "known": true,
+                "critical": false
+              },
+              {
+                "tag": 1,
+                "flags": 0,
+                "value_len": 9,
+                "known": true,
+                "critical": false
+              }
+            ]
+          },
+          {
+            "index": 2,
+            "section_type": 3,
+            "name": "GRAPH",
+            "flags": 0,
+            "known": true,
+            "required": true,
+            "tlvs": [
+              {
+                "tag": 1,
+                "flags": 0,
+                "value_len": 267,
+                "known": true,
+                "critical": false
+              },
+              {
+                "tag": 2,
+                "flags": 0,
+                "value_len": 44,
+                "known": true,
+                "critical": false
+              }
+            ]
+          },
+          {
+            "index": 3,
+            "section_type": 4,
+            "name": "EFFECT",
+            "flags": 0,
+            "known": true,
+            "required": true,
+            "tlvs": [
+              {
+                "tag": 1,
+                "flags": 0,
+                "value_len": 8,
+                "known": true,
+                "critical": false
+              }
+            ]
+          },
+          {
+            "index": 4,
+            "section_type": 5,
+            "name": "CAP",
+            "flags": 0,
+            "known": true,
+            "required": true,
+            "tlvs": [
+              {
+                "tag": 1,
+                "flags": 0,
+                "value_len": 138,
+                "known": true,
+                "critical": false
+              }
+            ]
+          }
+        ]
+      },
+      "negotiation": "compatible",
+      "migration": [],
+      "migratable": true
+    },
+    {
+      "source": "tests/fixtures/file-digest.lbm",
+      "framing": {
+        "version": "0.1.0",
+        "abi_version": 1,
+        "schema_hash": "813d367aebe35efb805cf6102d42da61580a03638869962a3a69c3a5e557e827",
+        "section_count": 5,
+        "sections": [
+          {
+            "index": 0,
+            "section_type": 1,
+            "name": "INTENT",
+            "flags": 0,
+            "known": true,
+            "required": true,
+            "tlvs": [
+              {
+                "tag": 1,
+                "flags": 0,
+                "value_len": 18,
+                "known": true,
+                "critical": false
+              },
+              {
+                "tag": 2,
+                "flags": 0,
+                "value_len": 45,
+                "known": true,
+                "critical": false
+              },
+              {
+                "tag": 3,
+                "flags": 0,
+                "value_len": 53,
+                "known": true,
+                "critical": false
+              },
+              {
+                "tag": 4,
+                "flags": 0,
+                "value_len": 11,
+                "known": true,
+                "critical": false
+              },
+              {
+                "tag": 6,
+                "flags": 0,
+                "value_len": 27,
+                "known": true,
+                "critical": false
+              }
+            ]
+          },
+          {
+            "index": 1,
+            "section_type": 2,
+            "name": "TYPE",
+            "flags": 0,
+            "known": true,
+            "required": true,
+            "tlvs": [
+              {
+                "tag": 1,
+                "flags": 0,
+                "value_len": 13,
+                "known": true,
+                "critical": false
+              },
+              {
+                "tag": 1,
+                "flags": 0,
+                "value_len": 9,
+                "known": true,
+                "critical": false
+              }
+            ]
+          },
+          {
+            "index": 2,
+            "section_type": 3,
+            "name": "GRAPH",
+            "flags": 0,
+            "known": true,
+            "required": true,
+            "tlvs": [
+              {
+                "tag": 1,
+                "flags": 0,
+                "value_len": 268,
+                "known": true,
+                "critical": false
+              },
+              {
+                "tag": 2,
+                "flags": 0,
+                "value_len": 44,
+                "known": true,
+                "critical": false
+              }
+            ]
+          },
+          {
+            "index": 3,
+            "section_type": 4,
+            "name": "EFFECT",
+            "flags": 0,
+            "known": true,
+            "required": true,
+            "tlvs": [
+              {
+                "tag": 1,
+                "flags": 0,
+                "value_len": 8,
+                "known": true,
+                "critical": false
+              }
+            ]
+          },
+          {
+            "index": 4,
+            "section_type": 5,
+            "name": "CAP",
+            "flags": 0,
+            "known": true,
+            "required": true,
+            "tlvs": [
+              {
+                "tag": 1,
+                "flags": 0,
+                "value_len": 140,
+                "known": true,
+                "critical": false
+              }
+            ]
+          }
+        ]
+      },
+      "negotiation": "compatible",
+      "migration": [],
+      "migratable": true
+    },
+    {
+      "source": "synthetic:clean",
+      "framing": {
+        "version": "0.1.0",
+        "abi_version": 1,
+        "schema_hash": "813d367aebe35efb805cf6102d42da61580a03638869962a3a69c3a5e557e827",
+        "section_count": 5,
+        "sections": [
+          {
+            "index": 0,
+            "section_type": 1,
+            "name": "INTENT",
+            "flags": 0,
+            "known": true,
+            "required": true,
+            "tlvs": [
+              {
+                "tag": 1,
+                "flags": 0,
+                "value_len": 1,
+                "known": true,
+                "critical": false
+              }
+            ]
+          },
+          {
+            "index": 1,
+            "section_type": 2,
+            "name": "TYPE",
+            "flags": 0,
+            "known": true,
+            "required": true,
+            "tlvs": [
+              {
+                "tag": 1,
+                "flags": 0,
+                "value_len": 1,
+                "known": true,
+                "critical": false
+              }
+            ]
+          },
+          {
+            "index": 2,
+            "section_type": 3,
+            "name": "GRAPH",
+            "flags": 0,
+            "known": true,
+            "required": true,
+            "tlvs": [
+              {
+                "tag": 1,
+                "flags": 0,
+                "value_len": 1,
+                "known": true,
+                "critical": false
+              }
+            ]
+          },
+          {
+            "index": 3,
+            "section_type": 4,
+            "name": "EFFECT",
+            "flags": 0,
+            "known": true,
+            "required": true,
+            "tlvs": [
+              {
+                "tag": 1,
+                "flags": 0,
+                "value_len": 1,
+                "known": true,
+                "critical": false
+              }
+            ]
+          },
+          {
+            "index": 4,
+            "section_type": 5,
+            "name": "CAP",
+            "flags": 0,
+            "known": true,
+            "required": true,
+            "tlvs": [
+              {
+                "tag": 1,
+                "flags": 0,
+                "value_len": 1,
+                "known": true,
+                "critical": false
+              }
+            ]
+          }
+        ]
+      },
+      "negotiation": "compatible",
+      "migration": [],
+      "migratable": true
+    },
+    {
+      "source": "synthetic:unknown-optional",
+      "framing": {
+        "version": "0.1.0",
+        "abi_version": 1,
+        "schema_hash": "813d367aebe35efb805cf6102d42da61580a03638869962a3a69c3a5e557e827",
+        "section_count": 5,
+        "sections": [
+          {
+            "index": 0,
+            "section_type": 1,
+            "name": "INTENT",
+            "flags": 0,
+            "known": true,
+            "required": true,
+            "tlvs": [
+              {
+                "tag": 1,
+                "flags": 0,
+                "value_len": 1,
+                "known": true,
+                "critical": false
+              },
+              {
+                "tag": 255,
+                "flags": 0,
+                "value_len": 6,
+                "known": false,
+                "critical": false
+              }
+            ]
+          },
+          {
+            "index": 1,
+            "section_type": 2,
+            "name": "TYPE",
+            "flags": 0,
+            "known": true,
+            "required": true,
+            "tlvs": [
+              {
+                "tag": 1,
+                "flags": 0,
+                "value_len": 1,
+                "known": true,
+                "critical": false
+              }
+            ]
+          },
+          {
+            "index": 2,
+            "section_type": 3,
+            "name": "GRAPH",
+            "flags": 0,
+            "known": true,
+            "required": true,
+            "tlvs": [
+              {
+                "tag": 1,
+                "flags": 0,
+                "value_len": 1,
+                "known": true,
+                "critical": false
+              }
+            ]
+          },
+          {
+            "index": 3,
+            "section_type": 4,
+            "name": "EFFECT",
+            "flags": 0,
+            "known": true,
+            "required": true,
+            "tlvs": [
+              {
+                "tag": 1,
+                "flags": 0,
+                "value_len": 1,
+                "known": true,
+                "critical": false
+              }
+            ]
+          },
+          {
+            "index": 4,
+            "section_type": 5,
+            "name": "CAP",
+            "flags": 0,
+            "known": true,
+            "required": true,
+            "tlvs": [
+              {
+                "tag": 1,
+                "flags": 0,
+                "value_len": 1,
+                "known": true,
+                "critical": false
+              }
+            ]
+          }
+        ]
+      },
+      "negotiation": "skippable",
+      "migration": [
+        {
+          "code": "unknown_tlv",
+          "detail": "INTENT tag 0x00ff len=6 critical=false",
+          "blocking": false
+        }
+      ],
+      "migratable": true
+    },
+    {
+      "source": "synthetic:unknown-critical",
+      "framing": {
+        "version": "0.1.0",
+        "abi_version": 1,
+        "schema_hash": "813d367aebe35efb805cf6102d42da61580a03638869962a3a69c3a5e557e827",
+        "section_count": 5,
+        "sections": [
+          {
+            "index": 0,
+            "section_type": 1,
+            "name": "INTENT",
+            "flags": 0,
+            "known": true,
+            "required": true,
+            "tlvs": [
+              {
+                "tag": 1,
+                "flags": 0,
+                "value_len": 1,
+                "known": true,
+                "critical": false
+              },
+              {
+                "tag": 255,
+                "flags": 1,
+                "value_len": 15,
+                "known": false,
+                "critical": true
+              }
+            ]
+          },
+          {
+            "index": 1,
+            "section_type": 2,
+            "name": "TYPE",
+            "flags": 0,
+            "known": true,
+            "required": true,
+            "tlvs": [
+              {
+                "tag": 1,
+                "flags": 0,
+                "value_len": 1,
+                "known": true,
+                "critical": false
+              }
+            ]
+          },
+          {
+            "index": 2,
+            "section_type": 3,
+            "name": "GRAPH",
+            "flags": 0,
+            "known": true,
+            "required": true,
+            "tlvs": [
+              {
+                "tag": 1,
+                "flags": 0,
+                "value_len": 1,
+                "known": true,
+                "critical": false
+              }
+            ]
+          },
+          {
+            "index": 3,
+            "section_type": 4,
+            "name": "EFFECT",
+            "flags": 0,
+            "known": true,
+            "required": true,
+            "tlvs": [
+              {
+                "tag": 1,
+                "flags": 0,
+                "value_len": 1,
+                "known": true,
+                "critical": false
+              }
+            ]
+          },
+          {
+            "index": 4,
+            "section_type": 5,
+            "name": "CAP",
+            "flags": 0,
+            "known": true,
+            "required": true,
+            "tlvs": [
+              {
+                "tag": 1,
+                "flags": 0,
+                "value_len": 1,
+                "known": true,
+                "critical": false
+              }
+            ]
+          }
+        ]
+      },
+      "negotiation": "incompatible",
+      "migration": [
+        {
+          "code": "unknown_tlv",
+          "detail": "INTENT tag 0x00ff len=15 critical=true",
+          "blocking": true
+        }
+      ],
+      "migratable": false
+    },
+    {
+      "source": "synthetic:unknown-section",
+      "framing": {
+        "version": "0.1.0",
+        "abi_version": 1,
+        "schema_hash": "813d367aebe35efb805cf6102d42da61580a03638869962a3a69c3a5e557e827",
+        "section_count": 6,
+        "sections": [
+          {
+            "index": 0,
+            "section_type": 1,
+            "name": "INTENT",
+            "flags": 0,
+            "known": true,
+            "required": true,
+            "tlvs": [
+              {
+                "tag": 1,
+                "flags": 0,
+                "value_len": 1,
+                "known": true,
+                "critical": false
+              }
+            ]
+          },
+          {
+            "index": 1,
+            "section_type": 2,
+            "name": "TYPE",
+            "flags": 0,
+            "known": true,
+            "required": true,
+            "tlvs": [
+              {
+                "tag": 1,
+                "flags": 0,
+                "value_len": 1,
+                "known": true,
+                "critical": false
+              }
+            ]
+          },
+          {
+            "index": 2,
+            "section_type": 3,
+            "name": "GRAPH",
+            "flags": 0,
+            "known": true,
+            "required": true,
+            "tlvs": [
+              {
+                "tag": 1,
+                "flags": 0,
+                "value_len": 1,
+                "known": true,
+                "critical": false
+              }
+            ]
+          },
+          {
+            "index": 3,
+            "section_type": 4,
+            "name": "EFFECT",
+            "flags": 0,
+            "known": true,
+            "required": true,
+            "tlvs": [
+              {
+                "tag": 1,
+                "flags": 0,
+                "value_len": 1,
+                "known": true,
+                "critical": false
+              }
+            ]
+          },
+          {
+            "index": 4,
+            "section_type": 5,
+            "name": "CAP",
+            "flags": 0,
+            "known": true,
+            "required": true,
+            "tlvs": [
+              {
+                "tag": 1,
+                "flags": 0,
+                "value_len": 1,
+                "known": true,
+                "critical": false
+              }
+            ]
+          },
+          {
+            "index": 5,
+            "section_type": 153,
+            "name": "UNKNOWN",
+            "flags": 0,
+            "known": false,
+            "required": false,
+            "tlvs": [
+              {
+                "tag": 1,
+                "flags": 0,
+                "value_len": 14,
+                "known": false,
+                "critical": false
+              }
+            ]
+          }
+        ]
+      },
+      "negotiation": "skippable",
+      "migration": [
+        {
+          "code": "unknown_section",
+          "detail": "section 0x0099 (flags 0x0, critical=false)",
+          "blocking": false
+        },
+        {
+          "code": "unknown_tlv",
+          "detail": "UNKNOWN tag 0x0001 len=14 critical=false",
+          "blocking": false
+        }
+      ],
+      "migratable": true
+    }
+  ],
+  "compatible": 6,
+  "skippable": 2,
+  "incompatible": 1,
+  "notes": "Read-only framing analysis: five committed 0.1 fixtures (strict policy) plus four synthetic future-module cases (skip-optional policy). It does not change the binary format, make unknown tags executable, or rewrite bytes. Full P2-6 feature negotiation and migration require a format revision (ADR-027)."
+}

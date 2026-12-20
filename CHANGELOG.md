@@ -10,6 +10,15 @@ with every entry.
 
 ### Added
 
+- **Forward-compatibility tooling (P2-6 preparatory).** `lbm-compat` decodes
+  container framing without the 0.1 version gate and classifies unknown
+  sections/top-level TLVs against the canonical codec's tag sets. It negotiates
+  `compatible`/`skippable`/`incompatible` under a `reject` or `skip_optional`
+  policy (critical unknowns always fail closed) and reports migration
+  feasibility. `tests/compat/report.json`, five CI tests, ADR-027 and
+  `docs/guide/COMPAT.md` document the scope. This is read-only tooling: it does
+  not change the binary format, make unknown tags executable or rewrite bytes;
+  P2-6 stays deferred until a format revision lands.
 - **Offline install verification.** `lbm-install-check` stages a release binary
   with the release-layout docs, unpacks it into a fresh directory and runs the
   packaged binary through `version --json`, `plan build`, `verify --json` and

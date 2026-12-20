@@ -738,3 +738,52 @@ fn install_verification_is_recorded() {
     assert!(read("docs/ROADMAP-production.md").contains("INSTALL-VERIFICATION.md"));
     assert!(read(".github/workflows/release.yml").contains("lbm-install-check"));
 }
+
+#[test]
+fn compat_tooling_is_recorded() {
+    let read = |relative: &str| {
+        fs::read_to_string(repo_root().join(relative))
+            .unwrap_or_else(|error| panic!("{relative}: {error}"))
+    };
+    let lib = read("crates/lbm-compat/src/lib.rs");
+    for needle in [
+        "#![forbid(unsafe_code)]",
+        "#![deny(missing_docs)]",
+        "lbm-compat-report/1",
+        "TLV_FLAG_CRITICAL",
+        "UnknownPolicy::SkipOptional",
+        "Negotiation::Incompatible",
+        "run_full_campaign",
+        "make unknown tags executable",
+    ] {
+        assert!(
+            lib.contains(needle),
+            "lbm-compat/src/lib.rs must cover {needle:?}"
+        );
+    }
+    let report = read("tests/compat/report.json");
+    assert!(report.contains("\"schema\": \"lbm-compat-report/1\""));
+    assert!(report.contains("\"compatible\": 6"));
+    assert!(report.contains("\"skippable\": 2"));
+    assert!(report.contains("\"incompatible\": 1"));
+    let guide = read("docs/guide/COMPAT.md");
+    for needle in [
+        "read-only",
+        "not a format change",
+        "skip_optional",
+        "P2-6 stays",
+        "ADR-027",
+    ] {
+        assert!(
+            guide.contains(needle),
+            "docs/guide/COMPAT.md must cover {needle:?}"
+        );
+    }
+    let adr = read("docs/decisions/ADR-027-compat-tooling.md");
+    assert!(adr.contains("Status: accepted"));
+    assert!(adr.contains("does not change the binary format"));
+    assert!(read("README.md").contains("docs/guide/COMPAT.md"));
+    assert!(read("CHANGELOG.md").contains("Forward-compatibility tooling"));
+    assert!(read("docs/ROADMAP-production.md").contains("ADR-027"));
+    assert!(read(".github/workflows/ci.yml").contains("lbm-compat"));
+}
