@@ -10,6 +10,15 @@ with every entry.
 
 ### Added
 
+- **Stage 1 differential oracle (synthetic corpus).** `lbm-differential` and
+  its CLI generate a deterministic `ProgramPlan` corpus, lower/canonicalize/
+  verify each case, and cross-check the reference interpreter, an independent
+  Rust native evaluator and the Node.js WASM backend, while asserting canonical
+  encoding uniqueness, module-hash stability and verdict determinism. A 10k run
+  (`--seed 0x4c424d31`) recorded zero divergences and zero invariant failures;
+  a 256-case committed baseline and three CI tests keep the oracle honest.
+  Corpus is synthetic/adversarial, not sanitized agent traffic — Stage 1 real
+  traffic remains open. Runbook: `docs/guide/differential-oracle.md`.
 - **Reproducible agent commit-zone demo.** `scripts/commit-zone-demo.sh`,
   `examples/commit-zone/injected-note.txt`, `examples/plans/agent_exfil.plan.json`
   and `tests/suite/tests/commit_zone.rs` show an injected repository instruction

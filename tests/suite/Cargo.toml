@@ -32,6 +32,7 @@ lbm-registry-service.workspace = true
 lbm-scp.workspace = true
 lbm-registry.workspace = true
 lbm-wasm.workspace = true
+lbm-differential.workspace = true
 lbm-proof.workspace = true
 lbm-resource.workspace = true
 ed25519-dalek.workspace = true

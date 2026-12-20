@@ -360,3 +360,53 @@ fn commit_zone_demo_is_recorded() {
     let validation = read("docs/guide/production-validation.md");
     assert!(validation.contains("commit-zone-demo.md"));
 }
+
+#[test]
+fn stage1_differential_oracle_is_recorded() {
+    let root = repo_root();
+    let read = |relative: &str| {
+        fs::read_to_string(root.join(relative))
+            .unwrap_or_else(|error| panic!("{relative}: {error}"))
+    };
+    let lib = read("crates/lbm-differential/src/lib.rs");
+    for needle in [
+        "#![forbid(unsafe_code)]",
+        "#![deny(missing_docs)]",
+        "lbm-differential-oracle/1",
+        "canonical_encoding_unique",
+        "module_hash_stable",
+        "verdict_deterministic",
+        "checked_add",
+        "emit_wasm",
+        "synthetic and adversarial",
+    ] {
+        assert!(
+            lib.contains(needle),
+            "lbm-differential/src/lib.rs must cover {needle:?}"
+        );
+    }
+    let baseline = read("tests/differential/baseline.jsonl");
+    assert!(baseline.contains("case-4c424d31-00000"));
+    assert_eq!(baseline.lines().count(), 256);
+    let guide = read("docs/guide/differential-oracle.md");
+    for needle in [
+        "lbm-differential",
+        "native",
+        "interpreter",
+        "WASM",
+        "sanitized agent traffic",
+        "64-bit inputs are serialized as decimal strings",
+    ] {
+        assert!(
+            guide.contains(needle),
+            "docs/guide/differential-oracle.md must cover {needle:?}"
+        );
+    }
+    let readme = read("README.md");
+    assert!(readme.contains("docs/guide/differential-oracle.md"));
+    let changelog = read("CHANGELOG.md");
+    assert!(changelog.contains("Stage 1 differential oracle"));
+    let validation = read("docs/guide/production-validation.md");
+    assert!(validation.contains("differential-oracle.md"));
+    assert!(validation.contains("does **not** close Stage 1"));
+}

@@ -260,6 +260,7 @@ dependencies = [
  "lbm-capability",
  "lbm-capability-broker",
  "lbm-core",
+ "lbm-differential",
  "lbm-encoder",
  "lbm-evidence",
  "lbm-generator",
@@ -288,6 +289,24 @@ version = "0.1.0"
 dependencies = [
  "hex",
  "serde",
+]
+
+[[package]]
+name = "lbm-differential"
+version = "0.1.0"
+dependencies = [
+ "lbm-canonical",
+ "lbm-capability",
+ "lbm-core",
+ "lbm-generator",
+ "lbm-interpreter",
+ "lbm-ir",
+ "lbm-parser",
+ "lbm-verifier",
+ "lbm-wasm",
+ "serde",
+ "serde_json",
+ "thiserror",
 ]
 
 [[package]]

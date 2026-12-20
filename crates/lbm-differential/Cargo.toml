@@ -1,0 +1,26 @@
+[package]
+name = "lbm-differential"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Stage 1 differential oracle: generated plan corpus and reference/native/WASM cross-checks"
+
+[[bin]]
+name = "lbm-differential"
+path = "src/main.rs"
+
+[dependencies]
+lbm-core.workspace = true
+lbm-ir.workspace = true
+lbm-generator.workspace = true
+lbm-canonical.workspace = true
+lbm-parser.workspace = true
+lbm-verifier.workspace = true
+lbm-interpreter.workspace = true
+lbm-wasm.workspace = true
+lbm-capability.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

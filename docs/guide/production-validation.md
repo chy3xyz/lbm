@@ -120,6 +120,24 @@ Hand-written fixtures are too small to validate production behavior.
 Exit: zero semantic divergences; all invariants hold; corpus committed as fuzz
 seeds and regression baseline.
 
+**Status — oracle implemented, real-traffic half still open.** The
+`lbm-differential` crate and `tests/differential/baseline.jsonl` implement the
+three-engine oracle and the three invariants over a deterministic **synthetic**
+corpus. A 10,000-case run (`--seed 0x4c424d31`) recorded 10,000 interpreter and
+10,000 WASM comparisons, 1,429 adversarial cases, and zero divergences or
+invariant failures. Run it with:
+
+```sh
+cargo run -p lbm-differential -- --cases 10000 --seed 0x4c424d31 \
+  --out target/differential
+```
+
+The runbook and boundaries are in [differential-oracle.md](differential-oracle.md).
+This does **not** close Stage 1: the 10k+ candidates are generated, not sampled
+from actual sanitized agent traffic, and prompt-injection red-teaming plans are
+not part of the corpus. Those remain required before claiming production
+validation.
+
 ### Stage 2 — Soak and chaos
 
 * **7×24 soak** on the reference host: watch RSS, CPU, latency distribution,
