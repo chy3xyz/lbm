@@ -4,7 +4,7 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Rust 1.85+](https://img.shields.io/badge/rustc-1.85%2B-orange.svg)](https://www.rust-lang.org/)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
-[![Tests](https://img.shields.io/badge/tests-260%20passing-success)](#testing)
+[![Tests](https://img.shields.io/badge/tests-264%20passing-success)](#testing)
 
 ![LBM 30-second demo: build, verify, run and prove an arithmetic module](docs/assets/demo.gif)
 
@@ -48,7 +48,7 @@ ship AI-produced programs inside a real trust boundary.
   permission.
 * 🤖 **Agent-ready** — an MCP server exposes `build/verify/run/prove` to AI
   agents over stdio (ADR-026).
-* 🧪 **Batteries included** — 260 tests, five cargo-fuzz targets, CI on
+* 🧪 **Batteries included** — 264 tests, five cargo-fuzz targets, CI on
   Linux/macOS/Windows × stable/1.85, audit/deny/SBOM gates.
 * ⚡ **Cheap to verify** — parse, verify and execute a module in single-digit
   µs; see the [honest performance vs productivity comparison](docs/guide/performance-productivity.md).
@@ -274,6 +274,10 @@ separate cargo-fuzz crate under `fuzz/` (excluded from the workspace).
 | `lbm-registry-service` | `lbm-registry-server`: HTTP/1.1 registry facade with bearer-token auth, read/write/admin roles, tenant isolation, quotas, verification-history retention, JSONL audit and fail-closed integrity checks (ADR-024) |
 | `lbm-capability-broker` | Opt-in hosted `FILE_WRITE`, `NET_CONNECT`, `CLOCK_READ` and `CRYPTO_SIGN` with path/network allowlists, byte quotas, host-call budgets and JSONL audit; `lbm-broker` operator CLI (ADR-025) |
 | `lbm-wasm` | **diagnostic-only** numeric WASM 1.0 backend for verified pure `u64`/`bool` functions (checked ops, traps, bounded-loop counters, acyclic `CALL` to separate WASM functions); no metering, no capabilities, never called by the runtime or CLI `run` (ADR-013) |
+| `lbm-differential` | Stage 1 oracle: deterministic synthetic/adversarial `ProgramPlan` corpus, native/interpreter/WASM three-way cross-check and canonical/hash/verdict invariants (`docs/guide/differential-oracle.md`) |
+| `lbm-redteam` | Stage 1 prompt-injection corpus: ten injected-intent plan families, deny-all gateway rejection with expected diagnostics, benign control and committed baseline (`docs/security/RED-TEAM-CORPUS.md`) |
+| `lbm-chaos` | Stage 2 fault-injection campaign: 13 fail-closed cases across binary/capsule/registry/capability/deadline boundaries (`docs/security/CHAOS-CAMPAIGN.md`) |
+| `lbm-release-proof` | offline release integrity: strict checksum chain, CycloneDX SBOM structure and Sigstore bundle digest binding, with a 13-tamper fail-closed campaign (`docs/security/RELEASE-PROOF.md`) |
 | `lbm-fuzz` | deterministic fuzzing library + `lbm-fuzz` binary for module, capsule and registry byte boundaries, plus the `fuzz_*` entry points and corpus generator used by the cargo-fuzz targets in `fuzz/` |
 | `lbm-sdk` | facade re-exports (including SCP, `SignedPolicy`, registry, proof/certificates, verification cache, execution events and WASM types) and convenience helpers |
 | `lbm-bench` | dependency-free release-mode timing harness (`lbm-bench` binary): 12 metrics, `--json`, baseline comparison/update, `--min-ms` (see `docs/operations/PERFORMANCE.md`) |
@@ -493,6 +497,7 @@ dependency to `lbm-verifier`, `lbm-ir` or `lbm-interpreter`.
 | `docs/guide/differential-oracle.md` | Stage 1 oracle: generated plan corpus, native/interpreter/WASM cross-checks and canonical/hash/verdict invariants |
 | `docs/security/RED-TEAM-CORPUS.md` | deterministic prompt-injection plan corpus: ten attack families, deny-all gateway rejection, benign control and triage |
 | `docs/security/CHAOS-CAMPAIGN.md` | Stage 2 fault injection: 13 fail-closed cases across binary/capsule/registry/capability/deadline boundaries, report and triage |
+| `docs/security/RELEASE-PROOF.md` | offline release integrity: checksum chain, SBOM structure and Sigstore bundle digest binding, with a 13-tamper fail-closed campaign |
 | `docs/guide/authoring-programs.md` | user guide: authoring `ProgramPlan` JSON, bounded loops and calls, CLI build/verify/run with typed inputs, policy flags and capability lifecycle |
 | `SECURITY.md` | vulnerability reporting, scope, verification controls, embedder hardening |
 | `docs/security/SECURITY-REVIEW-CHECKLIST.md` | Stage 0 external review scope, evidence and exit criteria (ADR-020; review not yet performed) |
@@ -597,7 +602,7 @@ pure-Rust structural checks.
 
 ## Testing
 
-`cargo test --workspace` runs 260 tests: crate unit/integration tests (including
+`cargo test --workspace` runs 264 tests: crate unit/integration tests (including
 15 MCP protocol/round-trip tests) plus twenty-one integration suites in
 `tests/suite/tests/`:
 

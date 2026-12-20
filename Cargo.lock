@@ -295,6 +295,7 @@ dependencies = [
  "lbm-redteam",
  "lbm-registry",
  "lbm-registry-service",
+ "lbm-release-proof",
  "lbm-resource",
  "lbm-runtime",
  "lbm-scp",
@@ -524,6 +525,16 @@ dependencies = [
  "lbm-parser",
  "lbm-registry",
  "lbm-verifier",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror",
+]
+
+[[package]]
+name = "lbm-release-proof"
+version = "0.1.0"
+dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",

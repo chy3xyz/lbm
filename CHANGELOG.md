@@ -10,6 +10,17 @@ with every entry.
 
 ### Added
 
+- **Release integrity proof.** `lbm-release-proof` and its CLI verify the
+  offline release chain: strict `SHA256SUMS` parsing and hash recomputation,
+  CycloneDX SBOM structure and dependency-graph validation, and Sigstore
+  bundle-to-artifact digest binding (base64 `messageSignature`). A deterministic
+  campaign builds a synthetic release and rejects 13 tamper cases at every
+  link — archive bytes, checksum syntax/entries, SBOM structure, bundle
+  presence/schema/digest — while accepting the clean baseline. Committed
+  `tests/release-proof/report.json`, three CI tests and governance assertions
+  keep the chain reproducible. Runbook: `docs/security/RELEASE-PROOF.md`. The
+  Sigstore certificate chain, transparency log and OIDC identity still require
+  `cosign verify-blob`; the first tag-driven release run remains unvalidated.
 - **Stage 2 fault-injection campaign.** `lbm-chaos` and its CLI drive 13
   injected faults — truncated/corrupted module and capsule images, truncated
   registry indexes, stale partial writes, writer-lock contention, expired/

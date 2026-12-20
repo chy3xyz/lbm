@@ -509,3 +509,47 @@ fn stage2_chaos_campaign_is_recorded() {
     assert!(read("CHANGELOG.md").contains("Stage 2 fault-injection campaign"));
     assert!(read("docs/guide/production-validation.md").contains("CHAOS-CAMPAIGN.md"));
 }
+
+#[test]
+fn release_proof_is_recorded() {
+    let read = |relative: &str| {
+        fs::read_to_string(repo_root().join(relative))
+            .unwrap_or_else(|error| panic!("{relative}: {error}"))
+    };
+    let lib = read("crates/lbm-release-proof/src/lib.rs");
+    for needle in [
+        "#![forbid(unsafe_code)]",
+        "#![deny(missing_docs)]",
+        "lbm-release-proof/1",
+        "checksum_path_traversal",
+        "sbom_dangling_ref",
+        "bundle_digest_mismatch",
+        "cosign verify-blob",
+        "CAMPAIGN_SEQ",
+    ] {
+        assert!(
+            lib.contains(needle),
+            "lbm-release-proof/src/lib.rs must cover {needle:?}"
+        );
+    }
+    let report = read("tests/release-proof/report.json");
+    assert!(report.contains("\"pass\": true"));
+    assert!(report.contains("\"rejected\": 13"));
+    assert!(report.contains("\"cases\": 14"));
+    let guide = read("docs/security/RELEASE-PROOF.md");
+    for needle in [
+        "offline structural verification",
+        "cosign verify-blob",
+        "tests/release-proof/report.json",
+        "not close",
+    ] {
+        assert!(
+            guide.contains(needle),
+            "docs/security/RELEASE-PROOF.md must cover {needle:?}"
+        );
+    }
+    assert!(read("README.md").contains("docs/security/RELEASE-PROOF.md"));
+    assert!(read("CHANGELOG.md").contains("Release integrity proof"));
+    assert!(read("docs/RELEASE.md").contains("RELEASE-PROOF.md"));
+    assert!(read("docs/guide/production-validation.md").contains("RELEASE-PROOF.md"));
+}

@@ -49,6 +49,13 @@ GitHub build provenance.
 
 ## Verifying a downloaded artifact
 
+The offline, automatable part of this chain (checksum syntax and recomputation,
+SBOM structure, and bundle-to-artifact digest binding) is covered by
+[RELEASE-PROOF.md](security/RELEASE-PROOF.md). It includes a tamper campaign
+that rejects a modified checksum, SBOM or bundle. The steps below remain
+required because they verify the Sigstore certificate chain, transparency log,
+OIDC identity and build provenance, which offline checks cannot establish.
+
 ```sh
 # 1. checksums
 sha256sum -c SHA256SUMS

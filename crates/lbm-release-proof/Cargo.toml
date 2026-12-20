@@ -1,0 +1,18 @@
+[package]
+name = "lbm-release-proof"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Offline release-integrity verification and tamper campaign for LBM artifacts"
+
+[[bin]]
+name = "lbm-release-proof"
+path = "src/main.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true

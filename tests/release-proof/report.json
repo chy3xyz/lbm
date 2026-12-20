@@ -1,0 +1,156 @@
+{
+  "schema": "lbm-release-proof/1",
+  "cases": 14,
+  "baseline_accepted": true,
+  "rejected": 13,
+  "pass": true,
+  "verification_scope": "Offline integrity only: checksum chain, SBOM structure and bundle-to-artifact digest binding. This does not verify the Sigstore certificate chain, transparency-log entry or OIDC identity; cosign verify-blob and gh attestation verify remain required for trust.",
+  "outcomes": [
+    {
+      "id": "baseline-clean",
+      "mutation": "none",
+      "expected_code": "-",
+      "observed_codes": [],
+      "accepted": true,
+      "pass": true
+    },
+    {
+      "id": "archive-byte-flip",
+      "mutation": "flip one byte in a release archive",
+      "expected_code": "checksum_mismatch",
+      "observed_codes": [
+        "checksum_mismatch",
+        "bundle_digest_mismatch"
+      ],
+      "accepted": false,
+      "pass": true
+    },
+    {
+      "id": "checksum-hex-flip",
+      "mutation": "alter one checksum hex digit",
+      "expected_code": "checksum_mismatch",
+      "observed_codes": [
+        "checksum_mismatch",
+        "bundle_digest_mismatch"
+      ],
+      "accepted": false,
+      "pass": true
+    },
+    {
+      "id": "checksum-missing-entry",
+      "mutation": "remove one checksum entry",
+      "expected_code": "checksum_missing_entry",
+      "observed_codes": [
+        "checksum_missing_entry",
+        "bundle_digest_mismatch"
+      ],
+      "accepted": false,
+      "pass": true
+    },
+    {
+      "id": "checksum-path-traversal",
+      "mutation": "point a checksum entry outside the release dir",
+      "expected_code": "checksum_path_traversal",
+      "observed_codes": [
+        "checksum_path_traversal",
+        "checksum_extra",
+        "checksum_missing_entry",
+        "bundle_digest_mismatch"
+      ],
+      "accepted": false,
+      "pass": true
+    },
+    {
+      "id": "checksum-duplicate-entry",
+      "mutation": "duplicate a checksum entry",
+      "expected_code": "checksum_duplicate",
+      "observed_codes": [
+        "checksum_duplicate",
+        "bundle_digest_mismatch"
+      ],
+      "accepted": false,
+      "pass": true
+    },
+    {
+      "id": "checksum-malformed-line",
+      "mutation": "write a malformed checksum line",
+      "expected_code": "checksum_format",
+      "observed_codes": [
+        "checksum_format",
+        "bundle_digest_mismatch"
+      ],
+      "accepted": false,
+      "pass": true
+    },
+    {
+      "id": "sbom-format-tamper",
+      "mutation": "change the SBOM spec version, then re-sign",
+      "expected_code": "sbom_schema",
+      "observed_codes": [
+        "sbom_schema"
+      ],
+      "accepted": false,
+      "pass": true
+    },
+    {
+      "id": "sbom-dangling-ref",
+      "mutation": "reference an unknown component, then re-sign",
+      "expected_code": "sbom_dangling_ref",
+      "observed_codes": [
+        "sbom_dangling_ref"
+      ],
+      "accepted": false,
+      "pass": true
+    },
+    {
+      "id": "bundle-missing",
+      "mutation": "delete one signature bundle",
+      "expected_code": "bundle_missing",
+      "observed_codes": [
+        "bundle_missing"
+      ],
+      "accepted": false,
+      "pass": true
+    },
+    {
+      "id": "bundle-digest-tamper",
+      "mutation": "change a bundle digest without touching the artifact",
+      "expected_code": "bundle_digest_mismatch",
+      "observed_codes": [
+        "bundle_digest_mismatch"
+      ],
+      "accepted": false,
+      "pass": true
+    },
+    {
+      "id": "bundle-invalid-json",
+      "mutation": "replace a bundle with invalid JSON",
+      "expected_code": "bundle_invalid_json",
+      "observed_codes": [
+        "bundle_invalid_json"
+      ],
+      "accepted": false,
+      "pass": true
+    },
+    {
+      "id": "bundle-schema-tamper",
+      "mutation": "remove the messageSignature from a bundle",
+      "expected_code": "bundle_schema",
+      "observed_codes": [
+        "bundle_schema"
+      ],
+      "accepted": false,
+      "pass": true
+    },
+    {
+      "id": "signed-file-missing",
+      "mutation": "delete a signed archive entirely",
+      "expected_code": "missing_file",
+      "observed_codes": [
+        "missing_file"
+      ],
+      "accepted": false,
+      "pass": true
+    }
+  ]
+}
