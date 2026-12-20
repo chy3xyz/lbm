@@ -4,7 +4,7 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Rust 1.85+](https://img.shields.io/badge/rustc-1.85%2B-orange.svg)](https://www.rust-lang.org/)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
-[![Tests](https://img.shields.io/badge/tests-256%20passing-success)](#testing)
+[![Tests](https://img.shields.io/badge/tests-260%20passing-success)](#testing)
 
 ![LBM 30-second demo: build, verify, run and prove an arithmetic module](docs/assets/demo.gif)
 
@@ -48,7 +48,7 @@ ship AI-produced programs inside a real trust boundary.
   permission.
 * 🤖 **Agent-ready** — an MCP server exposes `build/verify/run/prove` to AI
   agents over stdio (ADR-026).
-* 🧪 **Batteries included** — 256 tests, five cargo-fuzz targets, CI on
+* 🧪 **Batteries included** — 260 tests, five cargo-fuzz targets, CI on
   Linux/macOS/Windows × stable/1.85, audit/deny/SBOM gates.
 * ⚡ **Cheap to verify** — parse, verify and execute a module in single-digit
   µs; see the [honest performance vs productivity comparison](docs/guide/performance-productivity.md).
@@ -492,6 +492,7 @@ dependency to `lbm-verifier`, `lbm-ir` or `lbm-interpreter`.
 | `docs/guide/commit-zone-demo.md` | reproducible agent commit-zone demo: injected note → rejected plan → verify/prove → broker audit → signed evidence |
 | `docs/guide/differential-oracle.md` | Stage 1 oracle: generated plan corpus, native/interpreter/WASM cross-checks and canonical/hash/verdict invariants |
 | `docs/security/RED-TEAM-CORPUS.md` | deterministic prompt-injection plan corpus: ten attack families, deny-all gateway rejection, benign control and triage |
+| `docs/security/CHAOS-CAMPAIGN.md` | Stage 2 fault injection: 13 fail-closed cases across binary/capsule/registry/capability/deadline boundaries, report and triage |
 | `docs/guide/authoring-programs.md` | user guide: authoring `ProgramPlan` JSON, bounded loops and calls, CLI build/verify/run with typed inputs, policy flags and capability lifecycle |
 | `SECURITY.md` | vulnerability reporting, scope, verification controls, embedder hardening |
 | `docs/security/SECURITY-REVIEW-CHECKLIST.md` | Stage 0 external review scope, evidence and exit criteria (ADR-020; review not yet performed) |
@@ -596,7 +597,7 @@ pure-Rust structural checks.
 
 ## Testing
 
-`cargo test --workspace` runs 256 tests: crate unit/integration tests (including
+`cargo test --workspace` runs 260 tests: crate unit/integration tests (including
 15 MCP protocol/round-trip tests) plus twenty-one integration suites in
 `tests/suite/tests/`:
 

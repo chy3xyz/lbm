@@ -461,3 +461,51 @@ fn redteam_corpus_is_recorded() {
     assert!(read("docs/guide/production-validation.md").contains("RED-TEAM-CORPUS.md"));
     assert!(read("docs/guide/commit-zone-demo.md").contains("RED-TEAM-CORPUS.md"));
 }
+
+#[test]
+fn stage2_chaos_campaign_is_recorded() {
+    let read = |relative: &str| {
+        fs::read_to_string(repo_root().join(relative))
+            .unwrap_or_else(|error| panic!("{relative}: {error}"))
+    };
+    let lib = read("crates/lbm-chaos/src/lib.rs");
+    for needle in [
+        "#![forbid(unsafe_code)]",
+        "#![deny(missing_docs)]",
+        "lbm-chaos-campaign/1",
+        "binary-truncated-header",
+        "capsule-truncated-header",
+        "registry-partial-temp",
+        "registry-writer-lock",
+        "capability-expired",
+        "capability-revoked",
+        "capability-no-clock",
+        "deadline-blocking-host",
+        "deadline-cooperative-host",
+        "CAMPAIGN_SEQ",
+    ] {
+        assert!(
+            lib.contains(needle),
+            "lbm-chaos/src/lib.rs must cover {needle:?}"
+        );
+    }
+    let report = read("tests/chaos/report.json");
+    assert!(report.contains("\"pass\": true"));
+    assert!(report.contains("\"escapes\": 0"));
+    assert!(report.contains("\"cases\": 13"));
+    let guide = read("docs/security/CHAOS-CAMPAIGN.md");
+    for needle in [
+        "fault-injection half",
+        "does not close Stage 2",
+        "host_calls=1",
+        "tests/chaos/report.json",
+    ] {
+        assert!(
+            guide.contains(needle),
+            "docs/security/CHAOS-CAMPAIGN.md must cover {needle:?}"
+        );
+    }
+    assert!(read("README.md").contains("docs/security/CHAOS-CAMPAIGN.md"));
+    assert!(read("CHANGELOG.md").contains("Stage 2 fault-injection campaign"));
+    assert!(read("docs/guide/production-validation.md").contains("CHAOS-CAMPAIGN.md"));
+}

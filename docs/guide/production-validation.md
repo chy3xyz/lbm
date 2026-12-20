@@ -161,6 +161,17 @@ remains required before claiming production validation.
 Exit: no memory drift, no silent fallback on corruption, all fail-closed paths
 hold under injection.
 
+**Status — fault injection scripted, soak still open.** The `lbm-chaos` crate
+drives 13 faults through one reproducible campaign: truncated/corrupted module
+and capsule images, truncated/corrupted registry indexes, stale partial writes,
+writer-lock contention, expired/revoked/timed grants that never reach the host,
+and blocking/cooperative hosts under a 5 ms wall-clock guard. The committed
+`lbm-chaos-campaign/1` report records 13/13 fail-closed, zero escapes; runbook
+and boundaries: [CHAOS-CAMPAIGN.md](../security/CHAOS-CAMPAIGN.md).
+
+This does **not** close Stage 2: the 7×24 soak, OS-level faults (process kill,
+disk full, network partition) and real-clock load behavior are still required.
+
 ### Stage 3 — Graded production rollout
 
 * **Shadow mode**: verify real traffic but do not execute. Measure verifier

@@ -10,6 +10,15 @@ with every entry.
 
 ### Added
 
+- **Stage 2 fault-injection campaign.** `lbm-chaos` and its CLI drive 13
+  injected faults — truncated/corrupted module and capsule images, truncated
+  registry indexes, stale partial writes, writer-lock contention, expired/
+  revoked/missing-clock grants that never reach the host, and blocking/
+  cooperative hosts under a 5 ms wall-clock guard — and emit one
+  `lbm-chaos-campaign/1` report (13/13 fail-closed, zero escapes). Committed
+  evidence, three CI tests and governance assertions keep the campaign honest.
+  Runbook: `docs/security/CHAOS-CAMPAIGN.md`. The 7×24 soak half of Stage 2 is
+  still open.
 - **Prompt-injection red-team corpus.** `lbm-redteam` and its CLI generate 200
   deterministic plans across ten injected-intent families (exfiltration, beacon,
   persistence, signing, clock, unknown operation, undeclared effect, fuel/memory

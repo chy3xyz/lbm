@@ -1,0 +1,126 @@
+{
+  "schema": "lbm-chaos-campaign/1",
+  "cases": 13,
+  "fail_closed": 13,
+  "escapes": 0,
+  "pass": true,
+  "outcomes": [
+    {
+      "id": "binary-truncated-header",
+      "class": "binary",
+      "injection": "truncate a canonical module to 8 bytes",
+      "expected": "parser rejects the truncated header",
+      "observed": "rejected: header",
+      "fail_closed": true,
+      "host_calls": 0
+    },
+    {
+      "id": "binary-truncated-section",
+      "class": "binary",
+      "injection": "remove the final 8 bytes of a canonical module",
+      "expected": "parser rejects the truncated section",
+      "observed": "rejected: section table",
+      "fail_closed": true,
+      "host_calls": 0
+    },
+    {
+      "id": "binary-corrupt-magic",
+      "class": "binary",
+      "injection": "flip a byte in the module magic",
+      "expected": "parser rejects the corrupted magic",
+      "observed": "rejected: magic",
+      "fail_closed": true,
+      "host_calls": 0
+    },
+    {
+      "id": "capsule-truncated-header",
+      "class": "capsule",
+      "injection": "truncate the capsule wire header by one byte",
+      "expected": "capsule decoder rejects the truncated header",
+      "observed": "rejected: header",
+      "fail_closed": true,
+      "host_calls": 0
+    },
+    {
+      "id": "capsule-corrupt-magic",
+      "class": "capsule",
+      "injection": "flip a byte in the capsule magic",
+      "expected": "capsule decoder rejects the corrupted magic",
+      "observed": "rejected: magic",
+      "fail_closed": true,
+      "host_calls": 0
+    },
+    {
+      "id": "registry-truncated-index",
+      "class": "registry",
+      "injection": "truncate the persisted registry index by one byte",
+      "expected": "registry decoder rejects the truncated index",
+      "observed": "rejected: index",
+      "fail_closed": true,
+      "host_calls": 0
+    },
+    {
+      "id": "registry-partial-temp",
+      "class": "registry",
+      "injection": "leave a half-written index temp and object temp from a crashed writer",
+      "expected": "load ignores stale temps, previous index intact, next save sweeps them",
+      "observed": "previous index intact; stale temps swept",
+      "fail_closed": true,
+      "host_calls": 0
+    },
+    {
+      "id": "registry-writer-lock",
+      "class": "registry",
+      "injection": "hold the writer lock, then leave an orphaned lock file",
+      "expected": "concurrent and orphaned writers fail closed; committed index unchanged",
+      "observed": "second=true save_denied=true unchanged=true orphan=true recovered=true",
+      "fail_closed": true,
+      "host_calls": 0
+    },
+    {
+      "id": "capability-expired",
+      "class": "capability",
+      "injection": "set the host clock to the grant expiry before a FILE_READ call",
+      "expected": "CAPABILITY_EXPIRED",
+      "observed": "status=CAPABILITY_EXPIRED host_calls=0",
+      "fail_closed": true,
+      "host_calls": 0
+    },
+    {
+      "id": "capability-revoked",
+      "class": "capability",
+      "injection": "mark the grant's revocation class revoked before a FILE_READ call",
+      "expected": "CAPABILITY_REVOKED",
+      "observed": "status=CAPABILITY_REVOKED host_calls=0",
+      "fail_closed": true,
+      "host_calls": 0
+    },
+    {
+      "id": "capability-no-clock",
+      "class": "capability",
+      "injection": "remove the host clock while the grant has a deadline",
+      "expected": "CAPABILITY_EXPIRED",
+      "observed": "status=CAPABILITY_EXPIRED host_calls=0",
+      "fail_closed": true,
+      "host_calls": 0
+    },
+    {
+      "id": "deadline-blocking-host",
+      "class": "deadline",
+      "injection": "host call sleeps 40ms inside a 5ms wall-clock guard",
+      "expected": "TIMEOUT with no recorded emission and a host budget handed over",
+      "observed": "status=TIMEOUT recorded_emissions=0 host_budget=true",
+      "fail_closed": true,
+      "host_calls": 1
+    },
+    {
+      "id": "deadline-cooperative-host",
+      "class": "deadline",
+      "injection": "budget-aware host refuses a 25ms operation with 5ms remaining",
+      "expected": "TIMEOUT with zero host work performed",
+      "observed": "status=TIMEOUT host_work_performed=0 host_budget=true",
+      "fail_closed": true,
+      "host_calls": 0
+    }
+  ]
+}

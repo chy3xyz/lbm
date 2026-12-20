@@ -233,6 +233,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "lbm-chaos"
+version = "0.1.0"
+dependencies = [
+ "lbm-canonical",
+ "lbm-capability",
+ "lbm-core",
+ "lbm-generator",
+ "lbm-interpreter",
+ "lbm-ir",
+ "lbm-parser",
+ "lbm-registry",
+ "lbm-runtime",
+ "lbm-scp",
+ "lbm-verifier",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "lbm-cli"
 version = "0.1.0"
 dependencies = [
@@ -259,6 +279,7 @@ dependencies = [
  "lbm-canonical",
  "lbm-capability",
  "lbm-capability-broker",
+ "lbm-chaos",
  "lbm-core",
  "lbm-differential",
  "lbm-encoder",

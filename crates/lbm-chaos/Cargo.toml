@@ -1,0 +1,28 @@
+[package]
+name = "lbm-chaos"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Stage 2 fault-injection campaign: unified fail-closed evidence for LBM boundaries"
+
+[[bin]]
+name = "lbm-chaos"
+path = "src/main.rs"
+
+[dependencies]
+lbm-core.workspace = true
+lbm-capability.workspace = true
+lbm-canonical.workspace = true
+lbm-generator.workspace = true
+lbm-interpreter.workspace = true
+lbm-ir.workspace = true
+lbm-parser.workspace = true
+lbm-registry.workspace = true
+lbm-runtime.workspace = true
+lbm-scp.workspace = true
+lbm-verifier.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
