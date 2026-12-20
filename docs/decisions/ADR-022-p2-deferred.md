@@ -1,6 +1,6 @@
 # ADR-022: P2 platform, ecosystem and evolution items deferred beyond 0.1
 
-Status: accepted (scope decision); P2-1 and P2-2 superseded by ADR-024/ADR-025
+Status: accepted (scope decision); P2-1, P2-2 and P2-4 superseded by ADR-024/ADR-025/ADR-029
 
 ## Context
 
@@ -23,7 +23,7 @@ than gaps in the 0.1 safety story:
 | P2-1 | Registry as a service | Single-host durable registry (ADR-009) covers 0.1; networked multi-tenant service is a separate architecture. **Superseded by ADR-024** for a product-usable single-node service. |
 | P2-2 | Brokered capability expansion | 0.1 defines the capability boundary and host hooks; shipping `FILE_WRITE`/`NET_*`/`CLOCK_READ`/`CRYPTO_SIGN` hosts requires platform-specific sandboxing and audit design. **Superseded by ADR-025** for opt-in brokered hosts. |
 | P2-3 | Embedding and bindings | CLI, JSON envelope and Rust SDK are the supported surfaces; language bindings, packaging and web rendering are ecosystem work. |
-| P2-4 | Capability delegation chains | `delegation_policy` remains an opaque tag; delegation tokens and chain verification are an additive protocol design needing their own ADR. |
+| P2-4 | Capability delegation chains | `delegation_policy` remains an opaque tag; delegation tokens and chain verification are an additive protocol design needing their own ADR. **Superseded by ADR-029** for an additive host-side delegation-token protocol. |
 | P2-5 | Interop and standardisation | Golden vectors and conformance tests exist in-tree; an external standardisation process is outside repository control. |
 | P2-6 | Forward compatibility and migration | Unknown TLV tags are rejected in 0.1 by design; optional-tag skipping, feature negotiation and migration tooling require a module-format revision and ADR. |
 

@@ -1241,6 +1241,39 @@ impl TrustStore {
         self.verify_with(signer, now, |key| signed.verify(key))
     }
 
+    /// Verify a detached Ed25519 signature over a domain-separated `message`
+    /// (`signature` is the raw 64-byte signature, not a capsule envelope).
+    ///
+    /// Key lookup, rotation overlap, validity windows and revocation follow
+    /// exactly the same rules as [`TrustStore::verify`] and
+    /// [`TrustStore::verify_signed_policy`]. When `expected_key` is supplied,
+    /// only a trusted key with identical bytes is eligible, so a caller can
+    /// bind a signed artifact to a public key named inside that artifact (used
+    /// by `lbm-delegation` to anchor a root delegation token). The caller owns
+    /// the signature payload and must include its own domain separator.
+    pub fn verify_detached(
+        &self,
+        signer_id: &str,
+        message: &[u8],
+        signature: &[u8; 64],
+        expected_key: Option<&VerifyingKey>,
+        now: Option<u64>,
+    ) -> Result<(), ScpError> {
+        let Ok(signature) = Signature::from_slice(signature) else {
+            return Err(ScpError::InvalidSignature(
+                "malformed signature bytes".into(),
+            ));
+        };
+        self.verify_with(signer_id, now, |key| {
+            if let Some(expected) = expected_key {
+                if key != expected {
+                    return false;
+                }
+            }
+            key.verify_strict(message, &signature).is_ok()
+        })
+    }
+
     fn verify_with<F>(
         &self,
         signer: &str,

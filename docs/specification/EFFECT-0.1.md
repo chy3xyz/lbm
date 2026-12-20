@@ -236,7 +236,10 @@ interpreter **before** the host is invoked (`OutputLimitExceeded`).
   the same module; there is no way to pass a capability value to another
   function.
 * `delegation_policy` is preserved as data and covered by field equality of the
-  enclosing grant; no delegation chain service exists yet.
+  enclosing grant. 0.1 assigns no runtime delegation semantics to it; an
+  additive host-side protocol (`lbm-delegation`, ADR-029) interprets bit 0 as
+  `DELEGATION_ALLOWED` for signed, attenuating tokens that live outside
+  modules and leaves this format, the verifier and the runtime unchanged.
 * Revocation is an identifier convention inherited on coverage, not a central
   revocation service: the interpreter asks the host's `is_revoked` oracle
   before every `CAP.CALL` (ADR-008). Expiry is enforced the same way against

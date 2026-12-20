@@ -21,12 +21,12 @@ Effort figures are rough engineer-days (one engineer familiar with the code).
 | Area | State at snapshot |
 |------|-------------------|
 | Acceptance criteria | 26 rows in `LBM-0.1.md` §6: 23 MVP rows plus lifecycle (24, ADR-008), registry durability (25, ADR-009) and deterministic deadlines (26, ADR-010); security gate recorded in ADR-011 |
-| Tests | 268 passing, 0 failed (`cargo test --workspace`), green on stable and on MSRV Rust 1.85.0 |
+| Tests | 315 passing, 0 failed (`cargo test --workspace`), green on stable and on MSRV Rust 1.85.0 |
 | Quality gate | `./scripts/check.sh`: fmt, `clippy -D warnings`, workspace tests, 20k deterministic fuzz inputs; CI also runs rustdoc (`docs`) and benchmark regression (`bench`) jobs |
 | Pinned fixtures | 5 fixtures unchanged; pinned hashes in README |
 | Dependencies | `sha2` 0.10 (+ 0.11.0 pinned in `Cargo.lock` for the `ed25519-dalek` 3 chain), `serde`/`serde_json`, `thiserror`, `hex`, `ed25519-dalek` 3.0.0 (`curve25519-dalek` 5.1.0); no `unsafe` anywhere; `cargo audit` and `cargo deny check` clean |
 | CI | `check` matrix Linux/macOS/Windows × {stable, 1.85.0}; `docs` (`RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`); `bench` (`scripts/bench.sh 10.0`); `fuzz` (100k campaign); `fuzz-targets` (cargo-fuzz, 5 targets); `security` (cargo-audit, cargo-deny, SBOM); tag-driven `release` workflow (keyless Sigstore signatures + provenance attestations, SBOM attached) |
-| Governance | `docs/SEMVER.md`, `CHANGELOG.md`, `#![deny(missing_docs)]` on every library crate, `tests/suite/tests/governance.rs` (ADR-019); signed policy bundles + operations runbooks (ADR-021); Stage 0 gate tooling (`docs/security/SECURITY-REVIEW-CHECKLIST.md`, `docs/security/FUZZ-CAMPAIGN.md`, `scripts/fuzz-campaign.sh`) prepared but neither gate run; `lbm-release-gate` aggregates all Stage 0–3 evidence into one `lbm-release-gate/1` pilot/production go/no-go decision (`docs/security/RELEASE-GATE.md`), pilot currently `ready`, production `blocked`; `lbm-flywheel` closes the local Stage 4 loop (rejected plans → fuzz seeds + `docs/TRANSPARENCY.md`); `lbm-install-check` exercises exit criterion 6 offline on one platform (stage → unpack → smoke-test the release binary, `docs/guide/INSTALL-VERIFICATION.md`), multi-platform half runs in the release workflow |
+| Governance | `docs/SEMVER.md`, `CHANGELOG.md`, `#![deny(missing_docs)]` on every library crate, `tests/suite/tests/governance.rs` (ADR-019); signed policy bundles + operations runbooks (ADR-021); Stage 0 gate tooling (`docs/security/SECURITY-REVIEW-CHECKLIST.md`, `docs/security/FUZZ-CAMPAIGN.md`, `scripts/fuzz-campaign.sh`) prepared but neither gate run; `lbm-release-gate` aggregates all Stage 0–3 evidence into one `lbm-release-gate/1` pilot/production go/no-go decision (`docs/security/RELEASE-GATE.md`), pilot currently `ready`, production `blocked`; `lbm-flywheel` closes the local Stage 4 loop (rejected plans → fuzz seeds + `docs/TRANSPARENCY.md`); `lbm-install-check` exercises exit criterion 6 offline on one platform (stage → unpack → smoke-test the release binary, `docs/guide/INSTALL-VERIFICATION.md`), multi-platform half runs in the release workflow; `lbm-delegation` delivers the P2-4 host-side delegation protocol (ADR-029, `docs/guide/DELEGATION.md`) |
 
 ## P0 — required before handling real permissions or data
 
@@ -58,7 +58,7 @@ Effort figures are rough engineer-days (one engineer familiar with the code).
 | P2-1 | Registry as a service | HTTP/gRPC API, authentication/authorization, multi-tenancy, replication/HA, retention and GC, quotas | 15–25 | **Product-usable single node** (ADR-024): `lbm-registry-server` with bearer-token auth, three roles, tenant-isolated registries, per-tenant quotas, verification-history retention, append-only JSONL audit, health endpoint and fail-closed integrity checks; HTTP/1.1 over `std`, no new dependencies. Replication/HA, TLS and gRPC remain out of scope. |
 | P2-2 | Brokered capability expansion | Controlled `FILE_WRITE`, `NET_CONNECT`, `CLOCK_READ`, `CRYPTO_SIGN` hosts with sandboxing, per-resource limits and audit logs on each platform | 10–20 | **Product-usable opt-in hosts** (ADR-025): `lbm-capability-broker` with sandboxed create-only file writes, `host:port` network allowlist with timeouts and byte caps, logical/system clock, Ed25519 signing, quota limits and JSONL audit of accepted and denied calls; host policy grants still required, module format unchanged. |
 | P2-3 | Embedding and bindings | Python/JS/Go bindings, WASM component, installers (Homebrew formula, container image), HumanView web rendering | 10–15 | **Deferred** (ADR-022) |
-| P2-4 | Capability delegation chains | `delegation_policy` is opaque data; no delegation tokens or chain verification across modules/capsules | 8–12 | **Deferred** (ADR-022) |
+| P2-4 | Capability delegation chains | `delegation_policy` is opaque data; no delegation tokens or chain verification across modules/capsules | 8–12 | **Product-usable host-side protocol** (ADR-029): `lbm-delegation` issues signed, attenuating tokens (Ed25519, root anchored in `TrustStore`, delegatee key pinned per hop, depth ≤ 8, time windows, revocation list, `DELEGATION_ALLOWED` = bit 0 of `delegation_policy`) and verifies chains for host-side module binding (`docs/guide/DELEGATION.md`); 22-case campaign, 6 suite tests, CLI. Module format/verifier/runtime unchanged; in-runtime capability flow stays out of scope |
 | P2-5 | Interop and standardisation | Conformance suite + golden vectors for third-party implementations, stable specification beyond Architecture Draft | 10–15 | **Deferred** (ADR-022); golden vectors delivered (ADR-028): `lbm-vectors` generates, drift-checks and replays `tests/vectors/vectors.json` (parse/plan/verify/execute) for third-party conformance (`docs/guide/GOLDEN-VECTORS.md`) — external standardisation still outside repository control |
 | P2-6 | Forward compatibility and migration | Unknown TLV tags are rejected in 0.1; future minor versions need optional-tag skipping, module feature negotiation, migration tooling | 5–8 | **Deferred** (ADR-022); analysis tooling added (ADR-027): `lbm-compat` classifies unknown sections/TLVs, negotiates compatibility and checks migration feasibility (`docs/guide/COMPAT.md`) — still requires a format revision to close |
 | P2-7 | MCP agent interface | Model Context Protocol server so AI agents can call build/verify/run/prove without shelling out to text CLI | 2–4 | **Done** (ADR-026): `lbm-mcp` stdio JSON-RPC server exposing four tools as a thin CLI adapter returning verbatim `lbm-cli/1` envelopes; `LBM_BIN` pinning, host-controlled policy, no new dependencies, no authority change; 15 protocol and round-trip tests |
@@ -67,9 +67,12 @@ Effort figures are rough engineer-days (one engineer familiar with the code).
 
 * **M1 — Pilot ready**: P0-1 (done), P0-4, P0-2, P0-6 (Linux/macOS CI, fuzz targets, audit), P1-1, P1-3.
 * **M2 — Production ready**: all P0 items closed, including P0-5, P0-3 decision, P0-7 external review; plus P1-2, P1-4, P1-5, P1-6.
-* **M3 — Platform**: P2-1 single-node registry service and P2-2 brokered
-  capabilities delivered (ADR-024/025); remaining work is bindings,
-  delegation chains, interoperability and forward compatibility.
+* **M3 — Platform**: P2-1 single-node registry service, P2-2 brokered
+  capabilities and P2-4 host-side delegation chains delivered
+  (ADR-024/025/029), plus P2-7 MCP interface (ADR-026), P2-5 golden vectors
+  (ADR-028) and P2-6 analysis tooling (ADR-027); remaining work is language
+  bindings (P2-3), external standardisation (P2-5) and a format revision
+  (P2-6).
 
 ## Production-ready exit criteria
 

@@ -295,6 +295,7 @@ dependencies = [
  "lbm-chaos",
  "lbm-compat",
  "lbm-core",
+ "lbm-delegation",
  "lbm-differential",
  "lbm-encoder",
  "lbm-evidence",
@@ -331,6 +332,22 @@ version = "0.1.0"
 dependencies = [
  "hex",
  "serde",
+]
+
+[[package]]
+name = "lbm-delegation"
+version = "0.1.0"
+dependencies = [
+ "ed25519-dalek",
+ "hex",
+ "lbm-capability",
+ "lbm-core",
+ "lbm-hash",
+ "lbm-ir",
+ "lbm-scp",
+ "serde",
+ "serde_json",
+ "thiserror",
 ]
 
 [[package]]

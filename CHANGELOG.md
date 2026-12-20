@@ -10,6 +10,22 @@ with every entry.
 
 ### Added
 
+- **Capability delegation chains (P2-4).** `lbm-delegation` adds an additive,
+  host-side delegation protocol: Ed25519-signed tokens carrying one
+  `CapabilityGrant`, a parent token id, depth, Unix-seconds validity window and
+  nonce. Root tokens are anchored in `TrustStore` (via a new
+  `TrustStore::verify_detached`); each hop pins the next delegatee's key and
+  must narrow the parent grant under `grant_covers`, the delegation-policy bit
+  lattice (`DELEGATION_ALLOWED` = bit 0, other bits rejected), the time window
+  and the `MAX_CHAIN_DEPTH = 8` limit. `verify_chain` checks links, signatures,
+  token/grant revocation, clockless fail-closed windows and grant expiry, and
+  returns the leaf's effective grant; `VerifiedChain::check_module_grant`
+  applies the strict lattice to a module's declared grant. CLI `campaign`,
+  `issue`, `verify`, `inspect` plus a deterministic 22-case report
+  (`tests/delegation/report.json`, `lbm-delegation-report/1`), six suite tests,
+  ADR-029 and `docs/guide/DELEGATION.md`. The 0.1 module format, verifier,
+  runtime and pinned hashes are unchanged; in-runtime capability values remain
+  out of scope.
 - **Golden conformance vectors (P2-5).** `lbm-vectors` generates and checks
   `tests/vectors/vectors.json` (`lbm-vectors/1`) with four families:
   `parse` (committed fixtures to canonical bytes/hash/sections), `plan`

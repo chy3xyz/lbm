@@ -4,7 +4,7 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Rust 1.85+](https://img.shields.io/badge/rustc-1.85%2B-orange.svg)](https://www.rust-lang.org/)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
-[![Tests](https://img.shields.io/badge/tests-268%20passing-success)](#testing)
+[![Tests](https://img.shields.io/badge/tests-315%20passing-success)](#testing)
 
 ![LBM 30-second demo: build, verify, run and prove an arithmetic module](docs/assets/demo.gif)
 
@@ -37,6 +37,9 @@ ship AI-produced programs inside a real trust boundary.
 
 ### Highlights
 
+* 🔗 **Delegation chains** — signed, attenuating capability tokens (root
+  anchored in the trust store, delegatee key pinned per hop) let a principal
+  hand a narrower grant to agents without changing the module format (ADR-029).
 * 🔒 **Verify before you run** — only `VerifiedModule` values are executable;
   the runtime re-hashes bytes and re-checks the policy on every execution.
 * 🎯 **Capability-based security** — deny-all by default; grants carry scope,
@@ -48,7 +51,7 @@ ship AI-produced programs inside a real trust boundary.
   permission.
 * 🤖 **Agent-ready** — an MCP server exposes `build/verify/run/prove` to AI
   agents over stdio (ADR-026).
-* 🧪 **Batteries included** — 268 tests, five cargo-fuzz targets, CI on
+* 🧪 **Batteries included** — 315 tests, five cargo-fuzz targets, CI on
   Linux/macOS/Windows × stable/1.85, audit/deny/SBOM gates.
 * ⚡ **Cheap to verify** — parse, verify and execute a module in single-digit
   µs; see the [honest performance vs productivity comparison](docs/guide/performance-productivity.md).
@@ -284,6 +287,7 @@ separate cargo-fuzz crate under `fuzz/` (excluded from the workspace).
 | `lbm-install-check` | offline install verification for exit criterion 6: stages/unpacks the release binary and smoke-tests version/build/verify/run (`docs/guide/INSTALL-VERIFICATION.md`) |
 | `lbm-compat` | P2-6 forward-compatibility tooling: unknown section/TLV classification, feature negotiation and migration checks without a 0.1 format change (`docs/guide/COMPAT.md`, ADR-027) |
 | `lbm-vectors` | P2-5 golden conformance vectors: generates, drift-checks and replays `tests/vectors/vectors.json` (parse/plan/verify/execute) for third-party implementations (`docs/guide/GOLDEN-VECTORS.md`, ADR-028) |
+| `lbm-delegation` | P2-4 capability delegation chains: signed, attenuating host-side tokens with `TrustStore`-anchored roots, per-hop delegatee key pinning, `DELEGATION_ALLOWED` policy bit, revocation/window/binding checks, CLI and a 22-case campaign (`docs/guide/DELEGATION.md`, ADR-029) |
 | `lbm-fuzz` | deterministic fuzzing library + `lbm-fuzz` binary for module, capsule and registry byte boundaries, plus the `fuzz_*` entry points and corpus generator used by the cargo-fuzz targets in `fuzz/` |
 | `lbm-sdk` | facade re-exports (including SCP, `SignedPolicy`, registry, proof/certificates, verification cache, execution events and WASM types) and convenience helpers |
 | `lbm-bench` | dependency-free release-mode timing harness (`lbm-bench` binary): 12 metrics, `--json`, baseline comparison/update, `--min-ms` (see `docs/operations/PERFORMANCE.md`) |
@@ -511,6 +515,7 @@ dependency to `lbm-verifier`, `lbm-ir` or `lbm-interpreter`.
 | `docs/guide/INSTALL-VERIFICATION.md` | offline install verification of the unpacked release binary (exit criterion 6) |
 | `docs/guide/COMPAT.md` | P2-6 forward-compatibility analysis: unknown tags, negotiation and migration checks |
 | `docs/guide/GOLDEN-VECTORS.md` | P2-5 golden conformance vectors: `lbm-vectors/1` schema, four families and replay instructions for third-party implementations |
+| `docs/guide/DELEGATION.md` | P2-4 capability delegation chains: token format, attenuation lattice, verification, CLI and honest boundaries |
 | `docs/guide/authoring-programs.md` | user guide: authoring `ProgramPlan` JSON, bounded loops and calls, CLI build/verify/run with typed inputs, policy flags and capability lifecycle |
 | `SECURITY.md` | vulnerability reporting, scope, verification controls, embedder hardening |
 | `docs/security/SECURITY-REVIEW-CHECKLIST.md` | Stage 0 external review scope, evidence and exit criteria (ADR-020; review not yet performed) |
@@ -568,6 +573,10 @@ dependency to `lbm-verifier`, `lbm-ir` or `lbm-interpreter`.
 | `docs/decisions/ADR-023-fuzz-campaign-gate-waiver.md` | 72-hour fuzz campaign gate not run; pilot waiver and public-release requirement |
 | `docs/decisions/ADR-024-registry-service.md` | single-node authenticated registry service: auth, tenants, quotas, retention, audit and explicit non-goals |
 | `docs/decisions/ADR-025-brokered-capabilities.md` | opt-in brokered `FILE_WRITE`/`NET_CONNECT`/`CLOCK_READ`/`CRYPTO_SIGN`: sandbox, quotas, audit and trust boundary |
+| `docs/decisions/ADR-026-mcp-agent-interface.md` | MCP stdio server as a thin CLI adapter with no authority change |
+| `docs/decisions/ADR-027-compat-tooling.md` | P2-6 read-only forward-compatibility analysis without a 0.1 format change |
+| `docs/decisions/ADR-028-golden-vectors.md` | P2-5 in-repository golden conformance vectors, drift and replay |
+| `docs/decisions/ADR-029-capability-delegation.md` | P2-4 additive host-side signed, attenuating delegation chains |
 | `docs/operations/KEY-MANAGEMENT.md` | trust-store rotation/overlap, revocation and host signing key procedure |
 
 ## Examples and checks
@@ -615,8 +624,8 @@ pure-Rust structural checks.
 
 ## Testing
 
-`cargo test --workspace` runs 268 tests: crate unit/integration tests (including
-15 MCP protocol/round-trip tests) plus twenty-one integration suites in
+`cargo test --workspace` runs 315 tests: crate unit/integration tests (including
+15 MCP protocol/round-trip tests) plus thirty-three integration suites in
 `tests/suite/tests/`:
 
 * `binary.rs` — framing, bounds, ordering, overlap, per-section hashes, TLV rules
@@ -655,6 +664,18 @@ pure-Rust structural checks.
 * `policy.rs` — signed policy bundles: deterministic encoding, signature/tamper binding, malformed-input rejection, trust-store rotation/revocation, and verifier authority over signed policies
 * `p2_broker.rs` — brokered `FILE_WRITE` end to end under a verified module, sandbox/audit assertions, and continued rejection of unknown operations
 * `p2_service.rs` — HTTP registry service: health, bearer authentication, register/list/instantiate/revoke, and access-log assertions
+* `commit_zone.rs` — agent commit-zone gateway demo: rejected injected plan, verify/prove, broker audit and signed evidence
+* `differential.rs` — Stage 1 three-way oracle over synthetic and adversarial plans
+* `redteam.rs` — ten injected-intent attack families rejected under deny-all policy, benign control
+* `chaos.rs` — Stage 2 fail-closed fault injection across binary/capsule/registry/capability/deadline boundaries
+* `release_proof.rs` — offline release integrity and 13-tamper fail-closed campaign
+* `slo.rs` — Stage 3 local SLO baseline and aggregated capability escapes
+* `release_gate.rs` — pilot/production go/no-go aggregation and tamper detection
+* `flywheel.rs` — rejected plans to replayable fuzz seeds and transparency honesty
+* `install_check.rs` — offline install verification evidence and version envelope
+* `compat.rs` — P2-6 unknown-tag classification, negotiation and framing rejection
+* `vectors.rs` — golden vectors drift, replay, tamper rejection and digest stability
+* `delegation.rs` — P2-4 delegation chains: campaign report, attenuation, policy bits, trust anchoring, revocation/windows and module binding
 
 Crate-level suites: `lbm-proof` (9 tests: static proofs, bounded proofs,
 counterexamples, record forgery, SMT script obligations, certificates and
@@ -715,8 +736,12 @@ gate (audit, deny and SBOM checks are clean and enforced in CI). P2-1 and P2-2
 are now product-usable: `lbm-registry-server` provides an authenticated,
 multi-tenant single-node registry service (ADR-024) and
 `lbm-capability-broker` provides opt-in sandboxed `FILE_WRITE`,
-`NET_CONNECT`, `CLOCK_READ` and `CRYPTO_SIGN` hosts (ADR-025). The remaining
-P2 platform/ecosystem items are deferred by ADR-022. The workspace is
+`NET_CONNECT`, `CLOCK_READ` and `CRYPTO_SIGN` hosts (ADR-025), and
+`lbm-delegation` provides an additive, host-side capability delegation
+protocol with signed attenuating chains (ADR-029). P2-7 (MCP, ADR-026),
+P2-5 golden vectors (ADR-028) and P2-6 analysis tooling (ADR-027) are also
+delivered; language bindings (P2-3), external standardisation and a P2-6
+format revision remain deferred by ADR-022. The workspace is
 therefore pilot-ready under written waivers, not unconditionally
 production-ready.
 

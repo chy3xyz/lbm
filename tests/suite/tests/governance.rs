@@ -849,3 +849,67 @@ fn golden_vectors_are_recorded() {
     assert!(read("docs/ROADMAP-production.md").contains("ADR-028"));
     assert!(read(".github/workflows/ci.yml").contains("lbm-vectors"));
 }
+
+#[test]
+fn capability_delegation_is_recorded() {
+    let read = |relative: &str| {
+        fs::read_to_string(repo_root().join(relative))
+            .unwrap_or_else(|error| panic!("{relative}: {error}"))
+    };
+    let lib = read("crates/lbm-delegation/src/lib.rs");
+    for needle in [
+        "#![forbid(unsafe_code)]",
+        "#![deny(missing_docs)]",
+        "DELEGATION_ALLOWED",
+        "MAX_CHAIN_DEPTH",
+        "LBM-DELEGATION-TOKEN-V0.1",
+        "verify_chain",
+        "check_module_grant",
+        "verify_detached",
+    ] {
+        assert!(
+            lib.contains(needle),
+            "lbm-delegation/src/lib.rs must cover {needle:?}"
+        );
+    }
+    let campaign = read("crates/lbm-delegation/src/campaign.rs");
+    assert!(campaign.contains("lbm-delegation-report/1"));
+    assert!(campaign.contains("run_campaign"));
+    let scp = read("crates/lbm-scp/src/lib.rs");
+    assert!(scp.contains("fn verify_detached"));
+    let report = read("tests/delegation/report.json");
+    for needle in [
+        "\"schema\": \"lbm-delegation-report/1\"",
+        "\"accepted\": 4",
+        "\"rejected\": 18",
+        "\"case\": \"chain_too_deep\"",
+        "\"case\": \"module_binding_emit\"",
+    ] {
+        assert!(
+            report.contains(needle),
+            "tests/delegation/report.json must cover {needle:?}"
+        );
+    }
+    let guide = read("docs/guide/DELEGATION.md");
+    for needle in [
+        "additive, host-side protocol",
+        "DELEGATION_ALLOWED",
+        "CLOCK_REQUIRED",
+        "check_module_grant",
+        "lbm-delegation -- --root . campaign",
+        "Honest boundaries",
+        "ADR-029",
+    ] {
+        assert!(
+            guide.contains(needle),
+            "docs/guide/DELEGATION.md must cover {needle:?}"
+        );
+    }
+    let adr = read("docs/decisions/ADR-029-capability-delegation.md");
+    assert!(adr.contains("Status: accepted"));
+    assert!(adr.contains("does not change the 0.1 module format"));
+    assert!(read("README.md").contains("docs/guide/DELEGATION.md"));
+    assert!(read("CHANGELOG.md").contains("Capability delegation chains"));
+    assert!(read("docs/ROADMAP-production.md").contains("ADR-029"));
+    assert!(read(".github/workflows/ci.yml").contains("lbm-delegation"));
+}

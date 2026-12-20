@@ -1,0 +1,24 @@
+[package]
+name = "lbm-delegation"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+description = "P2-4 capability delegation chains: signed, attenuating, host-side delegation tokens and chain verification for LBM 0.1"
+
+[[bin]]
+name = "lbm-delegation"
+path = "src/main.rs"
+
+[dependencies]
+lbm-core.workspace = true
+lbm-ir.workspace = true
+lbm-capability.workspace = true
+lbm-hash.workspace = true
+lbm-scp.workspace = true
+ed25519-dalek.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+hex.workspace = true
+thiserror.workspace = true

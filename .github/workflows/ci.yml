@@ -94,6 +94,8 @@ jobs:
         run: cargo run -q -p lbm-compat -- --root . --full
       - name: Golden vectors (committed corpus must match and replay)
         run: cargo run -q -p lbm-vectors -- --root . --check --replay
+      - name: Capability delegation chains (P2-4 campaign must match committed report)
+        run: cargo run -q -p lbm-delegation -- --root . campaign --check
       - uses: actions/upload-artifact@v4
         with:
           name: sbom

@@ -1,0 +1,205 @@
+{
+  "schema": "lbm-delegation-report/1",
+  "accepted": 4,
+  "rejected": 18,
+  "cases": [
+    {
+      "case": "root_single_hop",
+      "stage": "verify",
+      "outcome": "accepted",
+      "code": "OK",
+      "depth": 0,
+      "effective_scope": "*",
+      "effective_quota": 100
+    },
+    {
+      "case": "chain_two_hops_attenuated",
+      "stage": "verify",
+      "outcome": "accepted",
+      "code": "OK",
+      "depth": 1,
+      "effective_scope": "reports/q1",
+      "effective_quota": 10
+    },
+    {
+      "case": "chain_three_hops_attenuated",
+      "stage": "verify",
+      "outcome": "accepted",
+      "code": "OK",
+      "depth": 2,
+      "effective_scope": "reports/q1/daily",
+      "effective_quota": 5
+    },
+    {
+      "case": "chain_too_deep",
+      "stage": "issue",
+      "outcome": "rejected",
+      "code": "CHAIN_TOO_DEEP",
+      "depth": null,
+      "effective_scope": null,
+      "effective_quota": null
+    },
+    {
+      "case": "scope_expansion_rejected",
+      "stage": "issue",
+      "outcome": "rejected",
+      "code": "ATTENUATION_VIOLATION",
+      "depth": null,
+      "effective_scope": null,
+      "effective_quota": null
+    },
+    {
+      "case": "quota_expansion_rejected",
+      "stage": "issue",
+      "outcome": "rejected",
+      "code": "ATTENUATION_VIOLATION",
+      "depth": null,
+      "effective_scope": null,
+      "effective_quota": null
+    },
+    {
+      "case": "child_without_delegation_bit_rejected",
+      "stage": "issue",
+      "outcome": "rejected",
+      "code": "DELEGATION_NOT_ALLOWED",
+      "depth": null,
+      "effective_scope": null,
+      "effective_quota": null
+    },
+    {
+      "case": "wrong_delegatee_key",
+      "stage": "issue",
+      "outcome": "rejected",
+      "code": "SIGNER_KEY_MISMATCH",
+      "depth": null,
+      "effective_scope": null,
+      "effective_quota": null
+    },
+    {
+      "case": "unsupported_policy_bits",
+      "stage": "issue",
+      "outcome": "rejected",
+      "code": "UNSUPPORTED_DELEGATION_POLICY",
+      "depth": null,
+      "effective_scope": null,
+      "effective_quota": null
+    },
+    {
+      "case": "parent_link_mismatch",
+      "stage": "verify",
+      "outcome": "rejected",
+      "code": "PARENT_LINK_MISMATCH",
+      "depth": null,
+      "effective_scope": null,
+      "effective_quota": null
+    },
+    {
+      "case": "hop_signature_invalid",
+      "stage": "verify",
+      "outcome": "rejected",
+      "code": "INVALID_SIGNATURE",
+      "depth": null,
+      "effective_scope": null,
+      "effective_quota": null
+    },
+    {
+      "case": "revoked_intermediate_token",
+      "stage": "verify",
+      "outcome": "rejected",
+      "code": "TOKEN_REVOKED",
+      "depth": null,
+      "effective_scope": null,
+      "effective_quota": null
+    },
+    {
+      "case": "revoked_grant_id",
+      "stage": "verify",
+      "outcome": "rejected",
+      "code": "GRANT_REVOKED",
+      "depth": null,
+      "effective_scope": null,
+      "effective_quota": null
+    },
+    {
+      "case": "expired_token_window",
+      "stage": "verify",
+      "outcome": "rejected",
+      "code": "EXPIRED",
+      "depth": null,
+      "effective_scope": null,
+      "effective_quota": null
+    },
+    {
+      "case": "not_yet_valid_window",
+      "stage": "verify",
+      "outcome": "rejected",
+      "code": "NOT_YET_VALID",
+      "depth": null,
+      "effective_scope": null,
+      "effective_quota": null
+    },
+    {
+      "case": "bounded_window_without_clock",
+      "stage": "verify",
+      "outcome": "rejected",
+      "code": "CLOCK_REQUIRED",
+      "depth": null,
+      "effective_scope": null,
+      "effective_quota": null
+    },
+    {
+      "case": "unknown_root_signer",
+      "stage": "verify",
+      "outcome": "rejected",
+      "code": "UNKNOWN_ROOT_SIGNER",
+      "depth": null,
+      "effective_scope": null,
+      "effective_quota": null
+    },
+    {
+      "case": "revoked_root_key",
+      "stage": "verify",
+      "outcome": "rejected",
+      "code": "ROOT_SIGNER_REVOKED",
+      "depth": null,
+      "effective_scope": null,
+      "effective_quota": null
+    },
+    {
+      "case": "empty_chain",
+      "stage": "verify",
+      "outcome": "rejected",
+      "code": "EMPTY_CHAIN",
+      "depth": null,
+      "effective_scope": null,
+      "effective_quota": null
+    },
+    {
+      "case": "module_binding_emit",
+      "stage": "bind",
+      "outcome": "accepted",
+      "code": "OK",
+      "depth": 0,
+      "effective_scope": "console",
+      "effective_quota": 0
+    },
+    {
+      "case": "module_binding_scope_escape",
+      "stage": "bind",
+      "outcome": "rejected",
+      "code": "ATTENUATION_VIOLATION",
+      "depth": null,
+      "effective_scope": null,
+      "effective_quota": null
+    },
+    {
+      "case": "module_binding_delegation_claim",
+      "stage": "bind",
+      "outcome": "rejected",
+      "code": "ATTENUATION_VIOLATION",
+      "depth": null,
+      "effective_scope": null,
+      "effective_quota": null
+    }
+  ]
+}
