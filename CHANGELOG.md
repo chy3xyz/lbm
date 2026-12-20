@@ -10,6 +10,15 @@ with every entry.
 
 ### Added
 
+- **Stage 0 gate tooling (not gate closure).** `scripts/fuzz-campaign.sh` and
+  `scripts/fuzz_report.py` run all five cargo-fuzz targets for 72 hours each
+  (sequential or `--parallel`) from fresh scratch corpora, preserve crash
+  artifacts and toolchain metadata, and emit `lbm-fuzz-campaign/1` JSON plus a
+  Markdown report. The runbook is `docs/security/FUZZ-CAMPAIGN.md`;
+  `docs/security/SECURITY-REVIEW-CHECKLIST.md` defines the independent review
+  scope, severity rubric, finding template and exit criteria. Neither artifact
+  claims the external review or the long campaign has happened: ADR-020 and
+  ADR-023 remain waived until dated addendums reference real evidence.
 - **Production validation and killer-scenario guide.** `docs/guide/production-validation.md`:
   positions LBM as the semantic verification/authorization layer for AI agents
   (commit-zone gateway), with a five-stage gated validation path, SLOs and a

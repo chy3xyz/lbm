@@ -21,12 +21,12 @@ Effort figures are rough engineer-days (one engineer familiar with the code).
 | Area | State at snapshot |
 |------|-------------------|
 | Acceptance criteria | 26 rows in `LBM-0.1.md` §6: 23 MVP rows plus lifecycle (24, ADR-008), registry durability (25, ADR-009) and deterministic deadlines (26, ADR-010); security gate recorded in ADR-011 |
-| Tests | 245 passing, 0 failed (`cargo test --workspace`), green on stable and on MSRV Rust 1.85.0 |
+| Tests | 246 passing, 0 failed (`cargo test --workspace`), green on stable and on MSRV Rust 1.85.0 |
 | Quality gate | `./scripts/check.sh`: fmt, `clippy -D warnings`, workspace tests, 20k deterministic fuzz inputs; CI also runs rustdoc (`docs`) and benchmark regression (`bench`) jobs |
 | Pinned fixtures | 5 fixtures unchanged; pinned hashes in README |
 | Dependencies | `sha2` 0.10 (+ 0.11.0 pinned in `Cargo.lock` for the `ed25519-dalek` 3 chain), `serde`/`serde_json`, `thiserror`, `hex`, `ed25519-dalek` 3.0.0 (`curve25519-dalek` 5.1.0); no `unsafe` anywhere; `cargo audit` and `cargo deny check` clean |
 | CI | `check` matrix Linux/macOS/Windows × {stable, 1.85.0}; `docs` (`RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`); `bench` (`scripts/bench.sh 10.0`); `fuzz` (100k campaign); `fuzz-targets` (cargo-fuzz, 5 targets); `security` (cargo-audit, cargo-deny, SBOM); tag-driven `release` workflow (keyless Sigstore signatures + provenance attestations, SBOM attached) |
-| Governance | `docs/SEMVER.md`, `CHANGELOG.md`, `#![deny(missing_docs)]` on every library crate, `tests/suite/tests/governance.rs` (ADR-019); signed policy bundles + operations runbooks (ADR-021) |
+| Governance | `docs/SEMVER.md`, `CHANGELOG.md`, `#![deny(missing_docs)]` on every library crate, `tests/suite/tests/governance.rs` (ADR-019); signed policy bundles + operations runbooks (ADR-021); Stage 0 gate tooling (`docs/security/SECURITY-REVIEW-CHECKLIST.md`, `docs/security/FUZZ-CAMPAIGN.md`, `scripts/fuzz-campaign.sh`) prepared but neither gate run |
 
 ## P0 — required before handling real permissions or data
 

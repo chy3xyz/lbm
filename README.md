@@ -4,7 +4,7 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Rust 1.85+](https://img.shields.io/badge/rustc-1.85%2B-orange.svg)](https://www.rust-lang.org/)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
-[![Tests](https://img.shields.io/badge/tests-245%20passing-success)](#testing)
+[![Tests](https://img.shields.io/badge/tests-246%20passing-success)](#testing)
 
 ![LBM 30-second demo: build, verify, run and prove an arithmetic module](docs/assets/demo.gif)
 
@@ -48,7 +48,7 @@ ship AI-produced programs inside a real trust boundary.
   permission.
 * 🤖 **Agent-ready** — an MCP server exposes `build/verify/run/prove` to AI
   agents over stdio (ADR-026).
-* 🧪 **Batteries included** — 245 tests, five cargo-fuzz targets, CI on
+* 🧪 **Batteries included** — 246 tests, five cargo-fuzz targets, CI on
   Linux/macOS/Windows × stable/1.85, audit/deny/SBOM gates.
 * ⚡ **Cheap to verify** — parse, verify and execute a module in single-digit
   µs; see the [honest performance vs productivity comparison](docs/guide/performance-productivity.md).
@@ -491,6 +491,8 @@ dependency to `lbm-verifier`, `lbm-ir` or `lbm-interpreter`.
 | `docs/guide/production-validation.md` | killer scenario (AI-agent commit-zone gateway) and a five-stage, gated path to production validation with concrete SLOs |
 | `docs/guide/authoring-programs.md` | user guide: authoring `ProgramPlan` JSON, bounded loops and calls, CLI build/verify/run with typed inputs, policy flags and capability lifecycle |
 | `SECURITY.md` | vulnerability reporting, scope, verification controls, embedder hardening |
+| `docs/security/SECURITY-REVIEW-CHECKLIST.md` | Stage 0 external review scope, evidence and exit criteria (ADR-020; review not yet performed) |
+| `docs/security/FUZZ-CAMPAIGN.md` | reproducible 72-hour cargo-fuzz campaign, artifacts, triage and gate closure (ADR-023; campaign not yet run) |
 | `docs/RELEASE.md` | release runbook: pipeline stages, cutting a release, verifying signed artifacts, rollback |
 | `docs/SEMVER.md` | versioning policy: crate semver rules, public API definition, changelog discipline, specification revision vs module format/ABI, auxiliary schema ids |
 | `CHANGELOG.md` | user-visible changes (Keep a Changelog; `Unreleased` section for pending entries) |
@@ -591,7 +593,7 @@ pure-Rust structural checks.
 
 ## Testing
 
-`cargo test --workspace` runs 245 tests: crate unit/integration tests (including
+`cargo test --workspace` runs 246 tests: crate unit/integration tests (including
 15 MCP protocol/round-trip tests) plus twenty-one integration suites in
 `tests/suite/tests/`:
 

@@ -124,3 +124,24 @@ fixed generator; it provides reproducible regression coverage and
 panic-freedom evidence for the handled inputs, not a proof of absence of bugs.
 The cargo-fuzz targets add coverage guidance but still do not prove absence
 of bugs; the production exit criterion is a clean 72-hour campaign.
+
+## 8. 72-hour campaign gate tooling
+
+`scripts/fuzz-campaign.sh` automates the ADR-023 gate without running it during
+a normal build. It seeds a fresh scratch corpus per target from the committed
+`fuzz/corpus/<target>/seed-*.bin`, accepts optional real-world seeds through
+`LBM_FUZZ_EXTRA_CORPUS`, pins the toolchain/commit in `toolchain.txt`, keeps
+libFuzzer logs and crash artifacts under `--out`, and calls
+`scripts/fuzz_report.py` to emit `report.json` (`lbm-fuzz-campaign/1`) and
+`report.md`. The report marks `gate.pass` true only for all five targets with
+at least 72 hours each, zero crashes and zero artifacts.
+
+```sh
+./scripts/fuzz-campaign.sh --dry-run
+./scripts/fuzz-campaign.sh --seconds 60 --targets parser --out target/fuzz-campaign/smoke
+./scripts/fuzz-campaign.sh --parallel --out target/fuzz-campaign/72h-run
+```
+
+The scripts are evidence tooling, not evidence of a completed campaign. A clean
+run still needs a dated ADR-023 addendum; see
+[FUZZ-CAMPAIGN.md](../security/FUZZ-CAMPAIGN.md).

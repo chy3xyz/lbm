@@ -104,6 +104,8 @@ Out of scope — by design or outside this repository:
 | Dependency advisories | `cargo audit`, RustSec advisory database, CI `security` job |
 | License / source / duplicate policy | `deny.toml`, `cargo deny check`, CI `security` job |
 | SBOM (CycloneDX 1.5) | `python3 scripts/sbom.py --check`; attached to every release |
+| Stage 0 external review scope | `docs/security/SECURITY-REVIEW-CHECKLIST.md` (ADR-020; review not yet performed) |
+| Stage 0 72-hour campaign runbook | `docs/security/FUZZ-CAMPAIGN.md`, `scripts/fuzz-campaign.sh` (ADR-023; campaign not yet run) |
 | CI matrix | Linux, macOS, Windows × stable and MSRV 1.85 |
 | Signed release artifacts | `.github/workflows/release.yml`: SHA-256 sums, Sigstore keyless signatures and build provenance attestations |
 | Threat model and guarantees | `docs/architecture/trust-model.md`, `docs/architecture/execution-model.md` |

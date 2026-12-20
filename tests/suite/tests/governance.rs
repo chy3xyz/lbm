@@ -203,3 +203,90 @@ fn policy_operations_and_waivers_are_recorded() {
     assert!(changelog.contains("ADR-021"));
     assert!(changelog.contains("truncated v2 capsule header"));
 }
+
+#[test]
+fn stage0_gate_tooling_is_recorded() {
+    let root = repo_root();
+    let read = |relative: &str| {
+        fs::read_to_string(root.join(relative))
+            .unwrap_or_else(|error| panic!("{relative}: {error}"))
+    };
+
+    let campaign = read("scripts/fuzz-campaign.sh");
+    for needle in [
+        "--dry-run",
+        "--parallel",
+        "72 * 60 * 60",
+        "fuzz_report.py",
+        "fuzz/corpus",
+        "artifact_prefix",
+    ] {
+        assert!(
+            campaign.contains(needle),
+            "scripts/fuzz-campaign.sh must cover {needle:?}"
+        );
+    }
+    let reporter = read("scripts/fuzz_report.py");
+    for needle in [
+        "lbm-fuzz-campaign/1",
+        "GATE_SECONDS = 72 * 60 * 60",
+        "REQUIRED_TARGETS",
+        "gate['pass']",
+    ] {
+        assert!(
+            reporter.contains(needle),
+            "scripts/fuzz_report.py must cover {needle:?}"
+        );
+    }
+
+    let runbook = read("docs/security/FUZZ-CAMPAIGN.md");
+    for needle in [
+        "ADR-023",
+        "72 hours each",
+        "report.json",
+        "toolchain.txt",
+        "gate not run",
+    ] {
+        assert!(
+            runbook.contains(needle),
+            "docs/security/FUZZ-CAMPAIGN.md must cover {needle:?}"
+        );
+    }
+    let checklist = read("docs/security/SECURITY-REVIEW-CHECKLIST.md");
+    for needle in [
+        "ADR-020",
+        "review not performed",
+        "Severity rubric",
+        "Finding record template",
+        "Exit criteria",
+        "SECURITY.md",
+    ] {
+        assert!(
+            checklist.contains(needle),
+            "docs/security/SECURITY-REVIEW-CHECKLIST.md must cover {needle:?}"
+        );
+    }
+
+    let adr20 = read("docs/decisions/ADR-020-external-review-waiver.md");
+    assert!(adr20.contains("Stage 0 review checklist"));
+    let adr23 = read("docs/decisions/ADR-023-fuzz-campaign-gate-waiver.md");
+    assert!(adr23.contains("Stage 0 tooling"));
+    let fuzz_spec = read("docs/specification/FUZZ-0.1.md");
+    for needle in ["scripts/fuzz-campaign.sh", "lbm-fuzz-campaign/1"] {
+        assert!(
+            fuzz_spec.contains(needle),
+            "docs/specification/FUZZ-0.1.md must cover {needle:?}"
+        );
+    }
+    let security = read("SECURITY.md");
+    assert!(security.contains("docs/security/SECURITY-REVIEW-CHECKLIST.md"));
+    assert!(security.contains("docs/security/FUZZ-CAMPAIGN.md"));
+    let readme = read("README.md");
+    assert!(readme.contains("docs/security/SECURITY-REVIEW-CHECKLIST.md"));
+    assert!(readme.contains("docs/security/FUZZ-CAMPAIGN.md"));
+    let changelog = read("CHANGELOG.md");
+    assert!(changelog.contains("Stage 0 gate tooling"));
+    let validation = read("docs/guide/production-validation.md");
+    assert!(validation.contains("../security/SECURITY-REVIEW-CHECKLIST.md"));
+    assert!(validation.contains("../security/FUZZ-CAMPAIGN.md"));
+}

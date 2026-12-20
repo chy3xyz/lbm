@@ -96,6 +96,15 @@ the evidence in `docs/decisions/` or a transparency report.
 * **Vulnerability disclosure proven.** `SECURITY.md` process tested with a
   controlled report.
 
+The Stage 0 work is scripted and checkable:
+[security review checklist](../security/SECURITY-REVIEW-CHECKLIST.md) defines
+the reviewer's scope, evidence and exit criteria, and the
+[72-hour campaign runbook](../security/FUZZ-CAMPAIGN.md) drives
+`scripts/fuzz-campaign.sh` to produce retained artifacts and a
+`lbm-fuzz-campaign/1` report. These are preparation tools, not proof: both
+waivers stay open until dated addendums to ADR-020 and ADR-023 link the real
+evidence.
+
 ### Stage 1 — Real corpus + differential oracle
 
 Hand-written fixtures are too small to validate production behavior.

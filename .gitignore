@@ -4,6 +4,8 @@
 /fuzz/artifacts/
 /fuzz/coverage/
 fuzz-artifacts/
+__pycache__/
+*.pyc
 
 # OS / editor noise
 .DS_Store

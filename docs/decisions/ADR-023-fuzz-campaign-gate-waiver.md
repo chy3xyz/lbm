@@ -46,6 +46,18 @@ nightly toolchain. Recording it as complete would be false.
    change affecting parser/capsule/verifier/runtime/registry boundaries, or a
    security incident.
 
+## Stage 0 tooling (not evidence of closure)
+
+`scripts/fuzz-campaign.sh`, `scripts/fuzz_report.py` and the runbook
+`docs/security/FUZZ-CAMPAIGN.md` now make the campaign reproducible: fresh
+scratch corpora, all five targets, 72h-per-target configuration, retained
+artifacts/logs, pinned toolchain and a `lbm-fuzz-campaign/1` report with an
+explicit gate predicate. This tooling does **not** run the campaign and does
+not close the waiver. The gate is closed only by a dated addendum that links a
+clean run directory and report, as specified in the runbook. The smoke and CI
+durations named above remain the actual extent of fuzzing performed at this
+snapshot.
+
 ## Consequences
 
 * The roadmap and README state that exit criterion 3's 72-hour duration is

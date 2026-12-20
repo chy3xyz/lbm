@@ -62,6 +62,16 @@ explicit written risk acceptance instead.
    accepting untrusted third-party modules at scale; after any security
    incident or credible vulnerability report; at the next roadmap review.
 
+## Stage 0 review checklist (not evidence of closure)
+
+`docs/security/SECURITY-REVIEW-CHECKLIST.md` turns the scope below into review
+areas, evidence requests, a severity rubric, a finding template, exit criteria
+and a controlled disclosure dry-run. It is a preparation artifact for an
+independent reviewer, not a review report. No third party has performed the
+review at this snapshot; P0-7 remains waived and exit criterion 2 remains
+unmet until a signed report and the resulting fixes are recorded in a dated
+addendum to this ADR.
+
 ## Scope of the review that is still required
 
 When commissioned, the review should cover at least `lbm-parser`,
