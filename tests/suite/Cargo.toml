@@ -39,6 +39,7 @@ lbm-release-proof.workspace = true
 lbm-slo.workspace = true
 lbm-release-gate.workspace = true
 lbm-flywheel.workspace = true
+lbm-install-check.workspace = true
 lbm-proof.workspace = true
 lbm-resource.workspace = true
 ed25519-dalek.workspace = true

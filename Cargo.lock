@@ -288,6 +288,7 @@ dependencies = [
  "lbm-generator",
  "lbm-hash",
  "lbm-humanview",
+ "lbm-install-check",
  "lbm-interpreter",
  "lbm-ir",
  "lbm-opcode",
@@ -431,6 +432,18 @@ dependencies = [
  "lbm-verifier",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "lbm-install-check"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "lbm-sdk",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror",
 ]
 
 [[package]]

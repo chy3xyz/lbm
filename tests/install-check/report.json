@@ -1,0 +1,69 @@
+{
+  "schema": "lbm-install-check/1",
+  "pass": true,
+  "platform": "aarch64-macos",
+  "binary": "target/release/lbm",
+  "binary_sha256": "67f7d3d785dbe0ed793a55cdc77c595e20665d66f14f1c9af58d738c3bb90143",
+  "cli_version": "0.1.0",
+  "format_version": "0.1.0",
+  "abi_version": "1",
+  "steps": [
+    {
+      "name": "version",
+      "argv": [
+        "version",
+        "--json"
+      ],
+      "exit_code": 0,
+      "envelope_schema": "lbm-cli/1",
+      "command": "version",
+      "pass": true,
+      "detail": "cli=0.1.0 format=0.1.0 abi=1 (expected format=0.1.0 abi=1)"
+    },
+    {
+      "name": "build",
+      "argv": [
+        "plan",
+        "build",
+        "./examples/plans/sum_with_helper.plan.json",
+        "-o",
+        "tests/install-check/work/sum.lbm",
+        "--json"
+      ],
+      "exit_code": 0,
+      "envelope_schema": "lbm-cli/1",
+      "command": "plan build",
+      "pass": true,
+      "detail": "module_written=true"
+    },
+    {
+      "name": "verify",
+      "argv": [
+        "verify",
+        "tests/install-check/work/sum.lbm",
+        "--json"
+      ],
+      "exit_code": 0,
+      "envelope_schema": "lbm-cli/1",
+      "command": "verify",
+      "pass": true,
+      "detail": "unpacked binary verified the built module"
+    },
+    {
+      "name": "run",
+      "argv": [
+        "run",
+        "tests/install-check/work/sum.lbm",
+        "--input",
+        "u64:7",
+        "--json"
+      ],
+      "exit_code": 0,
+      "envelope_schema": "lbm-cli/1",
+      "command": "run",
+      "pass": true,
+      "detail": "unpacked binary executed the verified module"
+    }
+  ],
+  "notes": "Offline verification of a locally built release binary on one platform. Not a published artifact, not multi-platform, and not a Sigstore verification. The tag-driven release workflow and cosign verify-blob remain required."
+}

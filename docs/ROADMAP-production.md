@@ -26,7 +26,7 @@ Effort figures are rough engineer-days (one engineer familiar with the code).
 | Pinned fixtures | 5 fixtures unchanged; pinned hashes in README |
 | Dependencies | `sha2` 0.10 (+ 0.11.0 pinned in `Cargo.lock` for the `ed25519-dalek` 3 chain), `serde`/`serde_json`, `thiserror`, `hex`, `ed25519-dalek` 3.0.0 (`curve25519-dalek` 5.1.0); no `unsafe` anywhere; `cargo audit` and `cargo deny check` clean |
 | CI | `check` matrix Linux/macOS/Windows × {stable, 1.85.0}; `docs` (`RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`); `bench` (`scripts/bench.sh 10.0`); `fuzz` (100k campaign); `fuzz-targets` (cargo-fuzz, 5 targets); `security` (cargo-audit, cargo-deny, SBOM); tag-driven `release` workflow (keyless Sigstore signatures + provenance attestations, SBOM attached) |
-| Governance | `docs/SEMVER.md`, `CHANGELOG.md`, `#![deny(missing_docs)]` on every library crate, `tests/suite/tests/governance.rs` (ADR-019); signed policy bundles + operations runbooks (ADR-021); Stage 0 gate tooling (`docs/security/SECURITY-REVIEW-CHECKLIST.md`, `docs/security/FUZZ-CAMPAIGN.md`, `scripts/fuzz-campaign.sh`) prepared but neither gate run; `lbm-release-gate` aggregates all Stage 0–3 evidence into one `lbm-release-gate/1` pilot/production go/no-go decision (`docs/security/RELEASE-GATE.md`), pilot currently `ready`, production `blocked`; `lbm-flywheel` closes the local Stage 4 loop (rejected plans → fuzz seeds + `docs/TRANSPARENCY.md`) |
+| Governance | `docs/SEMVER.md`, `CHANGELOG.md`, `#![deny(missing_docs)]` on every library crate, `tests/suite/tests/governance.rs` (ADR-019); signed policy bundles + operations runbooks (ADR-021); Stage 0 gate tooling (`docs/security/SECURITY-REVIEW-CHECKLIST.md`, `docs/security/FUZZ-CAMPAIGN.md`, `scripts/fuzz-campaign.sh`) prepared but neither gate run; `lbm-release-gate` aggregates all Stage 0–3 evidence into one `lbm-release-gate/1` pilot/production go/no-go decision (`docs/security/RELEASE-GATE.md`), pilot currently `ready`, production `blocked`; `lbm-flywheel` closes the local Stage 4 loop (rejected plans → fuzz seeds + `docs/TRANSPARENCY.md`); `lbm-install-check` exercises exit criterion 6 offline on one platform (stage → unpack → smoke-test the release binary, `docs/guide/INSTALL-VERIFICATION.md`), multi-platform half runs in the release workflow |
 
 ## P0 — required before handling real permissions or data
 
@@ -101,4 +101,8 @@ campaign are completed and recorded.
    MSRV, with benchmarks within the recorded baseline.
 6. Installation from the published artifact (not only `cargo run`) works on
    all supported platforms; the CLI reports its version and the module format
-   it implements.
+   it implements. **Offline single-platform half:** `lbm-install-check` stages,
+   unpacks and smoke-tests the release binary (`tests/install-check/report.json`,
+   `docs/guide/INSTALL-VERIFICATION.md`); the multi-platform half runs in the
+   release workflow. The full criterion is met only after a tagged release is
+   published with those checks green.

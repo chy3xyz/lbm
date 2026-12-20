@@ -42,6 +42,13 @@ jobs:
         shell: bash
         run: |
           "${{ matrix.binary }}" --version
+      - name: Offline install verification (stage, unpack, smoke-test)
+        shell: bash
+        run: |
+          BIN="${{ matrix.binary }}"
+          # Normalize the built binary path to the release-layout default the
+          # checker expects, then stage -> unpack -> run packaged binary.
+          cargo run -q -p lbm-install-check -- --root . --binary "${BIN#./}" --out target/install-check
       - uses: actions/upload-artifact@v4
         with:
           name: lbm-${{ matrix.target }}

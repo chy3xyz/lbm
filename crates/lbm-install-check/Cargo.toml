@@ -1,0 +1,20 @@
+[package]
+name = "lbm-install-check"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Offline install verification: package, unpack and smoke-test the release binary from an artifact layout"
+
+[[bin]]
+name = "lbm-install-check"
+path = "src/main.rs"
+
+[dependencies]
+lbm-sdk.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+thiserror.workspace = true

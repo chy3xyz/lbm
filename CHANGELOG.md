@@ -10,6 +10,16 @@ with every entry.
 
 ### Added
 
+- **Offline install verification.** `lbm-install-check` stages a release binary
+  with the release-layout docs, unpacks it into a fresh directory and runs the
+  packaged binary through `version --json`, `plan build`, `verify --json` and
+  `run --json`, asserting valid `lbm-cli/1` envelopes and that the reported
+  `format_version`/`abi_version` match the crate constants. This exercises the
+  artifact (not `cargo run`) path of production exit criterion 6 on one local
+  platform; `tests/install-check/report.json`, two CI tests and a release-workflow
+  step across all three platforms keep it honest. Runbook:
+  `docs/guide/INSTALL-VERIFICATION.md`. Downloading a real published artifact,
+  Sigstore verification and the full multi-platform release remain required.
 - **Stage 4 data flywheel.** `lbm-flywheel` lowers each committed red-team
   rejection through the gateway's `ProgramPlan → lower_plan → canonicalize`
   path, deduplicates by canonical bytes and commits up to two distinct seeds

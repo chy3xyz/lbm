@@ -691,3 +691,50 @@ fn stage4_flywheel_is_recorded() {
     assert!(read("CHANGELOG.md").contains("data flywheel"));
     assert!(read("docs/guide/production-validation.md").contains("FLYWHEEL.md"));
 }
+
+#[test]
+fn install_verification_is_recorded() {
+    let read = |relative: &str| {
+        fs::read_to_string(repo_root().join(relative))
+            .unwrap_or_else(|error| panic!("{relative}: {error}"))
+    };
+    let lib = read("crates/lbm-install-check/src/lib.rs");
+    for needle in [
+        "#![forbid(unsafe_code)]",
+        "#![deny(missing_docs)]",
+        "lbm-install-check/1",
+        "lbm-cli/1",
+        "SPEC_VERSION_MAJOR",
+        "ABI_VERSION",
+        "stage_and_unpack",
+        "plan build",
+        "Not a published artifact",
+    ] {
+        assert!(
+            lib.contains(needle),
+            "lbm-install-check/src/lib.rs must cover {needle:?}"
+        );
+    }
+    let report = read("tests/install-check/report.json");
+    assert!(report.contains("\"schema\": \"lbm-install-check/1\""));
+    assert!(report.contains("\"pass\": true"));
+    assert!(report.contains("\"format_version\": \"0.1.0\""));
+    assert!(report.contains("\"abi_version\": \"1\""));
+    let guide = read("docs/guide/INSTALL-VERIFICATION.md");
+    for needle in [
+        "exit criterion 6",
+        "published artifact",
+        "supported platforms",
+        "cosign verify-blob",
+        "format_version",
+    ] {
+        assert!(
+            guide.contains(needle),
+            "docs/guide/INSTALL-VERIFICATION.md must cover {needle:?}"
+        );
+    }
+    assert!(read("README.md").contains("docs/guide/INSTALL-VERIFICATION.md"));
+    assert!(read("CHANGELOG.md").contains("install verification"));
+    assert!(read("docs/ROADMAP-production.md").contains("INSTALL-VERIFICATION.md"));
+    assert!(read(".github/workflows/release.yml").contains("lbm-install-check"));
+}
