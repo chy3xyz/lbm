@@ -10,6 +10,16 @@ with every entry.
 
 ### Added
 
+- **Aggregated release gate.** `lbm-release-gate` turns the committed Stage 0–3
+  evidence into one machine-readable go/no-go decision. It re-reads the red-team,
+  differential, chaos, release-proof and SLO reports plus the governance
+  markers, and emits `lbm-release-gate/1` with per-status counts and an evidence
+  digest. `pilot` mode accepts the ADR-020/ADR-023 waivers and reports the four
+  open items; `production` mode requires every check to pass and is currently
+  `blocked`. Missing or tampered evidence fails closed. Committed snapshot
+  `tests/release-gate/report.json`, five CI tests and governance assertions keep
+  the decision honest. Runbook: `docs/security/RELEASE-GATE.md`. This is an
+  evidence-consistency gate, not a campaign runner or a safety guarantee.
 - **Stage 3 SLO baseline.** `lbm-slo` measures a deterministic local baseline
   for the four production SLOs: verification P99 (2,000 generated modules),
   signed-evidence completeness and tamper rejection (200 real runtime

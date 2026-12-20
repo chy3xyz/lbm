@@ -1,0 +1,19 @@
+[package]
+name = "lbm-release-gate"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Aggregated release gate: turns Stage 0-3 evidence into one machine-readable go/no-go decision"
+
+[[bin]]
+name = "lbm-release-gate"
+path = "src/main.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+thiserror.workspace = true

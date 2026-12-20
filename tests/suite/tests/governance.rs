@@ -597,3 +597,47 @@ fn stage3_slo_baseline_is_recorded() {
     assert!(read("CHANGELOG.md").contains("SLO baseline"));
     assert!(read("docs/guide/production-validation.md").contains("slo-baseline.md"));
 }
+
+#[test]
+fn release_gate_is_recorded() {
+    let read = |relative: &str| {
+        fs::read_to_string(repo_root().join(relative))
+            .unwrap_or_else(|error| panic!("{relative}: {error}"))
+    };
+    let lib = read("crates/lbm-release-gate/src/lib.rs");
+    for needle in [
+        "#![forbid(unsafe_code)]",
+        "#![deny(missing_docs)]",
+        "lbm-release-gate/1",
+        "CheckStatus::Waived",
+        "CheckStatus::Open",
+        "GateMode::Production",
+        "evidence_digest",
+    ] {
+        assert!(
+            lib.contains(needle),
+            "lbm-release-gate/src/lib.rs must cover {needle:?}"
+        );
+    }
+    let guide = read("docs/security/RELEASE-GATE.md");
+    for needle in [
+        "pilot",
+        "production",
+        "ADR-020",
+        "ADR-023",
+        "tests/release-gate/report.json",
+        "go/no-go",
+    ] {
+        assert!(
+            guide.contains(needle),
+            "docs/security/RELEASE-GATE.md must cover {needle:?}"
+        );
+    }
+    let report = read("tests/release-gate/report.json");
+    assert!(report.contains("\"schema\": \"lbm-release-gate/1\""));
+    assert!(report.contains("\"verdict\": \"ready\""));
+    assert!(report.contains("\"mode\": \"pilot\""));
+    assert!(read("README.md").contains("docs/security/RELEASE-GATE.md"));
+    assert!(read("CHANGELOG.md").contains("release gate"));
+    assert!(read("docs/guide/production-validation.md").contains("RELEASE-GATE.md"));
+}

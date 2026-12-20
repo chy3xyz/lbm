@@ -279,6 +279,7 @@ separate cargo-fuzz crate under `fuzz/` (excluded from the workspace).
 | `lbm-chaos` | Stage 2 fault-injection campaign: 13 fail-closed cases across binary/capsule/registry/capability/deadline boundaries (`docs/security/CHAOS-CAMPAIGN.md`) |
 | `lbm-release-proof` | offline release integrity: strict checksum chain, CycloneDX SBOM structure and Sigstore bundle digest binding, with a 13-tamper fail-closed campaign (`docs/security/RELEASE-PROOF.md`) |
 | `lbm-slo` | Stage 3 local SLO baseline: verification latency distribution, signed-evidence completeness and tamper rejection, proof turnaround and aggregated capability escapes (`docs/guide/slo-baseline.md`) |
+| `lbm-release-gate` | aggregated go/no-go decision over all Stage 0–3 evidence: `pilot` (waivers accepted) vs `production` (all checks required), with tamper detection (`docs/security/RELEASE-GATE.md`) |
 | `lbm-fuzz` | deterministic fuzzing library + `lbm-fuzz` binary for module, capsule and registry byte boundaries, plus the `fuzz_*` entry points and corpus generator used by the cargo-fuzz targets in `fuzz/` |
 | `lbm-sdk` | facade re-exports (including SCP, `SignedPolicy`, registry, proof/certificates, verification cache, execution events and WASM types) and convenience helpers |
 | `lbm-bench` | dependency-free release-mode timing harness (`lbm-bench` binary): 12 metrics, `--json`, baseline comparison/update, `--min-ms` (see `docs/operations/PERFORMANCE.md`) |
@@ -500,6 +501,7 @@ dependency to `lbm-verifier`, `lbm-ir` or `lbm-interpreter`.
 | `docs/security/CHAOS-CAMPAIGN.md` | Stage 2 fault injection: 13 fail-closed cases across binary/capsule/registry/capability/deadline boundaries, report and triage |
 | `docs/security/RELEASE-PROOF.md` | offline release integrity: checksum chain, SBOM structure and Sigstore bundle digest binding, with a 13-tamper fail-closed campaign |
 | `docs/guide/slo-baseline.md` | Stage 3 local baseline: verification P99, evidence completeness and tamper rejection, proof turnaround, capability escapes |
+| `docs/security/RELEASE-GATE.md` | single go/no-go decision over all Stage 0–3 evidence: pilot vs production mode, ADR waivers, open items and tamper detection |
 | `docs/guide/authoring-programs.md` | user guide: authoring `ProgramPlan` JSON, bounded loops and calls, CLI build/verify/run with typed inputs, policy flags and capability lifecycle |
 | `SECURITY.md` | vulnerability reporting, scope, verification controls, embedder hardening |
 | `docs/security/SECURITY-REVIEW-CHECKLIST.md` | Stage 0 external review scope, evidence and exit criteria (ADR-020; review not yet performed) |

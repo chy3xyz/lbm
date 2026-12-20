@@ -214,6 +214,25 @@ still require production load.
   SLO attainment) — this is the marketing asset that production validation
   earns.
 
+### One decision over all the evidence: `lbm-release-gate`
+
+Each stage above leaves its own committed report. Reading one in isolation can
+look like the project is done while other gates are still open. The
+[`lbm-release-gate`](../security/RELEASE-GATE.md) crate re-reads all of those
+artifacts and emits a single `lbm-release-gate/1` go/no-go decision:
+
+```sh
+cargo run -p lbm-release-gate -- --root . --mode pilot       # waivers accepted
+cargo run -p lbm-release-gate -- --root . --mode production  # all checks required
+```
+
+`pilot` is `ready` when every local evidence check passes; the two written
+waivers (ADR-020, ADR-023) and four open items are reported explicitly.
+`production` is `blocked` until every one of them is closed with dated evidence.
+The gate fails closed on missing or tampered reports, so it is the check to run
+before tagging a release or reporting readiness. It is an evidence-consistency
+decision, not a campaign runner and not a safety guarantee.
+
 ## 3. What this unlocks for marketing
 
 Once the gates are passed, the claims that were previously "needs a qualifier"

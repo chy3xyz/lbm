@@ -86,6 +86,8 @@ jobs:
       - name: CycloneDX SBOM
         run: |
           python3 scripts/sbom.py --output sbom.cdx.json --check
+      - name: Release gate (pilot evidence must be consistent)
+        run: cargo run -q -p lbm-release-gate -- --root . --mode pilot
       - uses: actions/upload-artifact@v4
         with:
           name: sbom

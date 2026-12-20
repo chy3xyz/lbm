@@ -1,0 +1,123 @@
+{
+  "schema": "lbm-release-gate/1",
+  "mode": "pilot",
+  "verdict": "ready",
+  "summary": {
+    "pass": 6,
+    "fail": 0,
+    "waived": 2,
+    "open": 4
+  },
+  "checks": [
+    {
+      "id": "stage1-redteam",
+      "stage": "stage1",
+      "title": "Prompt-injection red-team corpus rejected with zero host calls",
+      "status": "pass",
+      "evidence": "tests/redteam/report.json",
+      "detail": "schema=lbm-redteam-corpus/1 pass=true cases=200 rejected=200 accepted=0 benign_control=true",
+      "reference": null
+    },
+    {
+      "id": "stage1-differential",
+      "stage": "stage1",
+      "title": "Differential oracle baseline committed with valid cases",
+      "status": "pass",
+      "evidence": "tests/differential/baseline.jsonl",
+      "detail": "valid_cases=256 (required >= 256); divergence verdicts are produced by lbm-differential at run time",
+      "reference": null
+    },
+    {
+      "id": "stage2-chaos",
+      "stage": "stage2",
+      "title": "Fault-injection campaign failed closed with zero escapes",
+      "status": "pass",
+      "evidence": "tests/chaos/report.json",
+      "detail": "schema=lbm-chaos-campaign/1 pass=true cases=13 fail_closed=13 escapes=0",
+      "reference": null
+    },
+    {
+      "id": "stage3-release-proof",
+      "stage": "stage3",
+      "title": "Offline release integrity proof accepted clean and rejected tampering",
+      "status": "pass",
+      "evidence": "tests/release-proof/report.json",
+      "detail": "schema=lbm-release-proof/1 pass=true cases=14 baseline_accepted=true rejected=13",
+      "reference": null
+    },
+    {
+      "id": "stage3-slo",
+      "stage": "stage3",
+      "title": "Local SLO baseline met every enforced target",
+      "status": "pass",
+      "evidence": "tests/slo/report.json",
+      "detail": "schema=lbm-slo-report/1 pass=true slos=5 corpus_modules=2000",
+      "reference": null
+    },
+    {
+      "id": "governance-evidence",
+      "stage": "stage4",
+      "title": "Governance tests record every validation campaign",
+      "status": "pass",
+      "evidence": "tests/suite/tests/governance.rs",
+      "detail": "recorded_tests=6/6",
+      "reference": null
+    },
+    {
+      "id": "stage0-external-review",
+      "stage": "stage0",
+      "title": "Independent security review of TCB crates",
+      "status": "waived",
+      "evidence": "-",
+      "detail": "No third-party review performed; pilot-only risk acceptance.",
+      "reference": "ADR-020"
+    },
+    {
+      "id": "stage0-72h-fuzz",
+      "stage": "stage0",
+      "title": "72-hour coverage-guided fuzz campaign clean",
+      "status": "waived",
+      "evidence": "-",
+      "detail": "Campaign tooling prepared; required duration not run.",
+      "reference": "ADR-023"
+    },
+    {
+      "id": "stage1-real-traffic",
+      "stage": "stage1",
+      "title": "10k+ sanitized real agent plans sampled",
+      "status": "open",
+      "evidence": "-",
+      "detail": "Corpus is deterministic synthetic cases, not captured traffic.",
+      "reference": "docs/guide/production-validation.md#stage-1"
+    },
+    {
+      "id": "stage2-soak",
+      "stage": "stage2",
+      "title": "7x24 soak with RSS/CPU/latency drift checks",
+      "status": "open",
+      "evidence": "-",
+      "detail": "Fault injection is scripted; sustained soak not performed.",
+      "reference": "docs/guide/production-validation.md#stage-2"
+    },
+    {
+      "id": "stage3-rollout",
+      "stage": "stage3",
+      "title": "Shadow mode, canary and GA kill switch on real load",
+      "status": "open",
+      "evidence": "-",
+      "detail": "SLO baseline is local and synthetic; no production rollout.",
+      "reference": "docs/guide/production-validation.md#stage-3"
+    },
+    {
+      "id": "stage3-live-release-trust",
+      "stage": "stage3",
+      "title": "cosign verify-blob and gh attestation verify on a real release",
+      "status": "open",
+      "evidence": "-",
+      "detail": "Offline integrity proof does not verify certificate chains or OIDC identity.",
+      "reference": "docs/RELEASE.md"
+    }
+  ],
+  "evidence_digest": "f946a6ce8d13c172b0263b222bacf2fefd30020973b2b8dd09e9517b856f25fc",
+  "notes": "Pilot gate: local evidence must pass; ADR-020/ADR-023 waivers are accepted and open items are reported. This is not a production-ready claim."
+}
