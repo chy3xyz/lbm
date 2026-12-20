@@ -10,6 +10,9 @@ with every entry.
 
 ### Added
 
+- **Performance and productivity comparison guide.** `docs/guide/performance-productivity.md`:
+  measured micro-benchmarks, an honest comparison with general-purpose languages,
+  and graded marketing claims that keep the pilot-readiness caveats intact.
 - **MCP agent interface (ADR-026).** `lbm-mcp` and the `lbm-mcp` binary: a
   Model Context Protocol server over newline-delimited JSON-RPC stdio exposing
   `lbm_build`, `lbm_verify`, `lbm_run` and `lbm_prove` to AI agents. It is a

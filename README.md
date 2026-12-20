@@ -50,6 +50,8 @@ ship AI-produced programs inside a real trust boundary.
   agents over stdio (ADR-026).
 * 🧪 **Batteries included** — 245 tests, five cargo-fuzz targets, CI on
   Linux/macOS/Windows × stable/1.85, audit/deny/SBOM gates.
+* ⚡ **Cheap to verify** — parse, verify and execute a module in single-digit
+  µs; see the [honest performance vs productivity comparison](docs/guide/performance-productivity.md).
 
 > **Honest status:** this is an engineering reference at **pilot readiness**,
 > not unconditionally production-ready. An independent security review and the
@@ -485,6 +487,7 @@ dependency to `lbm-verifier`, `lbm-ir` or `lbm-interpreter`.
 | Document | Content |
 |----------|---------|
 | `docs/guide/use-cases.md` | task-oriented tour: 8 real scenarios (author, security owner, policy admin, audit, supply chain, operator, CI/SDK, AI agent) with commands and visible results |
+| `docs/guide/performance-productivity.md` | honest performance vs productivity analysis: measured micro-benchmarks, comparison with general-purpose languages, and graded marketing claims with pilot-readiness caveats |
 | `docs/guide/authoring-programs.md` | user guide: authoring `ProgramPlan` JSON, bounded loops and calls, CLI build/verify/run with typed inputs, policy flags and capability lifecycle |
 | `SECURITY.md` | vulnerability reporting, scope, verification controls, embedder hardening |
 | `docs/RELEASE.md` | release runbook: pipeline stages, cutting a release, verifying signed artifacts, rollback |

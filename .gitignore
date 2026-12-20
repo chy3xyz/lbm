@@ -9,3 +9,4 @@ fuzz-artifacts/
 .DS_Store
 *.swp
 *~
+*.miora
