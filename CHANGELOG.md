@@ -10,6 +10,18 @@ with every entry.
 
 ### Added
 
+- **Stage 4 data flywheel.** `lbm-flywheel` lowers each committed red-team
+  rejection through the gateway's `ProgramPlan → lower_plan → canonicalize`
+  path, deduplicates by canonical bytes and commits up to two distinct seeds
+  per attack family under `fuzz/corpus/{parser,verifier}/seed-flywheel-*.bin`.
+  Every seed is replayed through both fuzz boundaries; `tests/flywheel/report.json`
+  records provenance and digests, with five CI tests covering derivation,
+  replay, tamper detection and transparency honesty. It also renders
+  `docs/TRANSPARENCY.md` from all committed campaign reports. Both outputs are
+  deterministic and regenerable. Runbook: `docs/security/FLYWHEEL.md`. This
+  closes the local feedback loop only — seeds are synthetic, not captured
+  production traffic, and the transparency report is an evidence snapshot, not
+  a production claim.
 - **Aggregated release gate.** `lbm-release-gate` turns the committed Stage 0–3
   evidence into one machine-readable go/no-go decision. It re-reads the red-team,
   differential, chaos, release-proof and SLO reports plus the governance

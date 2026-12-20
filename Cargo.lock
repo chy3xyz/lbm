@@ -284,6 +284,7 @@ dependencies = [
  "lbm-differential",
  "lbm-encoder",
  "lbm-evidence",
+ "lbm-flywheel",
  "lbm-generator",
  "lbm-hash",
  "lbm-humanview",
@@ -362,6 +363,22 @@ dependencies = [
  "lbm-hash",
  "lbm-verifier",
  "serde",
+ "thiserror",
+]
+
+[[package]]
+name = "lbm-flywheel"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "lbm-canonical",
+ "lbm-fuzz",
+ "lbm-generator",
+ "lbm-ir",
+ "lbm-redteam",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
  "thiserror",
 ]
 

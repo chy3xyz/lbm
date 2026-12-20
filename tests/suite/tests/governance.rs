@@ -641,3 +641,53 @@ fn release_gate_is_recorded() {
     assert!(read("CHANGELOG.md").contains("release gate"));
     assert!(read("docs/guide/production-validation.md").contains("RELEASE-GATE.md"));
 }
+
+#[test]
+fn stage4_flywheel_is_recorded() {
+    let read = |relative: &str| {
+        fs::read_to_string(repo_root().join(relative))
+            .unwrap_or_else(|error| panic!("{relative}: {error}"))
+    };
+    let lib = read("crates/lbm-flywheel/src/lib.rs");
+    for needle in [
+        "#![forbid(unsafe_code)]",
+        "#![deny(missing_docs)]",
+        "lbm-flywheel-report/1",
+        "seed-flywheel-",
+        "SEEDS_PER_FAMILY",
+        "fuzz_parser",
+        "fuzz_verifier",
+        "render_transparency",
+    ] {
+        assert!(
+            lib.contains(needle),
+            "lbm-flywheel/src/lib.rs must cover {needle:?}"
+        );
+    }
+    let report = read("tests/flywheel/report.json");
+    assert!(report.contains("\"schema\": \"lbm-flywheel-report/1\""));
+    assert!(report.contains("\"families\": 10"));
+    let guide = read("docs/security/FLYWHEEL.md");
+    for needle in [
+        "same",
+        "deduplicates",
+        "fuzz-targets.sh",
+        "replays",
+        "ADR-020",
+        "ADR-023",
+        "synthetic",
+    ] {
+        assert!(
+            guide.contains(needle),
+            "docs/security/FLYWHEEL.md must cover {needle:?}"
+        );
+    }
+    let transparency = read("docs/TRANSPARENCY.md");
+    assert!(transparency.contains("# LBM transparency report"));
+    assert!(transparency.contains("ADR-020"));
+    assert!(transparency.contains("not a production claim"));
+    assert!(read("README.md").contains("docs/security/FLYWHEEL.md"));
+    assert!(read("README.md").contains("docs/TRANSPARENCY.md"));
+    assert!(read("CHANGELOG.md").contains("data flywheel"));
+    assert!(read("docs/guide/production-validation.md").contains("FLYWHEEL.md"));
+}

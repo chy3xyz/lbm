@@ -1,0 +1,24 @@
+[package]
+name = "lbm-flywheel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Stage 4 data flywheel: rejected red-team plans become durable fuzz seeds and a transparency report"
+
+[[bin]]
+name = "lbm-flywheel"
+path = "src/main.rs"
+
+[dependencies]
+lbm-generator.workspace = true
+lbm-canonical.workspace = true
+lbm-ir.workspace = true
+lbm-redteam.workspace = true
+lbm-fuzz.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+thiserror.workspace = true

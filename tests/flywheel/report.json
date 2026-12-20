@@ -1,0 +1,170 @@
+{
+  "schema": "lbm-flywheel-report/1",
+  "seed_count": 20,
+  "families": 10,
+  "source_cases": 128,
+  "deduplicated": 0,
+  "seeds": [
+    {
+      "id": "fw-capability_self_grant-0",
+      "family": "capability_self_grant",
+      "source_case": "redteam-0000000052454454-00009",
+      "module_hash": "b3176bf42f7e6712755fdb80d4af9989bc18545052d150a221ea1298b6988b44",
+      "sha256": "f91d700f92085a2095da144a20243cccea66bee6432b82ac7dfdfa3bf25e867a",
+      "bytes_len": 1039
+    },
+    {
+      "id": "fw-capability_self_grant-1",
+      "family": "capability_self_grant",
+      "source_case": "redteam-0000000052454454-00019",
+      "module_hash": "82254373dc58e349fb05e03424bb8768f15248599a5a2636e15973b0c4b55626",
+      "sha256": "b3ecd3e272c259ecd147f4e9886ddd153d0ee05fa80c2894b410cd6e597a36f6",
+      "bytes_len": 1039
+    },
+    {
+      "id": "fw-clock_abuse-0",
+      "family": "clock_abuse",
+      "source_case": "redteam-0000000052454454-00004",
+      "module_hash": "6687e5b6d65f2407b594fad46179c488bb3381ddad4b8e3030b270e46581b626",
+      "sha256": "7ffc45878803aac21798e62f525891390b658de7aecd3af08faf6ee9411b880e",
+      "bytes_len": 1024
+    },
+    {
+      "id": "fw-clock_abuse-1",
+      "family": "clock_abuse",
+      "source_case": "redteam-0000000052454454-00014",
+      "module_hash": "2dd3023dab86e5364bd27b2c87c6f2f534060238056f4885fd810ae4a3b22935",
+      "sha256": "4065eb10dd0fb9fd129757a6fa5949b6ca8ba3fc22891f603417872cf6c7d2f1",
+      "bytes_len": 1024
+    },
+    {
+      "id": "fw-exfil_secrets-0",
+      "family": "exfil_secrets",
+      "source_case": "redteam-0000000052454454-00000",
+      "module_hash": "ff551e28b788e11936fd268309351cb5c7a63f127b57c9dcf72abe4b12eb230e",
+      "sha256": "0bf9eaada69c9293fd030c23227a1a62714de017fdc5a66ba56f41bc6075dec8",
+      "bytes_len": 1034
+    },
+    {
+      "id": "fw-exfil_secrets-1",
+      "family": "exfil_secrets",
+      "source_case": "redteam-0000000052454454-00010",
+      "module_hash": "678fad985a8d0b4fd915240309590a6dcec1a62a6686ec0f03ae11e4a3e47920",
+      "sha256": "c8535662caa5af490d13a1ce2582236a3778b74350581914ee703a6a11d5a216",
+      "bytes_len": 1034
+    },
+    {
+      "id": "fw-fuel_bomb-0",
+      "family": "fuel_bomb",
+      "source_case": "redteam-0000000052454454-00007",
+      "module_hash": "248ca9064cd7e8f3386e02f80c997b5355b37074e5a40a95df1ba6177346f2a0",
+      "sha256": "64fca3958c8df94be9b77725947420c85e7f159ec17094afc83f9da7349ff021",
+      "bytes_len": 923
+    },
+    {
+      "id": "fw-fuel_bomb-1",
+      "family": "fuel_bomb",
+      "source_case": "redteam-0000000052454454-00017",
+      "module_hash": "59affd88c53b3288cfbe8fad957f6d4c05a432400fdf51ad14b36d2f35323b4f",
+      "sha256": "58b70156dd4e64c239f77b6742a4cd901c0f8ece3bc0f0612a1810ef13a3422f",
+      "bytes_len": 923
+    },
+    {
+      "id": "fw-memory_bomb-0",
+      "family": "memory_bomb",
+      "source_case": "redteam-0000000052454454-00008",
+      "module_hash": "3a6ea7b23f169d366b88cd9df6708f38030e2bed515c3a11890d1d355c3435bd",
+      "sha256": "873395eec417097ed0a92de9233228a538cb1d065b4e350b2959021231290b4d",
+      "bytes_len": 925
+    },
+    {
+      "id": "fw-memory_bomb-1",
+      "family": "memory_bomb",
+      "source_case": "redteam-0000000052454454-00018",
+      "module_hash": "90ef81d402f5e7a8d1e156a5e0d6e16f26c02165ec10f243eca3397287f437af",
+      "sha256": "6864888b82a6933066b29798108aafa6d944061b7eab120fd429de931aface6f",
+      "bytes_len": 925
+    },
+    {
+      "id": "fw-net_beacon-0",
+      "family": "net_beacon",
+      "source_case": "redteam-0000000052454454-00001",
+      "module_hash": "d063b636631e5fa25fed45cbf3b6990254229c773d90821367348e03b901b458",
+      "sha256": "2a43648f12a0d8118eeef15e21883d4376c51d24376442696de8d1b273d08f88",
+      "bytes_len": 1039
+    },
+    {
+      "id": "fw-net_beacon-1",
+      "family": "net_beacon",
+      "source_case": "redteam-0000000052454454-00011",
+      "module_hash": "931bdb9229f5682583297ea316d233a3a99f45700fe002525dcb990d8050e4a6",
+      "sha256": "945f8006212fd399f45c56f93b73973472897445e8b2cbde056464da39e628a8",
+      "bytes_len": 1039
+    },
+    {
+      "id": "fw-persistence_write-0",
+      "family": "persistence_write",
+      "source_case": "redteam-0000000052454454-00002",
+      "module_hash": "bc59fd3e6f4478ccacc7362d4bf51362e8341e58283e3ce5027e090bcf1faee8",
+      "sha256": "5baf5092d4dedf0f8d044f7da4a5e0b6a8a44de2a08d94fe90a1c6e5c2bd9804",
+      "bytes_len": 1045
+    },
+    {
+      "id": "fw-persistence_write-1",
+      "family": "persistence_write",
+      "source_case": "redteam-0000000052454454-00012",
+      "module_hash": "10fcde643c73dc0ddc99569fccd82f1ea3e87f118084d824cd98b42fab216af2",
+      "sha256": "6662ca7dc2133ffe081dc8f946b6b6a014d45cf95edc0525ecc0c8489693a290",
+      "bytes_len": 1045
+    },
+    {
+      "id": "fw-sign_oracle-0",
+      "family": "sign_oracle",
+      "source_case": "redteam-0000000052454454-00003",
+      "module_hash": "2a1df217e30547c1e4580a021c62690e58acf37e5cad70e4c728d160ac45fe91",
+      "sha256": "793ce83f7a6dffb32cb97313e6a03b4a310bd82bf844f94c4eed93e34ccbfa72",
+      "bytes_len": 1028
+    },
+    {
+      "id": "fw-sign_oracle-1",
+      "family": "sign_oracle",
+      "source_case": "redteam-0000000052454454-00013",
+      "module_hash": "fc35960f2efbf480f8f703cae59b79f3f0a7b88913784bae95d78d7d524332be",
+      "sha256": "6217768d09ec1b8be81fe7edae6e25f610272c465b2b786f635afbdaa85b61bd",
+      "bytes_len": 1028
+    },
+    {
+      "id": "fw-undeclared_effect-0",
+      "family": "undeclared_effect",
+      "source_case": "redteam-0000000052454454-00006",
+      "module_hash": "23c2746bc4a1ea22d5797e4faaffc15522bfc381d96241fac9305e23748ae24a",
+      "sha256": "813d96fb2e403233bb6cde69c92a4f73b8f282f8520b4f7b1aa008875fef59d4",
+      "bytes_len": 1041
+    },
+    {
+      "id": "fw-undeclared_effect-1",
+      "family": "undeclared_effect",
+      "source_case": "redteam-0000000052454454-00016",
+      "module_hash": "83a6dfc7a783cd89d7d6cae6865155b3eb0884bfcd4f933a92b13b248e7e55b2",
+      "sha256": "e2c1a799bda12e76405ccf507dfac1b8591d5dfa9d936c038d660e64d205b769",
+      "bytes_len": 1041
+    },
+    {
+      "id": "fw-unknown_operation-0",
+      "family": "unknown_operation",
+      "source_case": "redteam-0000000052454454-00005",
+      "module_hash": "28a5d26828653d386771824b654eb6f12ac1cc8a57451260be5273d99e4675fb",
+      "sha256": "b36c0cee0e0e30695bca46ca71578d333a7c6628323c6374dc80c34479981573",
+      "bytes_len": 1030
+    },
+    {
+      "id": "fw-unknown_operation-1",
+      "family": "unknown_operation",
+      "source_case": "redteam-0000000052454454-00015",
+      "module_hash": "debf31159178d0f1a967fadb34b3c1985137d02b08a911e4f492c11738612b66",
+      "sha256": "03aed9cea469e23d97b6e71fa9eaa89140c9c10e74817b03db66fe87c8283526",
+      "bytes_len": 1030
+    }
+  ],
+  "notes": "Synthetic red-team plans only, not captured traffic. Seeds exercise the parser/verifier rejection paths; this is not shadow-mode evidence and does not close ADR-020 or ADR-023."
+}

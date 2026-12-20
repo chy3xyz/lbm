@@ -214,6 +214,19 @@ still require production load.
   SLO attainment) — this is the marketing asset that production validation
   earns.
 
+**Status — local loop scripted, real-traffic loop still open.** The
+[`lbm-flywheel`](../security/FLYWHEEL.md) crate lowers each committed red-team
+rejection through the same gateway path, deduplicates by canonical bytes and
+commits two distinct seeds per attack family under
+`fuzz/corpus/{parser,verifier}/seed-flywheel-*.bin`. Every seed is replayed
+through both fuzz boundaries, and the committed `tests/flywheel/report.json`
+records provenance and digests. The generated
+[transparency report](../TRANSPARENCY.md) aggregates all campaign reports,
+waivers and open work into one snapshot. This closes the **local** feedback
+loop: the seeds are synthetic and the report is an evidence snapshot, not live
+production traffic or a production claim. Real sanitized rejections are still
+required before claiming a production data flywheel.
+
 ### One decision over all the evidence: `lbm-release-gate`
 
 Each stage above leaves its own committed report. Reading one in isolation can

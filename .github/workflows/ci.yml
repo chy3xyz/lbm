@@ -88,6 +88,8 @@ jobs:
           python3 scripts/sbom.py --output sbom.cdx.json --check
       - name: Release gate (pilot evidence must be consistent)
         run: cargo run -q -p lbm-release-gate -- --root . --mode pilot
+      - name: Data flywheel (committed seeds must match and replay cleanly)
+        run: cargo run -q -p lbm-flywheel -- --root . --check --replay
       - uses: actions/upload-artifact@v4
         with:
           name: sbom

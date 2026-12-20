@@ -34,6 +34,7 @@ members = [
     "crates/lbm-release-proof",
     "crates/lbm-slo",
     "crates/lbm-release-gate",
+    "crates/lbm-flywheel",
     "crates/lbm-fuzz",
     "crates/lbm-bench",
     "crates/lbm-cli",
@@ -87,3 +88,5 @@ lbm-chaos = { path = "crates/lbm-chaos", version = "0.1.0" }
 lbm-release-proof = { path = "crates/lbm-release-proof", version = "0.1.0" }
 lbm-slo = { path = "crates/lbm-slo", version = "0.1.0" }
 lbm-release-gate = { path = "crates/lbm-release-gate", version = "0.1.0" }
+lbm-flywheel = { path = "crates/lbm-flywheel", version = "0.1.0" }
+lbm-fuzz = { path = "crates/lbm-fuzz", version = "0.1.0" }

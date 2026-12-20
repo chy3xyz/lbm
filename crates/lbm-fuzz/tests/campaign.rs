@@ -113,12 +113,19 @@ fn committed_corpora_match_the_generated_seed_set() {
             .unwrap_or_else(|error| panic!("missing corpus dir {}: {error}", dir.display()))
             .map(|entry| entry.expect("read dir entry").path())
             .filter(|path| path.extension().is_some_and(|ext| ext == "bin"))
+            // Stage 4 flywheel seeds are owned and digest-checked by
+            // `lbm-flywheel`; they are not produced by `--write-corpus`.
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_none_or(|name| !name.starts_with("seed-flywheel-"))
+            })
             .collect();
         files.sort();
         assert_eq!(
             files.len(),
             seeds.len(),
-            "target {target} has a different number of committed seeds than `--write-corpus` produces"
+            "target {target} has a different number of committed base seeds than `--write-corpus` produces"
         );
         for (index, (file, seed)) in files.iter().zip(seeds.iter()).enumerate() {
             assert_eq!(
