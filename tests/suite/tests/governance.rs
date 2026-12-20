@@ -787,3 +787,65 @@ fn compat_tooling_is_recorded() {
     assert!(read("docs/ROADMAP-production.md").contains("ADR-027"));
     assert!(read(".github/workflows/ci.yml").contains("lbm-compat"));
 }
+
+#[test]
+fn golden_vectors_are_recorded() {
+    let read = |relative: &str| {
+        fs::read_to_string(repo_root().join(relative))
+            .unwrap_or_else(|error| panic!("{relative}: {error}"))
+    };
+    let lib = read("crates/lbm-vectors/src/lib.rs");
+    for needle in [
+        "#![forbid(unsafe_code)]",
+        "#![deny(missing_docs)]",
+        "lbm-vectors/1",
+        "vectors_digest",
+        "diagnostic_codes",
+        "local_file",
+        "TRAPPED(2)",
+        "tests/vectors/vectors.json",
+    ] {
+        assert!(
+            lib.contains(needle),
+            "lbm-vectors/src/lib.rs must cover {needle:?}"
+        );
+    }
+    let report = read("tests/vectors/vectors.json");
+    for needle in [
+        "\"schema\": \"lbm-vectors/1\"",
+        "\"format_version\": \"0.1.0\"",
+        "\"abi_version\": 1",
+        "\"parse\": 5",
+        "\"plan\": 5",
+        "\"verify\": 8",
+        "\"execute\": 8",
+    ] {
+        assert!(
+            report.contains(needle),
+            "tests/vectors/vectors.json must cover {needle:?}"
+        );
+    }
+    let guide = read("docs/guide/GOLDEN-VECTORS.md");
+    for needle in [
+        "lbm-vectors/1",
+        "module_ref",
+        "policy_hash",
+        "local_file",
+        "lbm-vectors --replay",
+        "P2-5",
+        "ADR-028",
+        "not a specification change",
+    ] {
+        assert!(
+            guide.contains(needle),
+            "docs/guide/GOLDEN-VECTORS.md must cover {needle:?}"
+        );
+    }
+    let adr = read("docs/decisions/ADR-028-golden-vectors.md");
+    assert!(adr.contains("Status: accepted"));
+    assert!(adr.contains("not a specification change"));
+    assert!(read("README.md").contains("docs/guide/GOLDEN-VECTORS.md"));
+    assert!(read("CHANGELOG.md").contains("Golden conformance vectors"));
+    assert!(read("docs/ROADMAP-production.md").contains("ADR-028"));
+    assert!(read(".github/workflows/ci.yml").contains("lbm-vectors"));
+}

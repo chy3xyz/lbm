@@ -10,6 +10,18 @@ with every entry.
 
 ### Added
 
+- **Golden conformance vectors (P2-5).** `lbm-vectors` generates and checks
+  `tests/vectors/vectors.json` (`lbm-vectors/1`) with four families:
+  `parse` (committed fixtures to canonical bytes/hash/sections), `plan`
+  (embedded `ProgramPlan` JSON to canonical bytes), `verify` (module ref plus
+  explicit JSON policy to verdict, `policy_hash` and `DiagCode` names) and
+  `execute` (module ref, inputs and declarative host to status, typed outputs
+  and emitted payloads). The document is deterministic and pinned by a
+  `vectors_digest`; `--check` fails on drift, `--replay` re-derives every
+  module and expectation from the file alone, and tamper tests confirm edits
+  are rejected even with a recomputed digest. ADR-028 and
+  `docs/guide/GOLDEN-VECTORS.md` document the schema; this is an in-repository
+  conformance artifact, not an external standardisation step.
 - **Forward-compatibility tooling (P2-6 preparatory).** `lbm-compat` decodes
   container framing without the 0.1 version gate and classifies unknown
   sections/top-level TLVs against the canonical codec's tag sets. It negotiates

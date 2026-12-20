@@ -283,6 +283,7 @@ separate cargo-fuzz crate under `fuzz/` (excluded from the workspace).
 | `lbm-flywheel` | Stage 4 data flywheel: rejected red-team plans become deduplicated, replayable fuzz seeds plus a generated transparency report (`docs/security/FLYWHEEL.md`, `docs/TRANSPARENCY.md`) |
 | `lbm-install-check` | offline install verification for exit criterion 6: stages/unpacks the release binary and smoke-tests version/build/verify/run (`docs/guide/INSTALL-VERIFICATION.md`) |
 | `lbm-compat` | P2-6 forward-compatibility tooling: unknown section/TLV classification, feature negotiation and migration checks without a 0.1 format change (`docs/guide/COMPAT.md`, ADR-027) |
+| `lbm-vectors` | P2-5 golden conformance vectors: generates, drift-checks and replays `tests/vectors/vectors.json` (parse/plan/verify/execute) for third-party implementations (`docs/guide/GOLDEN-VECTORS.md`, ADR-028) |
 | `lbm-fuzz` | deterministic fuzzing library + `lbm-fuzz` binary for module, capsule and registry byte boundaries, plus the `fuzz_*` entry points and corpus generator used by the cargo-fuzz targets in `fuzz/` |
 | `lbm-sdk` | facade re-exports (including SCP, `SignedPolicy`, registry, proof/certificates, verification cache, execution events and WASM types) and convenience helpers |
 | `lbm-bench` | dependency-free release-mode timing harness (`lbm-bench` binary): 12 metrics, `--json`, baseline comparison/update, `--min-ms` (see `docs/operations/PERFORMANCE.md`) |
@@ -509,6 +510,7 @@ dependency to `lbm-verifier`, `lbm-ir` or `lbm-interpreter`.
 | `docs/TRANSPARENCY.md` | generated evidence snapshot: campaigns, waivers, open work and the local data-flywheel loop |
 | `docs/guide/INSTALL-VERIFICATION.md` | offline install verification of the unpacked release binary (exit criterion 6) |
 | `docs/guide/COMPAT.md` | P2-6 forward-compatibility analysis: unknown tags, negotiation and migration checks |
+| `docs/guide/GOLDEN-VECTORS.md` | P2-5 golden conformance vectors: `lbm-vectors/1` schema, four families and replay instructions for third-party implementations |
 | `docs/guide/authoring-programs.md` | user guide: authoring `ProgramPlan` JSON, bounded loops and calls, CLI build/verify/run with typed inputs, policy flags and capability lifecycle |
 | `SECURITY.md` | vulnerability reporting, scope, verification controls, embedder hardening |
 | `docs/security/SECURITY-REVIEW-CHECKLIST.md` | Stage 0 external review scope, evidence and exit criteria (ADR-020; review not yet performed) |

@@ -319,6 +319,7 @@ dependencies = [
  "lbm-sdk",
  "lbm-slo",
  "lbm-types",
+ "lbm-vectors",
  "lbm-verifier",
  "lbm-wasm",
  "serde_json",
@@ -688,6 +689,24 @@ name = "lbm-types"
 version = "0.1.0"
 dependencies = [
  "lbm-core",
+]
+
+[[package]]
+name = "lbm-vectors"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "lbm-capability",
+ "lbm-core",
+ "lbm-interpreter",
+ "lbm-runtime",
+ "lbm-sdk",
+ "lbm-types",
+ "lbm-verifier",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror",
 ]
 
 [[package]]
