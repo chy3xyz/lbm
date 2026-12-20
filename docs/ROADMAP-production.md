@@ -21,7 +21,7 @@ Effort figures are rough engineer-days (one engineer familiar with the code).
 | Area | State at snapshot |
 |------|-------------------|
 | Acceptance criteria | 26 rows in `LBM-0.1.md` §6: 23 MVP rows plus lifecycle (24, ADR-008), registry durability (25, ADR-009) and deterministic deadlines (26, ADR-010); security gate recorded in ADR-011 |
-| Tests | 264 passing, 0 failed (`cargo test --workspace`), green on stable and on MSRV Rust 1.85.0 |
+| Tests | 268 passing, 0 failed (`cargo test --workspace`), green on stable and on MSRV Rust 1.85.0 |
 | Quality gate | `./scripts/check.sh`: fmt, `clippy -D warnings`, workspace tests, 20k deterministic fuzz inputs; CI also runs rustdoc (`docs`) and benchmark regression (`bench`) jobs |
 | Pinned fixtures | 5 fixtures unchanged; pinned hashes in README |
 | Dependencies | `sha2` 0.10 (+ 0.11.0 pinned in `Cargo.lock` for the `ed25519-dalek` 3 chain), `serde`/`serde_json`, `thiserror`, `hex`, `ed25519-dalek` 3.0.0 (`curve25519-dalek` 5.1.0); no `unsafe` anywhere; `cargo audit` and `cargo deny check` clean |

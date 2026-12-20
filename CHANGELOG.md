@@ -10,6 +10,16 @@ with every entry.
 
 ### Added
 
+- **Stage 3 SLO baseline.** `lbm-slo` measures a deterministic local baseline
+  for the four production SLOs: verification P99 (2,000 generated modules),
+  signed-evidence completeness and tamper rejection (200 real runtime
+  executions), static proof turnaround P99 (200 checks), and capability escapes
+  aggregated from the chaos and red-team campaigns. The `lbm-slo-report/1`
+  snapshot, three CI tests and governance assertions keep the baseline honest;
+  timing values are checked structurally rather than byte-for-byte because they
+  are host- and profile-dependent. Runbook: `docs/guide/slo-baseline.md`. This
+  is not shadow-mode traffic and does not close Stage 3 or the ADR-020/023
+  waivers.
 - **Release integrity proof.** `lbm-release-proof` and its CLI verify the
   offline release chain: strict `SHA256SUMS` parsing and hash recomputation,
   CycloneDX SBOM structure and dependency-graph validation, and Sigstore

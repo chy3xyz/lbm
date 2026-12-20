@@ -196,8 +196,15 @@ chain, SBOM structure and Sigstore bundle-to-artifact digest binding. Its
 campaign accepts a clean release and rejects 13 tampered variants; the evidence
 and runbook are in [RELEASE-PROOF.md](../security/RELEASE-PROOF.md). This is
 **offline structural verification** — it does not replace `cosign verify-blob`
-or build-provenance checks, and it does not close Stage 3: shadow mode, canary,
-GA kill switch, and the four SLOs above need real traffic and real load.
+or build-provenance checks.
+
+The four SLOs above now have a reproducible local baseline from
+[`lbm-slo`](slo-baseline.md): verification P99 over 2,000 generated modules,
+signed-evidence completeness and tamper rejection over 200 real executions,
+proof turnaround P99, and capability escapes aggregated from the chaos and
+red-team campaigns. This is **not shadow-mode traffic** and **does not close
+Stage 3**: shadow mode, canary, GA kill switch and real-traffic SLO enforcement
+still require production load.
 
 ### Stage 4 — Data flywheel
 

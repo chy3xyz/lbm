@@ -300,6 +300,7 @@ dependencies = [
  "lbm-runtime",
  "lbm-scp",
  "lbm-sdk",
+ "lbm-slo",
  "lbm-types",
  "lbm-verifier",
  "lbm-wasm",
@@ -603,6 +604,26 @@ dependencies = [
  "lbm-types",
  "lbm-verifier",
  "lbm-wasm",
+ "thiserror",
+]
+
+[[package]]
+name = "lbm-slo"
+version = "0.1.0"
+dependencies = [
+ "lbm-canonical",
+ "lbm-capability",
+ "lbm-chaos",
+ "lbm-core",
+ "lbm-evidence",
+ "lbm-generator",
+ "lbm-interpreter",
+ "lbm-proof",
+ "lbm-redteam",
+ "lbm-runtime",
+ "lbm-verifier",
+ "serde",
+ "serde_json",
  "thiserror",
 ]
 

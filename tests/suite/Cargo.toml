@@ -36,6 +36,7 @@ lbm-differential.workspace = true
 lbm-redteam.workspace = true
 lbm-chaos.workspace = true
 lbm-release-proof.workspace = true
+lbm-slo.workspace = true
 lbm-proof.workspace = true
 lbm-resource.workspace = true
 ed25519-dalek.workspace = true

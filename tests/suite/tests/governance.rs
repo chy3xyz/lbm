@@ -553,3 +553,47 @@ fn release_proof_is_recorded() {
     assert!(read("docs/RELEASE.md").contains("RELEASE-PROOF.md"));
     assert!(read("docs/guide/production-validation.md").contains("RELEASE-PROOF.md"));
 }
+
+#[test]
+fn stage3_slo_baseline_is_recorded() {
+    let read = |relative: &str| {
+        fs::read_to_string(repo_root().join(relative))
+            .unwrap_or_else(|error| panic!("{relative}: {error}"))
+    };
+    let lib = read("crates/lbm-slo/src/lib.rs");
+    for needle in [
+        "#![forbid(unsafe_code)]",
+        "#![deny(missing_docs)]",
+        "lbm-slo-report/1",
+        "verification_p99",
+        "evidence_completeness",
+        "evidence_tamper_rejection",
+        "proof_turnaround_p99",
+        "capability_escapes",
+        "not shadow-mode",
+    ] {
+        assert!(
+            lib.contains(needle),
+            "lbm-slo/src/lib.rs must cover {needle:?}"
+        );
+    }
+    let report = read("tests/slo/report.json");
+    assert!(report.contains("\"pass\": true"));
+    assert!(report.contains("\"corpus_modules\": 2000"));
+    assert!(report.contains("\"capability_escapes\""));
+    let guide = read("docs/guide/slo-baseline.md");
+    for needle in [
+        "not shadow-mode traffic",
+        "does not close Stage 3",
+        "tests/slo/report.json",
+        "100 ms local budget",
+    ] {
+        assert!(
+            guide.contains(needle),
+            "docs/guide/slo-baseline.md must cover {needle:?}"
+        );
+    }
+    assert!(read("README.md").contains("docs/guide/slo-baseline.md"));
+    assert!(read("CHANGELOG.md").contains("SLO baseline"));
+    assert!(read("docs/guide/production-validation.md").contains("slo-baseline.md"));
+}
