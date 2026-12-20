@@ -67,9 +67,9 @@ fn main() -> ExitCode {
         }
     }
 
-    let scratch = out_dir
-        .clone()
-        .unwrap_or_else(|| root.join("target").join("install-check"));
+    // Scratch staging/install/work dirs always live under target/ so an
+    // --out pointing at a committed evidence dir never captures a binary copy.
+    let scratch = root.join("target").join("install-check");
     let report = match run_install_check(&root, &binary, &scratch) {
         Ok(report) => report,
         Err(error) => {

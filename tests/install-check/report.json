@@ -27,7 +27,7 @@
         "build",
         "./examples/plans/sum_with_helper.plan.json",
         "-o",
-        "tests/install-check/work/sum.lbm",
+        "<installed-module>",
         "--json"
       ],
       "exit_code": 0,
@@ -40,7 +40,7 @@
       "name": "verify",
       "argv": [
         "verify",
-        "tests/install-check/work/sum.lbm",
+        "<installed-module>",
         "--json"
       ],
       "exit_code": 0,
@@ -53,7 +53,7 @@
       "name": "run",
       "argv": [
         "run",
-        "tests/install-check/work/sum.lbm",
+        "<installed-module>",
         "--input",
         "u64:7",
         "--json"

@@ -254,6 +254,16 @@ pub fn stage_and_unpack(
     Ok(unpacked_bin)
 }
 
+fn normalize_argv(s: &str) -> String {
+    // Scratch paths are host-specific; record a stable token so the snapshot
+    // is reproducible across machines. Evidence files (examples/plans/*) stay
+    // verbatim because they are committed paths.
+    if s.contains("install-check") && (s.ends_with(".lbm") || s.ends_with("sum.lbm")) {
+        return "<installed-module>".to_string();
+    }
+    s.to_string()
+}
+
 fn step_result(
     name: &str,
     argv: &[&str],
@@ -264,7 +274,7 @@ fn step_result(
 ) -> SmokeStep {
     SmokeStep {
         name: name.to_string(),
-        argv: argv.iter().map(|s| s.to_string()).collect(),
+        argv: argv.iter().map(|s| normalize_argv(s)).collect(),
         exit_code: output.status.code().unwrap_or(-1),
         envelope_schema: envelope.and_then(|e| json_field(e, "schema")),
         command: envelope.and_then(|e| json_field(e, "command")),
