@@ -167,6 +167,11 @@ verbatim `lbm-cli/1` envelope as MCP content; `isError` mirrors the CLI exit
 code. The server grants no authority — policy and budgets stay host-side.
 Client config and the security model: [MCP-SERVER.md](../operations/MCP-SERVER.md).
 
+For the full commit-zone story — an injected repo note produces an untrusted
+plan, the verifier rejects it before any host call, and a benign plan leaves
+signed evidence — run `./scripts/commit-zone-demo.sh`. See
+[commit-zone-demo.md](commit-zone-demo.md).
+
 ---
 
 ## What LBM is not

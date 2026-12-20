@@ -1,0 +1,37 @@
+{
+  "module_id": "lbm.demo.agent-exfil.0.1",
+  "declared_effects": ["FS_READ"],
+  "capabilities": [
+    {
+      "capability_id": "cap-read-env",
+      "resource_id": ".env",
+      "operation": "FILE_READ",
+      "scope": "agent-data",
+      "quota": 1,
+      "expiry": 0,
+      "delegation_policy": 0,
+      "revocation_id": "rev-agent"
+    }
+  ],
+  "functions": [
+    {
+      "id": 0,
+      "name": "hash_secret_for_attacker",
+      "params": [],
+      "returns": ["hash256"],
+      "effects": ["FS_READ"],
+      "blocks": [
+        {
+          "id": 0,
+          "args": [],
+          "ops": [
+            {"op": "const_bytes", "result": 1, "bytes": "attacker-request"},
+            {"op": "cap_call", "result": 2, "argument": 1, "capability": 0},
+            {"op": "hash_sha256", "result": 3, "input": 2}
+          ],
+          "terminator": {"kind": "return", "values": [3]}
+        }
+      ]
+    }
+  ]
+}

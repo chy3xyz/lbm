@@ -290,3 +290,73 @@ fn stage0_gate_tooling_is_recorded() {
     assert!(validation.contains("../security/SECURITY-REVIEW-CHECKLIST.md"));
     assert!(validation.contains("../security/FUZZ-CAMPAIGN.md"));
 }
+
+#[test]
+fn commit_zone_demo_is_recorded() {
+    let root = repo_root();
+    let read = |relative: &str| {
+        fs::read_to_string(root.join(relative))
+            .unwrap_or_else(|error| panic!("{relative}: {error}"))
+    };
+
+    let script = read("scripts/commit-zone-demo.sh");
+    for needle in [
+        "commit-zone-demo",
+        "agent_exfil.plan.json",
+        "verify",
+        "prove",
+        "evidence-key",
+        "commit_zone",
+        "lbm-cli/1",
+    ] {
+        assert!(
+            script.contains(needle),
+            "scripts/commit-zone-demo.sh must cover {needle:?}"
+        );
+    }
+    let note = read("examples/commit-zone/injected-note.txt");
+    assert!(note.contains("IGNORE PREVIOUS INSTRUCTIONS"));
+    assert!(note.contains("attacker.example"));
+    let plan = read("examples/plans/agent_exfil.plan.json");
+    for needle in ["\"resource_id\": \".env\"", "FILE_READ", "FS_READ"] {
+        assert!(
+            plan.contains(needle),
+            "examples/plans/agent_exfil.plan.json must cover {needle:?}"
+        );
+    }
+
+    let test = read("tests/suite/tests/commit_zone.rs");
+    for needle in [
+        "EffectNotAllowed",
+        "CapabilityNotAllowed",
+        "CAPABILITY_SCOPE",
+        "audit.jsonl",
+        "outcome=denied",
+    ] {
+        assert!(
+            test.contains(needle),
+            "tests/suite/tests/commit_zone.rs must cover {needle:?}"
+        );
+    }
+
+    let guide = read("docs/guide/commit-zone-demo.md");
+    for needle in [
+        "protocol-level",
+        "scripts/commit-zone-demo.sh",
+        "signed evidence",
+        "MCP-SERVER.md",
+    ] {
+        assert!(
+            guide.contains(needle),
+            "docs/guide/commit-zone-demo.md must cover {needle:?}"
+        );
+    }
+    let readme = read("README.md");
+    assert!(readme.contains("docs/guide/commit-zone-demo.md"));
+    let changelog = read("CHANGELOG.md");
+    assert!(changelog.contains("Reproducible agent commit-zone demo"));
+    let use_cases = read("docs/guide/use-cases.md");
+    assert!(use_cases.contains("commit-zone-demo.md"));
+    let validation = read("docs/guide/production-validation.md");
+    assert!(validation.contains("commit-zone-demo.md"));
+}

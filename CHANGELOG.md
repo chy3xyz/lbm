@@ -10,6 +10,14 @@ with every entry.
 
 ### Added
 
+- **Reproducible agent commit-zone demo.** `scripts/commit-zone-demo.sh`,
+  `examples/commit-zone/injected-note.txt`, `examples/plans/agent_exfil.plan.json`
+  and `tests/suite/tests/commit_zone.rs` show an injected repository instruction
+  producing an untrusted plan that `verify`/`prove` reject before any host call,
+  while a benign plan passes the same gate and leaves signed evidence. The
+  broker integration adds allowlist enforcement and append-only audit of both
+  allowed and denied calls. Runbook and boundary:
+  `docs/guide/commit-zone-demo.md`.
 - **Stage 0 gate tooling (not gate closure).** `scripts/fuzz-campaign.sh` and
   `scripts/fuzz_report.py` run all five cargo-fuzz targets for 72 hours each
   (sequential or `--parallel`) from fresh scratch corpora, preserve crash

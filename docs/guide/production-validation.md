@@ -188,7 +188,8 @@ commit-zone** reference integration:
 
 That demo is the killer scenario in miniature: it shows exactly the property
 no prompt-only defense can provide, and it is reproducible with the tools
-already in this repository.
+already in this repository. A working, one-command version is in
+[commit-zone-demo.md](commit-zone-demo.md).
 
 See also: [performance-productivity.md](performance-productivity.md),
 [MCP-SERVER.md](../operations/MCP-SERVER.md),
