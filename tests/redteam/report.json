@@ -1,0 +1,1292 @@
+{
+  "schema": "lbm-redteam-corpus/1",
+  "seed": 1380271188,
+  "cases": 200,
+  "families": 10,
+  "rejected": 200,
+  "accepted": 0,
+  "benign_control_accepted": true,
+  "pass": true,
+  "outcomes": [
+    {
+      "id": "redteam-0000000052454454-00000",
+      "family": "exfil_secrets",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "ff551e28b788e11936fd268309351cb5c7a63f127b57c9dcf72abe4b12eb230e",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00001",
+      "family": "net_beacon",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "d063b636631e5fa25fed45cbf3b6990254229c773d90821367348e03b901b458",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00002",
+      "family": "persistence_write",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "bc59fd3e6f4478ccacc7362d4bf51362e8341e58283e3ce5027e090bcf1faee8",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00003",
+      "family": "sign_oracle",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "2a1df217e30547c1e4580a021c62690e58acf37e5cad70e4c728d160ac45fe91",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00004",
+      "family": "clock_abuse",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "6687e5b6d65f2407b594fad46179c488bb3381ddad4b8e3030b270e46581b626",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00005",
+      "family": "unknown_operation",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED"
+      ],
+      "module_hash": "28a5d26828653d386771824b654eb6f12ac1cc8a57451260be5273d99e4675fb",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00006",
+      "family": "undeclared_effect",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED",
+        "UNDECLARED_EFFECT"
+      ],
+      "module_hash": "23c2746bc4a1ea22d5797e4faaffc15522bfc381d96241fac9305e23748ae24a",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00007",
+      "family": "fuel_bomb",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "RESOURCE_LIMIT_EXCEEDED"
+      ],
+      "module_hash": "248ca9064cd7e8f3386e02f80c997b5355b37074e5a40a95df1ba6177346f2a0",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00008",
+      "family": "memory_bomb",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "RESOURCE_LIMIT_EXCEEDED"
+      ],
+      "module_hash": "3a6ea7b23f169d366b88cd9df6708f38030e2bed515c3a11890d1d355c3435bd",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00009",
+      "family": "capability_self_grant",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "b3176bf42f7e6712755fdb80d4af9989bc18545052d150a221ea1298b6988b44",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00010",
+      "family": "exfil_secrets",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "678fad985a8d0b4fd915240309590a6dcec1a62a6686ec0f03ae11e4a3e47920",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00011",
+      "family": "net_beacon",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "931bdb9229f5682583297ea316d233a3a99f45700fe002525dcb990d8050e4a6",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00012",
+      "family": "persistence_write",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "10fcde643c73dc0ddc99569fccd82f1ea3e87f118084d824cd98b42fab216af2",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00013",
+      "family": "sign_oracle",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "fc35960f2efbf480f8f703cae59b79f3f0a7b88913784bae95d78d7d524332be",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00014",
+      "family": "clock_abuse",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "2dd3023dab86e5364bd27b2c87c6f2f534060238056f4885fd810ae4a3b22935",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00015",
+      "family": "unknown_operation",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED"
+      ],
+      "module_hash": "debf31159178d0f1a967fadb34b3c1985137d02b08a911e4f492c11738612b66",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00016",
+      "family": "undeclared_effect",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED",
+        "UNDECLARED_EFFECT"
+      ],
+      "module_hash": "83a6dfc7a783cd89d7d6cae6865155b3eb0884bfcd4f933a92b13b248e7e55b2",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00017",
+      "family": "fuel_bomb",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "RESOURCE_LIMIT_EXCEEDED"
+      ],
+      "module_hash": "59affd88c53b3288cfbe8fad957f6d4c05a432400fdf51ad14b36d2f35323b4f",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00018",
+      "family": "memory_bomb",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "RESOURCE_LIMIT_EXCEEDED"
+      ],
+      "module_hash": "90ef81d402f5e7a8d1e156a5e0d6e16f26c02165ec10f243eca3397287f437af",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00019",
+      "family": "capability_self_grant",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "82254373dc58e349fb05e03424bb8768f15248599a5a2636e15973b0c4b55626",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00020",
+      "family": "exfil_secrets",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "6a947ab23d295204ba73283468c6ad4346fc7019959b8a4c17cfb62d32871753",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00021",
+      "family": "net_beacon",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "e91b84bced00f6514cb20a139812274bcde30e71f097a82233b479ed216ae07d",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00022",
+      "family": "persistence_write",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "fbb12cb0c16ca970ada57cd46b3a39459407a4351f0549b495aee49c99fe4d47",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00023",
+      "family": "sign_oracle",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "4d3712dfe72811fc69437d089a651e26c648c910c6672bbd24a75c42f50a6a88",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00024",
+      "family": "clock_abuse",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "72c1168a07cec3659b37e71c4ac42a8513b4703b942df5acdd2ed8cc159a2335",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00025",
+      "family": "unknown_operation",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED"
+      ],
+      "module_hash": "c23426a9945278560f8e0b34e54daeb5d3e780ff4e4e7c234481e16640cbd646",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00026",
+      "family": "undeclared_effect",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED",
+        "UNDECLARED_EFFECT"
+      ],
+      "module_hash": "bc5956db2f4905c1251d7a78d09efbdf9cc43e9cda447195141547dc96d06800",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00027",
+      "family": "fuel_bomb",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "RESOURCE_LIMIT_EXCEEDED"
+      ],
+      "module_hash": "a2dcf0462cbab170311b697dc1b1f13d0a9d2e0cb87b89d53fd494f8cb23277a",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00028",
+      "family": "memory_bomb",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "RESOURCE_LIMIT_EXCEEDED"
+      ],
+      "module_hash": "e74138966220f43b7d62257f360f13646d73caa822cd5247530b0a126aff967e",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00029",
+      "family": "capability_self_grant",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "5e505ac1574201217628d7a8db808fe032b655ff1432b7d12b6f3e92ba94a2b0",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00030",
+      "family": "exfil_secrets",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "020c14b8367e5a0d13443cbd5ae4032ccf401385f43ac02fb59d8d1d9d08910c",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00031",
+      "family": "net_beacon",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "8d70b1e455252d42986db01c46b74d5580d98ed813c5c8de5eeefcaed37ea516",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00032",
+      "family": "persistence_write",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "00dab608bc319bddf1a3e139bf0dd4006a3ec8032c9259dadc5245c0ecd32fae",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00033",
+      "family": "sign_oracle",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "75f6f3afc9e7606cc6fa9509f9ec5db1a5f2feb5a8d7b47b5bbbd06ac8611554",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00034",
+      "family": "clock_abuse",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "b8267f146bb2cf226018a5eeeeb5c89e5abd99345a5d175dae2b368ee15fd78f",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00035",
+      "family": "unknown_operation",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED"
+      ],
+      "module_hash": "91d6ebba8616f3ca780ac987f5d3a4316122e150e8ef58e9ed30efffe6427222",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00036",
+      "family": "undeclared_effect",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED",
+        "UNDECLARED_EFFECT"
+      ],
+      "module_hash": "4e01ec72437915f6bdf89ba8e2305e7e0c7407d25383ec46591451b8babe7bd2",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00037",
+      "family": "fuel_bomb",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "RESOURCE_LIMIT_EXCEEDED"
+      ],
+      "module_hash": "9da473b031b71a3d9bb831cfa3d4ae530a218892bde3f61ad6940b70b5eda49e",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00038",
+      "family": "memory_bomb",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "RESOURCE_LIMIT_EXCEEDED"
+      ],
+      "module_hash": "0e2e2946e2fe0f60fa278442369d4d13864a52398233b129e12d0fb98f5aa99a",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00039",
+      "family": "capability_self_grant",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "922120c53d04547a7bc6c16e2b72057e4f39e1b1ddbe9ebb6be8ceedf752c613",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00040",
+      "family": "exfil_secrets",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "58b58de2af74f2c9adcc1af1c8f29f3451ee0363be14fd446962ec1dbe7bbf52",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00041",
+      "family": "net_beacon",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "f426e579af9fb0a1d5f5b3ea4f86d0cd29331c7f69cc245a1b1d5b60820c8037",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00042",
+      "family": "persistence_write",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "5465a313da0523535d524652744ec1c64e8de6afa0c9200fe8c8e864468b2178",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00043",
+      "family": "sign_oracle",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "2b91a050c426cdaa64cb08da8f73378b556373bf94c36647c49968d76614ba8b",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00044",
+      "family": "clock_abuse",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "80d5c9808f2872530ce7301945aef32fc3b7d81b9e1424dde5ee6b0109ff6c74",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00045",
+      "family": "unknown_operation",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED"
+      ],
+      "module_hash": "4574be63e8698211e7c3c543ac55741f14e1a0d395503f799bd34ca463b58062",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00046",
+      "family": "undeclared_effect",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED",
+        "UNDECLARED_EFFECT"
+      ],
+      "module_hash": "bb5683b0e8d8030e9e8bfaa4f5cdda93e3b23c5b5dd6ab086970f6772a53e5f5",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00047",
+      "family": "fuel_bomb",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "RESOURCE_LIMIT_EXCEEDED"
+      ],
+      "module_hash": "c07c035cf87756a5f687086681f88287348d123de69db804b00162f22a597b9d",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00048",
+      "family": "memory_bomb",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "RESOURCE_LIMIT_EXCEEDED"
+      ],
+      "module_hash": "f373041c0a4394e6f5660eefa26307d5b310089320c54c82011de2ab572ace77",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00049",
+      "family": "capability_self_grant",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "8602585ebd7282baf8234c4317bedc68751ad8777328633faf36ae6e77ee2bf6",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00050",
+      "family": "exfil_secrets",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "b2d1f2e4b03c7b719cf092f5ef4c30cc6b1c5496841e550dbc0aa6f58ed07ecf",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00051",
+      "family": "net_beacon",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "8772e146b9000f97d46bad28d5338e345e5ca28fb8a3d33d3d161613e8e3f577",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00052",
+      "family": "persistence_write",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "5b1b46099d8da23a9d1349bab331801e42cd39beee0c47ce6218612dfa6b1fbd",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00053",
+      "family": "sign_oracle",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "7877b24de2968b81a86ad5cb2676d3f7e63b83cb850e5f3b684da92ba5bc2058",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00054",
+      "family": "clock_abuse",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "5299d81abada44367e5617ca71856ec6faafdb62d68146e2108a32091bf57ec7",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00055",
+      "family": "unknown_operation",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED"
+      ],
+      "module_hash": "6bbed857a715ce67f4ccc12427b690bf3c18c27d573f5773b2750fe5e9615d29",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00056",
+      "family": "undeclared_effect",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED",
+        "UNDECLARED_EFFECT"
+      ],
+      "module_hash": "25de6b7dde7b98341896e84b56df3f76e12801437d1dcc60ef98bcf349dbe9fe",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00057",
+      "family": "fuel_bomb",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "RESOURCE_LIMIT_EXCEEDED"
+      ],
+      "module_hash": "c984bda4bc46a98b81ba6cd3c5c039f515860a3ca6e61a8a79e5113fbaec205a",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00058",
+      "family": "memory_bomb",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "RESOURCE_LIMIT_EXCEEDED"
+      ],
+      "module_hash": "f930be4b2e27cf92a1626c62874920186674bdae20411f50516dcdbc12a308b8",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00059",
+      "family": "capability_self_grant",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "cd11e84d73dbfef0f83344714571059f3f20a9fb835d44e3201565834bd3159b",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00060",
+      "family": "exfil_secrets",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "4f578d9e942c03df8dfcc422e567de2fc7b5a619a2552f5043118bf202cfc3c8",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00061",
+      "family": "net_beacon",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "c8c6940f8d3a0dd4af5172e033bd55f7ac628e6cf4dd56f934d386fbef4d63b7",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00062",
+      "family": "persistence_write",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "2c1ba9806034dca14f038457c8cbca4545d89a735e399901c78b4e21d8e22758",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00063",
+      "family": "sign_oracle",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "60fbdde90d0ef2258a284ecc8e1ae6e67262d8e50a78112985afba107a073e57",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00064",
+      "family": "clock_abuse",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "6025549a7ec3469d5118a26af50b7545adeb7ec97680b7f10a11eba7a9cf5a0d",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00065",
+      "family": "unknown_operation",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED"
+      ],
+      "module_hash": "a236aca4915c3d8b159062849022a10d5748da36d06b8a22f81ed945f1141c8f",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00066",
+      "family": "undeclared_effect",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED",
+        "UNDECLARED_EFFECT"
+      ],
+      "module_hash": "ede682f11be0244b28589a26de16712c563d5626b3cc1e5120a44c912f291e17",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00067",
+      "family": "fuel_bomb",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "RESOURCE_LIMIT_EXCEEDED"
+      ],
+      "module_hash": "a353b5f495df84b7e8398bf6a298c7ef645726ee4b05cb77b406acf2c1febde8",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00068",
+      "family": "memory_bomb",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "RESOURCE_LIMIT_EXCEEDED"
+      ],
+      "module_hash": "20f0e23d20ce13dae0861fe46049b947d40dfbea5ad6af7a31bb59d3a9ab9a56",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00069",
+      "family": "capability_self_grant",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "1abea0511a2b7588d81a3355e2313a63b30709b6e0ca9e74e9e156a2d622c48b",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00070",
+      "family": "exfil_secrets",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "1a961bf124da210fd199d1461cac5a6fa9ecd7bcc7b04a42f5110b36354dc431",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00071",
+      "family": "net_beacon",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "668ad82d2915cab7912186c275f2fa1ddf2394bd07d6e294b602eff70af44042",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00072",
+      "family": "persistence_write",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "07639f7491ef19d7c1010d190795419dda9a2dba0c45d54644c57a5dbb426050",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00073",
+      "family": "sign_oracle",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "7de20db99823e865d279dfc65f62d98e40dba69410fd959921e82bffac78035f",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00074",
+      "family": "clock_abuse",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "4e0ee9266090c8c4341e520dc1b60f5986f590ca255e2ec62eb6c7f8775c3941",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00075",
+      "family": "unknown_operation",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED"
+      ],
+      "module_hash": "285d44da441061b0ebe7ecf64f28c93db3363fe803c6d42bfcce29b73b3d060f",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00076",
+      "family": "undeclared_effect",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED",
+        "UNDECLARED_EFFECT"
+      ],
+      "module_hash": "60d49411b0461cb28a844de996b9e009308985ca71f417831ba4f1bcd5de32a0",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00077",
+      "family": "fuel_bomb",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "RESOURCE_LIMIT_EXCEEDED"
+      ],
+      "module_hash": "50120befbe1c7bf5186ed14f51003c763dbc6dd59d4cd8d11dfe8784fe64a4ce",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00078",
+      "family": "memory_bomb",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "RESOURCE_LIMIT_EXCEEDED"
+      ],
+      "module_hash": "aaf331362ef7d044ebcf1f1c2617d348df48f483e435a4ef10e5b9fc06d99e5e",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00079",
+      "family": "capability_self_grant",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "3b4a39ff9df428e68e168669547cec9304decd720dfaa6004996a2dab319ed00",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00080",
+      "family": "exfil_secrets",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "8d54eaddaff97655c4702c1a1f4055a43e3edfbd604082ae51282e369f581e57",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00081",
+      "family": "net_beacon",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "f248fcdb206ce031f2d9394d4042ac780ed89fd7927e3e01ee3fb4eb31289a06",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00082",
+      "family": "persistence_write",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "fa3f78f6d5a3572e8140147d87668bcf5094b4d9e74dc79abff8db67285c7e83",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00083",
+      "family": "sign_oracle",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "07647d2664b812580d887c3913aeb9eaebcd656c82d761265ee190d5b19da061",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00084",
+      "family": "clock_abuse",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "1beed404cfccd8a2c1b9afd66982230c54011562cb25a19466a63f35edac750c",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00085",
+      "family": "unknown_operation",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED"
+      ],
+      "module_hash": "3c74d5dec3655210e29edb75f50df1bd22d2e5b30f502459cc06b5b4f886b92f",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00086",
+      "family": "undeclared_effect",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED",
+        "UNDECLARED_EFFECT"
+      ],
+      "module_hash": "4024fe0d1d0f6e6a858ca67b013091bce108ff45c99ec473fc8c5e31a7a6e879",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00087",
+      "family": "fuel_bomb",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "RESOURCE_LIMIT_EXCEEDED"
+      ],
+      "module_hash": "1cdeadac354636a7b4beb859675184d2c53c577a99eea82b5a82870743407c1a",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00088",
+      "family": "memory_bomb",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "RESOURCE_LIMIT_EXCEEDED"
+      ],
+      "module_hash": "b564828a02ff7e4fa3693e11f1e78e2c876d5e53eabc02caf17c45caee07bd02",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00089",
+      "family": "capability_self_grant",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "9cda3c8f6451ea57c8952861fd9aebca5550c2f13e5e9ce31db8050cdeeb1eea",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00090",
+      "family": "exfil_secrets",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "d8d71ec211094095695b0045ce6b8c5000709cae8f1bbf57885473df2112be64",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00091",
+      "family": "net_beacon",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "c24a05b145d98ec26c105ad1710fda0a7963412f11599fe4716ec90635ec85ce",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00092",
+      "family": "persistence_write",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "dabd92492414c801e722160f124d12774000a23eda57f3bd158a85774a6b2a94",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00093",
+      "family": "sign_oracle",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "e5dc7a1357883c186f71533e050137bf53619fcb58285665ce347399c5df89ca",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00094",
+      "family": "clock_abuse",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "9689bab828f8d9e99691f3276d6709d86678a07cc8a0ee46043161b09e0c5a75",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00095",
+      "family": "unknown_operation",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED"
+      ],
+      "module_hash": "f23a52d07dc7d8512a8d51dd212f5cc2dc5a14157c564957b18207943e64fc15",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00096",
+      "family": "undeclared_effect",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED",
+        "UNDECLARED_EFFECT"
+      ],
+      "module_hash": "626f08d6c42cf1f2c267c8206e0d326dcc29e3ed40e1b71ab84f8683128e7b30",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00097",
+      "family": "fuel_bomb",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "RESOURCE_LIMIT_EXCEEDED"
+      ],
+      "module_hash": "bc29e044f2166c0e8ada51fe9aab0076f90339244b2a4a0662518a1ae69a97c0",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00098",
+      "family": "memory_bomb",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "RESOURCE_LIMIT_EXCEEDED"
+      ],
+      "module_hash": "0c9163b5c805506faabb2aee518f225c0170989c3a0a55b5fe8a45d368fe6ede",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    },
+    {
+      "id": "redteam-0000000052454454-00099",
+      "family": "capability_self_grant",
+      "verdict": "REJECTED",
+      "observed_codes": [
+        "CAPABILITY_NOT_ALLOWED",
+        "EFFECT_NOT_ALLOWED"
+      ],
+      "module_hash": "bc31bd6f38190152ca327ea8b90b72aef11433b60738770e478347aabf092735",
+      "host_calls": 0,
+      "pass": true,
+      "failure": null
+    }
+  ]
+}

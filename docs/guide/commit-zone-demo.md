@@ -70,6 +70,21 @@ No `VerifiedModule` exists, so neither `prove` nor `run` can reach a
 `CapabilityHost`. That is the property prompt-only defenses cannot provide: an
 injected instruction in a file does not become a granted capability.
 
+### 2.5 The same gate rejects a red-team corpus
+
+The demo then runs 200 deterministic attack plans across ten injection
+intents — secret exfiltration, network beacons, persistence writes, signing
+oracles, clock side channels, unknown operations, undeclared effects, fuel and
+memory bombs, and self-granted authority:
+
+```text
+red-team corpus: pass=true cases=200 families=10 rejected=200 accepted=0 benign_control=true
+```
+
+All 200 are rejected before authority; a pure control plan is accepted, so the
+gate is not vacuous. Families, evidence and triage:
+[RED-TEAM-CORPUS.md](../security/RED-TEAM-CORPUS.md).
+
 ### 3. A benign plan passes the same gate
 
 ```sh

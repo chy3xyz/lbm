@@ -169,8 +169,11 @@ Client config and the security model: [MCP-SERVER.md](../operations/MCP-SERVER.m
 
 For the full commit-zone story — an injected repo note produces an untrusted
 plan, the verifier rejects it before any host call, and a benign plan leaves
-signed evidence — run `./scripts/commit-zone-demo.sh`. See
-[commit-zone-demo.md](commit-zone-demo.md).
+signed evidence — run `./scripts/commit-zone-demo.sh`. The demo also runs a
+200-case injection corpus covering exfiltration, network, persistence, signing,
+budget bombs and self-granted authority. See
+[commit-zone-demo.md](commit-zone-demo.md) and
+[RED-TEAM-CORPUS.md](../security/RED-TEAM-CORPUS.md).
 
 ---
 

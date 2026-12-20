@@ -271,6 +271,7 @@ dependencies = [
  "lbm-opcode",
  "lbm-parser",
  "lbm-proof",
+ "lbm-redteam",
  "lbm-registry",
  "lbm-registry-service",
  "lbm-resource",
@@ -459,6 +460,19 @@ dependencies = [
  "lbm-ir",
  "lbm-opcode",
  "lbm-types",
+ "lbm-verifier",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "lbm-redteam"
+version = "0.1.0"
+dependencies = [
+ "lbm-canonical",
+ "lbm-generator",
+ "lbm-ir",
  "lbm-verifier",
  "serde",
  "serde_json",

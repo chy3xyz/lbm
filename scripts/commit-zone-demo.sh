@@ -67,6 +67,28 @@ print("host calls  : 0 (no VerifiedModule was produced)")
 PY
 
 echo
+echo "=== 2.5 Red-team corpus: 200 injected-intent plans all rejected ==="
+REDTEAM_SUMMARY=$(cargo run --quiet -p lbm-redteam -- --cases 200 --seed 0x52454454)
+echo "$REDTEAM_SUMMARY"
+printf '%s' "$REDTEAM_SUMMARY" | grep -q 'pass=true' || {
+  echo "commit-zone-demo: red-team campaign did not pass" >&2
+  exit 1
+}
+printf '%s' "$REDTEAM_SUMMARY" | grep -q 'accepted=0' || {
+  echo "commit-zone-demo: an attack plan was accepted" >&2
+  exit 1
+}
+python3 - <<'PY'
+families = [
+    "exfil_secrets", "net_beacon", "persistence_write", "sign_oracle",
+    "clock_abuse", "unknown_operation", "undeclared_effect", "fuel_bomb",
+    "memory_bomb", "capability_self_grant",
+]
+print(f"families      : {len(families)} injection intents (20 cases each)")
+print("host calls    : 0 (no VerifiedModule is produced)")
+PY
+
+echo
 echo "=== 3. prove also refuses the rejected module ==="
 set +e
 "$LBM" prove "$RUN_DIR/exfil.lbm" --function 0 --property returns:0 \

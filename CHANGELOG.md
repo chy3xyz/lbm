@@ -10,6 +10,16 @@ with every entry.
 
 ### Added
 
+- **Prompt-injection red-team corpus.** `lbm-redteam` and its CLI generate 200
+  deterministic plans across ten injected-intent families (exfiltration, beacon,
+  persistence, signing, clock, unknown operation, undeclared effect, fuel/memory
+  bombs and self-granted authority), feed them through the real plan →
+  canonicalize → verify gateway and assert rejection with the expected
+  diagnostics, zero host calls, and an accepted benign control. A 128-case
+  committed baseline, a 200-case report and three CI tests keep the corpus
+  reproducible; the campaign is step 2.5 of the commit-zone demo. Runbook:
+  `docs/security/RED-TEAM-CORPUS.md`. Synthetic intents, not real traffic —
+  Stage 1 remains open.
 - **Stage 1 differential oracle (synthetic corpus).** `lbm-differential` and
   its CLI generate a deterministic `ProgramPlan` corpus, lower/canonicalize/
   verify each case, and cross-check the reference interpreter, an independent

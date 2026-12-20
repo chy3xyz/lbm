@@ -29,6 +29,7 @@ members = [
     "crates/lbm-registry",
     "crates/lbm-wasm",
     "crates/lbm-differential",
+    "crates/lbm-redteam",
     "crates/lbm-fuzz",
     "crates/lbm-bench",
     "crates/lbm-cli",
@@ -77,3 +78,4 @@ lbm-scp = { path = "crates/lbm-scp", version = "0.1.0" }
 lbm-registry = { path = "crates/lbm-registry", version = "0.1.0" }
 lbm-wasm = { path = "crates/lbm-wasm", version = "0.1.0" }
 lbm-differential = { path = "crates/lbm-differential", version = "0.1.0" }
+lbm-redteam = { path = "crates/lbm-redteam", version = "0.1.0" }

@@ -1,0 +1,21 @@
+[package]
+name = "lbm-redteam"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Deterministic prompt-injection red-team corpus for the LBM commit-zone gateway"
+
+[[bin]]
+name = "lbm-redteam"
+path = "src/main.rs"
+
+[dependencies]
+lbm-ir.workspace = true
+lbm-generator.workspace = true
+lbm-canonical.workspace = true
+lbm-verifier.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

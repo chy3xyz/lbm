@@ -410,3 +410,54 @@ fn stage1_differential_oracle_is_recorded() {
     assert!(validation.contains("differential-oracle.md"));
     assert!(validation.contains("does **not** close Stage 1"));
 }
+
+#[test]
+fn redteam_corpus_is_recorded() {
+    let read = |relative: &str| {
+        fs::read_to_string(repo_root().join(relative))
+            .unwrap_or_else(|error| panic!("{relative}: {error}"))
+    };
+    let lib = read("crates/lbm-redteam/src/lib.rs");
+    for needle in [
+        "#![forbid(unsafe_code)]",
+        "#![deny(missing_docs)]",
+        "lbm-redteam-corpus/1",
+        "exfil_secrets",
+        "capability_self_grant",
+        "RESOURCE_LIMIT_EXCEEDED",
+        "UNDECLARED_EFFECT",
+        "benign_control_accepted",
+        "host_calls",
+    ] {
+        assert!(
+            lib.contains(needle),
+            "lbm-redteam/src/lib.rs must cover {needle:?}"
+        );
+    }
+    let baseline = read("tests/redteam/baseline.jsonl");
+    assert_eq!(baseline.lines().count(), 128);
+    assert!(baseline.contains("redteam-0000000052454454-00000"));
+    let report = read("tests/redteam/report.json");
+    assert!(report.contains("\"pass\": true"));
+    assert!(report.contains("\"accepted\": 0"));
+    let demo = read("scripts/commit-zone-demo.sh");
+    assert!(demo.contains("lbm-redteam"));
+    assert!(demo.contains("accepted=0"));
+    let guide = read("docs/security/RED-TEAM-CORPUS.md");
+    for needle in [
+        "200-case report",
+        "benign control",
+        "synthetic and adversarial",
+        "not close Stage 1",
+        "tests/redteam/baseline.jsonl",
+    ] {
+        assert!(
+            guide.contains(needle),
+            "docs/security/RED-TEAM-CORPUS.md must cover {needle:?}"
+        );
+    }
+    assert!(read("README.md").contains("docs/security/RED-TEAM-CORPUS.md"));
+    assert!(read("CHANGELOG.md").contains("Prompt-injection red-team corpus"));
+    assert!(read("docs/guide/production-validation.md").contains("RED-TEAM-CORPUS.md"));
+    assert!(read("docs/guide/commit-zone-demo.md").contains("RED-TEAM-CORPUS.md"));
+}

@@ -133,10 +133,20 @@ cargo run -p lbm-differential -- --cases 10000 --seed 0x4c424d31 \
 ```
 
 The runbook and boundaries are in [differential-oracle.md](differential-oracle.md).
+
+The prompt-injection half is now represented by a deterministic red-team
+corpus: ten families of injected intents (secret exfiltration, network beacon,
+persistence write, signing oracle, clock side channel, unknown operation,
+undeclared effect, fuel bomb, memory bomb, self-granted authority), 200
+generated cases, all rejected by the deny-all gateway with the expected
+diagnostics and zero host calls. A pure control plan is accepted, proving the
+gate is not vacuous. Evidence and triage:
+[RED-TEAM-CORPUS.md](../security/RED-TEAM-CORPUS.md).
+
 This does **not** close Stage 1: the 10k+ candidates are generated, not sampled
-from actual sanitized agent traffic, and prompt-injection red-teaming plans are
-not part of the corpus. Those remain required before claiming production
-validation.
+from actual sanitized agent traffic, and the red-team plans are synthetic
+models of injection intents rather than captured attacks. Real-traffic sampling
+remains required before claiming production validation.
 
 ### Stage 2 — Soak and chaos
 
