@@ -10,6 +10,10 @@ with every entry.
 
 ### Added
 
+- **Production validation and killer-scenario guide.** `docs/guide/production-validation.md`:
+  positions LBM as the semantic verification/authorization layer for AI agents
+  (commit-zone gateway), with a five-stage gated validation path, SLOs and a
+  reproducible reference demo.
 - **Performance and productivity comparison guide.** `docs/guide/performance-productivity.md`:
   measured micro-benchmarks, an honest comparison with general-purpose languages,
   and graded marketing claims that keep the pilot-readiness caveats intact.

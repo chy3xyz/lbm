@@ -488,6 +488,7 @@ dependency to `lbm-verifier`, `lbm-ir` or `lbm-interpreter`.
 |----------|---------|
 | `docs/guide/use-cases.md` | task-oriented tour: 8 real scenarios (author, security owner, policy admin, audit, supply chain, operator, CI/SDK, AI agent) with commands and visible results |
 | `docs/guide/performance-productivity.md` | honest performance vs productivity analysis: measured micro-benchmarks, comparison with general-purpose languages, and graded marketing claims with pilot-readiness caveats |
+| `docs/guide/production-validation.md` | killer scenario (AI-agent commit-zone gateway) and a five-stage, gated path to production validation with concrete SLOs |
 | `docs/guide/authoring-programs.md` | user guide: authoring `ProgramPlan` JSON, bounded loops and calls, CLI build/verify/run with typed inputs, policy flags and capability lifecycle |
 | `SECURITY.md` | vulnerability reporting, scope, verification controls, embedder hardening |
 | `docs/RELEASE.md` | release runbook: pipeline stages, cutting a release, verifying signed artifacts, rollback |
