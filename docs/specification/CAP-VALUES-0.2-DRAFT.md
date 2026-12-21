@@ -12,13 +12,15 @@ prototype ABI `2`.
 ## 1. Scope of the prototype
 
 In scope: in-module capability values that can be passed across functions,
-returned, dropped, borrowed for host calls and statically derived into
-narrower capabilities.
+returned, dropped, borrowed for host calls, statically derived into narrower
+capabilities, and carried through structured `if`/`else` and bounded `loop`
+blocks under the ownership rules of Section 3.1.
 
-Out of scope: control-flow joins/loops for capability values (bodies are
-straight-line), runtime-created delegation tokens, cross-module capability
-passing (0.1 has no linking model), memory or serialization interop for
-capability values, and any change to 0.1.
+Out of scope: branch/loop result values (phi joins), loop-carried capability
+state, `while`/data-dependent loops, `return` inside loop bodies, runtime-
+created delegation tokens, cross-module capability passing (0.1 has no
+linking model), memory or serialization interop for capability values, and
+any change to 0.1.
 
 ## 2. Program model
 
@@ -27,14 +29,15 @@ A prototype module has:
 * a capability grant table (`grants: Vec<CapabilityGrant>`, same fields as
   0.1 grants), every entry statically visible to the verifier;
 * a module effect bound `declared_effects`;
-* functions `f(params) -> returns effects E`, each with a straight-line body
-  of statements ending in `Return`.
+* functions `f(params) -> returns effects E`, each with a structured body of
+  statements; every path must end in `Return`.
 
 Function index 0 is the entry and must be `run(u64) -> bytes`; it must not
 mention capability types in its parameters or returns. A statement may call
 only a function with a **greater** index than its own (no recursion, no
 forward reference to earlier functions). Parameters occupy value ids
-`0..params.len()`; later statements define fresh ids.
+`0..params.len()`; later statements define fresh ids, and value ids are
+unique across the whole function including nested blocks.
 
 Statements:
 
@@ -47,6 +50,8 @@ Statements:
 | `call dsts..., fn#, args...` | call a later function; capability arguments move |
 | `drop value` | consume a capability value |
 | `return values...` | return from the function; terminal |
+| `if cond { then } else { else }` | run one branch; `cond` must be `bool` |
+| `loop count { body }` | run `body` exactly `count` times (`0..=1024`) |
 
 ## 3. Types and ownership
 
@@ -68,6 +73,44 @@ bitset (the static upper bound on effects the capability may exercise).
   must fit the module bound; the module bound must fit the host policy.
 * **Boundary.** Capability values cannot appear in the entry signature
   (`CAP_ESCAPES_MODULE`).
+
+## 3.1 Control flow and ownership
+
+Bodies are structured blocks; there is no phi or goto.
+
+* **Lexical scope.** A value defined inside an `if` branch or a `loop` body
+  is local to that block and is not visible after it (`VALUE_OUT_OF_SCOPE`).
+* **Branch join.** Each branch of `if` is checked from the incoming path
+  state. A branch that ends in `Return` diverges and is excluded from the
+  join; if both branches return, the code after the `if` is unreachable and
+  the function counts as returned. Otherwise, a capability that was live on
+  entry is moved after the join if it was moved on **either** continuing
+  branch (the other branch implicitly discards it, as affine capabilities
+  may be discarded); it stays live only if neither branch moved it.
+* **Loop invariance.** Every capability visible on entry to a `loop` is
+  *frozen* for the body: `cap.call` may borrow it (each call is charged to
+  its lineage-root pool as usual), but passing it to a call, deriving from
+  it or dropping it is rejected with `CAP_MOVED_IN_LOOP`. Capabilities
+  created inside the body are ordinary affine values local to each
+  iteration; they may be moved within that iteration. Nested loops apply
+  the same rule (values created in an outer loop body are frozen for an
+  inner loop).
+* **No early loop exit.** `Return` inside a loop body is rejected with
+  `RETURN_IN_LOOP`; a loop always completes its static iteration count. A
+  `Return` inside an `if` that is itself inside a loop is therefore also
+  rejected.
+* **Condition.** `if` requires a visible `bool` value (`CONDITION_TYPE`).
+* **Limits.** Blocks nest up to 8 deep, each block holds at most 256
+  statements and a `loop` count is at most 1024 (`LIMIT_EXCEEDED`). The
+  interpreter charges one step per executed statement against a 100000-step
+  run budget and fails closed with `STEP_LIMIT` when it is exhausted, so
+  nested loops cannot run without bound.
+
+These rules keep every `cap.call` statically known to be on a live handle.
+They also prevent a loop from multiplying authority: borrowing an entry
+capability repeatedly is bounded by its lineage-root pool, and re-creating
+handles with `cap.ref` inside the body is pooled at the root exactly like
+separate `cap.ref` statements.
 
 ## 4. Derivation
 
@@ -149,12 +192,16 @@ Verifier (`stage=verify`):
 | `TYPE_MISMATCH` | argument type mismatch |
 | `RETURN_ARITY` | returned value count differs from signature |
 | `RETURN_TYPE_MISMATCH` | returned plain type differs from signature |
-| `MISSING_RETURN` | body has no terminal `Return` |
-| `STATEMENT_AFTER_RETURN` | statements follow `Return` |
+| `MISSING_RETURN` | some path reaches the end of the body without `Return` |
+| `STATEMENT_AFTER_RETURN` | statements follow `Return` on a path |
+| `CONDITION_TYPE` | `if` condition is not a `bool` |
+| `VALUE_OUT_OF_SCOPE` | value defined in an inner block used after that block |
+| `CAP_MOVED_IN_LOOP` | capability live on loop entry moved inside the body |
+| `RETURN_IN_LOOP` | `Return` appears inside a loop body |
 
 Runtime (`stage=run`, outcome `runtime-reject`): `CAPABILITY_EXPIRED`,
 `CAPABILITY_REVOKED`, `CAPABILITY_DENIED`, `CAP_DERIVE_REQUIRES_DELEGATION`,
-`CAP_DERIVE_WIDENS`, plus defensive `HOST_ERROR`, `CALL_DEPTH`,
+`CAP_DERIVE_WIDENS`, `STEP_LIMIT`, plus defensive `HOST_ERROR`, `CALL_DEPTH`,
 `INVALID_RUNTIME_STATE`.
 
 ## 7. Prototype encoding
@@ -183,18 +230,25 @@ Statement tags: `0` const (`dst: u32`, literal tag: `0` unit, `1` bool + `0|1`,
 `2` u64, `3` bytes as `u32` len + bytes); `1` cap.ref (`dst`, `grant`);
 `2` cap.derive (`dst`, `parent`, `grant`); `3` cap.call (`dst`, `cap`, `arg`);
 `4` call (`dst_count` + ids, `function`, `arg_count` + ids); `5` drop (`value`);
-`6` return (`count` + ids).
+`6` return (`count` + ids); `7` if (`cond`, then block, else block); `8` loop
+(`count`, body block). A block is `stmt_count: u32` followed by that many
+statements; blocks nest up to the depth limit, enforced by the decoder.
 
 Limits: 64 grants, 64 functions, 256 values per list/function, 256 statements
-per body, 1024-byte strings, 4096-byte literals. Decoder codes: `BAD_MAGIC`,
-`UNSUPPORTED_VERSION`, `TRUNCATED`, `TRAILING_BYTES`, `UNKNOWN_TAG`,
-`UNKNOWN_EFFECT_BITS`, `LIMIT_EXCEEDED`, `MALFORMED_UTF8`, `MALFORMED`.
-`proto_hash` is SHA-256 over the encoded bytes (prototype-local).
+per block, 8 nested block levels, loop count at most 1024, 1024-byte strings,
+4096-byte literals. Decoder codes: `BAD_MAGIC`, `UNSUPPORTED_VERSION`,
+`TRUNCATED`, `TRAILING_BYTES`, `UNKNOWN_TAG`, `UNKNOWN_EFFECT_BITS`,
+`LIMIT_EXCEEDED`, `MALFORMED_UTF8`, `MALFORMED`. `proto_hash` is SHA-256 over
+the encoded bytes (prototype-local).
 
 ## 8. Open questions for a real 0.2
 
-* **Control flow.** How capability ownership behaves across branches, merges
-  and loops (phi nodes, borrow regions or a restricted structured rule).
+* **Control flow beyond the restricted prototype.** The prototype ships
+  explicit rules for `if`/`else` joins and capability-invariant bounded
+  loops (Section 3.1). Still open: branch/loop result values (phi joins),
+  loop-carried capability state, early `Return` or `break` from loops,
+  `while`/data-dependent loops, and whether loop invariance should be
+  replaced by a region or borrow discipline.
 * **Derivation from parameters.** Keep runtime-checked narrowing, or restrict
   `derive` to statically known references for an all-static story. The
   prototype implements runtime checking so the trade-off can be measured.
@@ -217,6 +271,6 @@ per body, 1024-byte strings, 4096-byte literals. Decoder codes: `BAD_MAGIC`,
 
 ```sh
 cargo run -q -p lbm-capval -- --root . campaign --check   # drift gate on committed report
-cargo run -q -p lbm-capval -- --root . campaign --json    # full 45-case report
+cargo run -q -p lbm-capval -- --root . campaign --json    # full 60-case report
 cargo run -q -p lbm-capval -- --root . demo               # flagship accepted module
 ```

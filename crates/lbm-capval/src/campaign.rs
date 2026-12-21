@@ -1,11 +1,11 @@
 //! Deterministic campaign for the 0.2 capability-values prototype.
 //!
-//! The campaign builds 45 small prototype modules: 6 that verify and execute,
-//! 7 that verify but fail closed at run time (lifecycle, quotas, runtime
-//! derivation guards), and 32 that the verifier rejects. It also pins the
-//! prototype encoding of the accepted modules and exercises 8 corrupted
-//! encodings. `tests/capval/report.json` is the committed snapshot checked by
-//! the suite and CI.
+//! The campaign builds 60 small prototype modules: 11 that verify and execute,
+//! 9 that verify but fail closed at run time (lifecycle, quotas, runtime
+//! derivation guards, loop quota exhaustion), and 40 that the verifier rejects.
+//! It also pins the prototype encoding of the accepted modules and exercises
+//! 10 corrupted encodings. `tests/capval/report.json` is the committed snapshot
+//! checked by the suite and CI.
 
 use lbm_core::EffectSet;
 use lbm_hash::sha256;
@@ -17,7 +17,7 @@ use crate::codes::*;
 use crate::eval::{RecordingHost, execute};
 use crate::ir::{Constant, Function, PrototypeModule, Stmt, Type, ValueId};
 use crate::verify::{Policy, verify};
-use crate::{DELEGATION_ALLOWED, DRAFT_VERSION, MAX_STRING};
+use crate::{DELEGATION_ALLOWED, DRAFT_VERSION, MAX_BLOCK_DEPTH, MAX_LOOP_ITERATIONS, MAX_STRING};
 
 /// Schema identifier of the committed campaign report.
 pub const REPORT_SCHEMA: &str = "lbm-capval-report/1";
@@ -205,6 +205,25 @@ fn ret(values: &[ValueId]) -> Stmt {
     Stmt::Return {
         values: values.to_vec(),
     }
+}
+
+fn cbool(dst: ValueId, flag: bool) -> Stmt {
+    Stmt::Const {
+        dst,
+        value: Constant::Bool(flag),
+    }
+}
+
+fn if_stmt(cond: ValueId, then_body: Vec<Stmt>, else_body: Vec<Stmt>) -> Stmt {
+    Stmt::If {
+        cond,
+        then_body,
+        else_body,
+    }
+}
+
+fn loop_stmt(count: u32, body: Vec<Stmt>) -> Stmt {
+    Stmt::Loop { count, body }
 }
 
 fn run(body: Vec<Stmt>) -> Function {
@@ -830,6 +849,223 @@ fn case_invalid_entry_signature() -> PrototypeModule {
     )
 }
 
+fn case_if_emit_selected() -> PrototypeModule {
+    module(
+        vec![emit_grant(0, 0, 0, "")],
+        EffectSet::PURE,
+        vec![run(vec![
+            cref(1, 0),
+            cbool(2, true),
+            cbytes(3, b"then"),
+            cbytes(4, b"else"),
+            if_stmt(2, vec![ccall(5, 1, 3)], vec![ccall(6, 1, 4)]),
+            cbytes(7, b"done"),
+            ret(&[7]),
+        ])],
+    )
+}
+
+fn case_if_join_moved_branch() -> PrototypeModule {
+    module(
+        vec![emit_grant(1, 0, 0, "")],
+        EffectSet::PURE,
+        vec![run(vec![
+            cref(1, 0),
+            cbool(2, false),
+            cbytes(3, b"x"),
+            if_stmt(2, vec![dropv(1)], vec![ccall(4, 1, 3)]),
+            cbytes(5, b"ok"),
+            ret(&[5]),
+        ])],
+    )
+}
+
+fn case_if_early_return() -> PrototypeModule {
+    module(
+        vec![emit_grant(0, 0, 0, "")],
+        EffectSet::PURE,
+        vec![run(vec![
+            cbool(1, true),
+            cbytes(2, b"early"),
+            cbytes(3, b"late"),
+            if_stmt(1, vec![ret(&[2])], vec![ret(&[3])]),
+        ])],
+    )
+}
+
+fn case_loop_emit_borrowed() -> PrototypeModule {
+    module(
+        vec![emit_grant(0, 0, 0, "")],
+        EffectSet::PURE,
+        vec![run(vec![
+            cref(1, 0),
+            cbytes(2, b"tick"),
+            loop_stmt(3, vec![ccall(3, 1, 2)]),
+            cbytes(4, b"ok"),
+            ret(&[4]),
+        ])],
+    )
+}
+
+fn case_loop_ref_per_iteration() -> PrototypeModule {
+    module(
+        vec![emit_grant(2, 0, 0, "")],
+        EffectSet::PURE,
+        vec![run(vec![
+            cbytes(1, b"r"),
+            loop_stmt(2, vec![cref(2, 0), ccall(3, 2, 1)]),
+            cbytes(4, b"ok"),
+            ret(&[4]),
+        ])],
+    )
+}
+
+fn case_runtime_loop_root_quota() -> PrototypeModule {
+    module(
+        vec![emit_grant(2, 0, 0, "")],
+        EffectSet::PURE,
+        vec![run(vec![
+            cbytes(1, b"q"),
+            loop_stmt(3, vec![cref(2, 0), ccall(3, 2, 1)]),
+            cbytes(4, b"ok"),
+            ret(&[4]),
+        ])],
+    )
+}
+
+fn case_if_expiring_branch() -> PrototypeModule {
+    module(
+        vec![emit_grant(0, 100, 0, "")],
+        EffectSet::PURE,
+        vec![run(vec![
+            cref(1, 0),
+            cbytes(2, b"x"),
+            cbool(3, true),
+            if_stmt(3, vec![ccall(4, 1, 2)], vec![]),
+            cbytes(5, b"ok"),
+            ret(&[5]),
+        ])],
+    )
+}
+
+fn case_if_condition_not_bool() -> PrototypeModule {
+    module(
+        vec![emit_grant(0, 0, 0, "")],
+        EffectSet::PURE,
+        vec![run(vec![
+            cu64(1, 1),
+            cbytes(2, b"a"),
+            if_stmt(1, vec![], vec![]),
+            ret(&[2]),
+        ])],
+    )
+}
+
+fn case_branch_local_escapes() -> PrototypeModule {
+    module(
+        Vec::new(),
+        EffectSet::PURE,
+        vec![run(vec![
+            cbytes(1, b"a"),
+            cbool(2, true),
+            if_stmt(2, vec![cbytes(3, b"b")], vec![]),
+            ret(&[3]),
+        ])],
+    )
+}
+
+fn case_loop_moves_outer_capability() -> PrototypeModule {
+    module(
+        vec![emit_grant(0, 0, 0, "")],
+        EffectSet::PURE,
+        vec![run(vec![
+            cref(1, 0),
+            loop_stmt(1, vec![dropv(1)]),
+            cbytes(2, b"ok"),
+            ret(&[2]),
+        ])],
+    )
+}
+
+fn case_loop_derives_outer_capability() -> PrototypeModule {
+    module(
+        vec![
+            emit_grant(5, 0, DELEGATION_ALLOWED, ""),
+            grant("OUTPUT_EMIT", "out", "stdout/a", 1, 0, 0, ""),
+        ],
+        EffectSet::PURE,
+        vec![run(vec![
+            cref(1, 0),
+            loop_stmt(1, vec![derive(2, 1, 1)]),
+            cbytes(3, b"ok"),
+            ret(&[3]),
+        ])],
+    )
+}
+
+fn case_return_inside_loop() -> PrototypeModule {
+    module(
+        Vec::new(),
+        EffectSet::PURE,
+        vec![run(vec![
+            loop_stmt(1, vec![cbytes(1, b"x"), ret(&[1])]),
+            cbytes(2, b"ok"),
+            ret(&[2]),
+        ])],
+    )
+}
+
+fn case_use_after_branch_move() -> PrototypeModule {
+    module(
+        vec![emit_grant(0, 0, 0, "")],
+        EffectSet::PURE,
+        vec![run(vec![
+            cref(1, 0),
+            cbool(2, true),
+            cbytes(3, b"x"),
+            if_stmt(2, vec![dropv(1)], vec![ccall(4, 1, 3)]),
+            ccall(5, 1, 3),
+            ret(&[5]),
+        ])],
+    )
+}
+
+fn case_loop_bound_exceeds_limit() -> PrototypeModule {
+    module(
+        Vec::new(),
+        EffectSet::PURE,
+        vec![run(vec![
+            loop_stmt(MAX_LOOP_ITERATIONS + 1, Vec::new()),
+            cbytes(1, b"ok"),
+            ret(&[1]),
+        ])],
+    )
+}
+
+fn nested_if_module(levels: usize) -> PrototypeModule {
+    let mut stmt = Stmt::If {
+        cond: 1,
+        then_body: Vec::new(),
+        else_body: Vec::new(),
+    };
+    for _ in 1..levels {
+        stmt = Stmt::If {
+            cond: 1,
+            then_body: vec![stmt],
+            else_body: Vec::new(),
+        };
+    }
+    module(
+        Vec::new(),
+        EffectSet::PURE,
+        vec![run(vec![cbool(1, true), stmt, cbytes(2, b"ok"), ret(&[2])])],
+    )
+}
+
+fn case_nesting_exceeds_limit() -> PrototypeModule {
+    nested_if_module(MAX_BLOCK_DEPTH + 1)
+}
+
 fn push_verify_case(cases: &mut Vec<Case>, name: &str, module: PrototypeModule, policy: &Policy) {
     let diagnostics = verify(&module, policy);
     let (outcome, code) = match diagnostics.first() {
@@ -947,6 +1183,15 @@ fn codec_checks(valid: &[u8]) -> Vec<CodecCheck> {
     bad_utf8.extend_from_slice(&[0xFF, 0xFE]);
     push_codec_check(&mut checks, "malformed_utf8", &bad_utf8);
 
+    let too_many_iterations = encode(&case_loop_bound_exceeds_limit());
+    push_codec_check(
+        &mut checks,
+        "loop_count_limit_exceeded",
+        &too_many_iterations,
+    );
+    let too_deep = encode(&case_nesting_exceeds_limit());
+    push_codec_check(&mut checks, "nesting_limit_exceeded", &too_deep);
+
     checks
 }
 
@@ -1008,6 +1253,51 @@ pub fn run_campaign() -> Report {
         "derive_from_param_runtime_checked",
         derive_from_param_module(),
         &policy_for(&["FILE_READ"]),
+        &mut RecordingHost::new(),
+        7,
+    );
+    push_run_case(
+        &mut cases,
+        &mut accepted_modules,
+        "if_emit_selected",
+        case_if_emit_selected(),
+        &policy_for(&["OUTPUT_EMIT"]),
+        &mut RecordingHost::new(),
+        7,
+    );
+    push_run_case(
+        &mut cases,
+        &mut accepted_modules,
+        "if_join_moved_branch",
+        case_if_join_moved_branch(),
+        &policy_for(&["OUTPUT_EMIT"]),
+        &mut RecordingHost::new(),
+        7,
+    );
+    push_run_case(
+        &mut cases,
+        &mut accepted_modules,
+        "if_early_return",
+        case_if_early_return(),
+        &policy_for(&["OUTPUT_EMIT"]),
+        &mut RecordingHost::new(),
+        7,
+    );
+    push_run_case(
+        &mut cases,
+        &mut accepted_modules,
+        "loop_emit_borrowed",
+        case_loop_emit_borrowed(),
+        &policy_for(&["OUTPUT_EMIT"]),
+        &mut RecordingHost::new(),
+        7,
+    );
+    push_run_case(
+        &mut cases,
+        &mut accepted_modules,
+        "loop_ref_per_iteration",
+        case_loop_ref_per_iteration(),
+        &policy_for(&["OUTPUT_EMIT"]),
         &mut RecordingHost::new(),
         7,
     );
@@ -1081,6 +1371,26 @@ pub fn run_campaign() -> Report {
         param_derive_module(DELEGATION_ALLOWED, "data/"),
         &policy_for(&["FILE_READ"]),
         &mut widening_host,
+        7,
+    );
+    let mut loop_quota_host = RecordingHost::new();
+    push_run_case(
+        &mut cases,
+        &mut accepted_modules,
+        "runtime_loop_root_quota_exhausted",
+        case_runtime_loop_root_quota(),
+        &policy_for(&["OUTPUT_EMIT"]),
+        &mut loop_quota_host,
+        7,
+    );
+    let mut branch_expired_host = RecordingHost::new().with_now(Some(100));
+    push_run_case(
+        &mut cases,
+        &mut accepted_modules,
+        "runtime_if_branch_expired",
+        case_if_expiring_branch(),
+        &policy_for(&["OUTPUT_EMIT"]),
+        &mut branch_expired_host,
         7,
     );
 
@@ -1308,6 +1618,54 @@ pub fn run_campaign() -> Report {
         &mut cases,
         "invalid_entry_signature",
         case_invalid_entry_signature(),
+        &policy_for(&[]),
+    );
+    push_verify_case(
+        &mut cases,
+        "if_condition_not_bool",
+        case_if_condition_not_bool(),
+        &policy_for(&emit),
+    );
+    push_verify_case(
+        &mut cases,
+        "branch_local_value_escapes",
+        case_branch_local_escapes(),
+        &policy_for(&[]),
+    );
+    push_verify_case(
+        &mut cases,
+        "loop_moves_outer_capability",
+        case_loop_moves_outer_capability(),
+        &policy_for(&emit),
+    );
+    push_verify_case(
+        &mut cases,
+        "loop_derives_outer_capability",
+        case_loop_derives_outer_capability(),
+        &policy_for(&emit),
+    );
+    push_verify_case(
+        &mut cases,
+        "return_inside_loop",
+        case_return_inside_loop(),
+        &policy_for(&[]),
+    );
+    push_verify_case(
+        &mut cases,
+        "use_after_branch_move",
+        case_use_after_branch_move(),
+        &policy_for(&emit),
+    );
+    push_verify_case(
+        &mut cases,
+        "loop_bound_exceeds_limit",
+        case_loop_bound_exceeds_limit(),
+        &policy_for(&[]),
+    );
+    push_verify_case(
+        &mut cases,
+        "nesting_exceeds_limit",
+        case_nesting_exceeds_limit(),
         &policy_for(&[]),
     );
 

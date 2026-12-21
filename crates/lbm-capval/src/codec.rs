@@ -19,7 +19,10 @@ use lbm_ir::CapabilityGrant;
 
 use crate::codes::*;
 use crate::ir::{Constant, Function, PrototypeModule, Stmt, Type, ValueId};
-use crate::{MAX_BYTES, MAX_FUNCTIONS, MAX_GRANTS, MAX_STMTS, MAX_STRING, MAX_VALUES};
+use crate::{
+    MAX_BLOCK_DEPTH, MAX_BYTES, MAX_FUNCTIONS, MAX_GRANTS, MAX_LOOP_ITERATIONS, MAX_STMTS,
+    MAX_STRING, MAX_VALUES,
+};
 
 /// Prototype magic (`LBM02PRT`).
 pub const MAGIC: [u8; 8] = *b"LBM02PRT";
@@ -50,6 +53,8 @@ const STMT_CAP_CALL: u8 = 3;
 const STMT_CALL: u8 = 4;
 const STMT_DROP: u8 = 5;
 const STMT_RETURN: u8 = 6;
+const STMT_IF: u8 = 7;
+const STMT_LOOP: u8 = 8;
 
 /// Prototype decoding failure.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -120,12 +125,16 @@ pub fn encode(module: &PrototypeModule) -> Vec<u8> {
         for ty in &function.returns {
             put_type(&mut out, *ty);
         }
-        put_u32(&mut out, function.body.len() as u32);
-        for stmt in &function.body {
-            put_stmt(&mut out, stmt);
-        }
+        put_block(&mut out, &function.body);
     }
     out
+}
+
+fn put_block(out: &mut Vec<u8>, stmts: &[Stmt]) {
+    put_u32(out, stmts.len() as u32);
+    for stmt in stmts {
+        put_stmt(out, stmt);
+    }
 }
 
 fn put_u32(out: &mut Vec<u8>, value: u32) {
@@ -220,6 +229,21 @@ fn put_stmt(out: &mut Vec<u8>, stmt: &Stmt) {
                 put_u32(out, *value);
             }
         }
+        Stmt::If {
+            cond,
+            then_body,
+            else_body,
+        } => {
+            out.push(STMT_IF);
+            put_u32(out, *cond);
+            put_block(out, then_body);
+            put_block(out, else_body);
+        }
+        Stmt::Loop { count, body } => {
+            out.push(STMT_LOOP);
+            put_u32(out, *count);
+            put_block(out, body);
+        }
     }
 }
 
@@ -272,11 +296,7 @@ pub fn decode(bytes: &[u8]) -> Result<PrototypeModule, DecodeError> {
         for _ in 0..return_count {
             returns.push(reader.ty()?);
         }
-        let stmt_count = reader.count(MAX_STMTS, "statements")?;
-        let mut body = Vec::with_capacity(stmt_count);
-        for _ in 0..stmt_count {
-            body.push(reader.stmt()?);
-        }
+        let body = reader.stmts(0)?;
         functions.push(Function {
             name,
             params,
@@ -433,7 +453,17 @@ impl<'a> Reader<'a> {
         Ok(values)
     }
 
-    fn stmt(&mut self) -> Result<Stmt, DecodeError> {
+    fn stmts(&mut self, depth: usize) -> Result<Vec<Stmt>, DecodeError> {
+        let count = self.count(MAX_STMTS, "statements")?;
+        let mut stmts = Vec::with_capacity(count);
+        for _ in 0..count {
+            stmts.push(self.stmt(depth)?);
+        }
+        Ok(stmts)
+    }
+
+    /// Decode one statement found at block nesting `depth` (top level is 0).
+    fn stmt(&mut self, depth: usize) -> Result<Stmt, DecodeError> {
         match self.u8()? {
             STMT_CONST => {
                 let dst = self.u32()?;
@@ -468,6 +498,45 @@ impl<'a> Reader<'a> {
             STMT_RETURN => Ok(Stmt::Return {
                 values: self.value_list()?,
             }),
+            STMT_IF => {
+                let cond = self.u32()?;
+                if depth >= MAX_BLOCK_DEPTH {
+                    return Err(DecodeError::new(
+                        LIMIT_EXCEEDED,
+                        format!(
+                            "control-flow nesting exceeds the prototype limit {MAX_BLOCK_DEPTH}"
+                        ),
+                    ));
+                }
+                let then_body = self.stmts(depth + 1)?;
+                let else_body = self.stmts(depth + 1)?;
+                Ok(Stmt::If {
+                    cond,
+                    then_body,
+                    else_body,
+                })
+            }
+            STMT_LOOP => {
+                let count = self.u32()?;
+                if count > MAX_LOOP_ITERATIONS {
+                    return Err(DecodeError::new(
+                        LIMIT_EXCEEDED,
+                        format!(
+                            "loop count {count} exceeds the prototype limit {MAX_LOOP_ITERATIONS}"
+                        ),
+                    ));
+                }
+                if depth >= MAX_BLOCK_DEPTH {
+                    return Err(DecodeError::new(
+                        LIMIT_EXCEEDED,
+                        format!(
+                            "control-flow nesting exceeds the prototype limit {MAX_BLOCK_DEPTH}"
+                        ),
+                    ));
+                }
+                let body = self.stmts(depth + 1)?;
+                Ok(Stmt::Loop { count, body })
+            }
             other => Err(DecodeError::new(
                 UNKNOWN_TAG,
                 format!("unknown statement tag 0x{other:02x}"),

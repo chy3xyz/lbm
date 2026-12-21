@@ -20,7 +20,7 @@ fn usage() {
          Non-normative 0.2 draft prototype (capability values). Not an LBM 0.1 tool.\n\n\
          Commands:\n\
            campaign [--out DIR] [--check] [--json]\n\
-               Run the deterministic 45-case campaign; --check fails on drift from\n\
+               Run the deterministic 60-case campaign; --check fails on drift from\n\
                tests/capval/report.json; --out writes report.json into DIR\n\
            demo [--json]\n\
                Verify, encode and execute the flagship accepted module\n\n\
@@ -114,8 +114,10 @@ fn command_campaign(args: Vec<String>, root: &Path) -> ExitCode {
             );
         }
         println!(
-            "codec: roundtrip={} rejected={} (6 accepted fixtures pinned by proto_hash)",
-            report.codec_roundtrip, report.codec_rejected
+            "codec: roundtrip={} rejected={} ({} accepted fixtures pinned by proto_hash)",
+            report.codec_roundtrip,
+            report.codec_rejected,
+            report.fixtures.len()
         );
     }
     ExitCode::SUCCESS

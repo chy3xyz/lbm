@@ -10,6 +10,17 @@ with every entry.
 
 ### Added
 
+- **0.2 capability-values prototype: structured control flow.** `lbm-capval`
+  now supports `if`/`else` and bounded `loop` blocks with explicit ownership
+  rules: lexical block scopes, affine branch joins, divergent `Return`
+  branches, capability-invariant loops (entry capabilities are borrow-only),
+  no `Return` inside loop bodies, bool conditions, nesting/iteration limits,
+  a global 100000-step interpreter budget (`STEP_LIMIT`) and encoding tags
+  `7`/`8` with depth-limited decoding. New diagnostics `CONDITION_TYPE`,
+  `VALUE_OUT_OF_SCOPE`, `CAP_MOVED_IN_LOOP`, `RETURN_IN_LOOP`, `STEP_LIMIT`.
+  Campaign grows to 60 cases (11 accepted, 9 runtime-rejected, 40
+  verify-rejected), 11 accepted fixtures and 10 codec checks; draft spec,
+  ADR-030, 7 suite tests and governance record updated. 0.1 unchanged.
 - **Capability values 0.2 draft prototype.** `lbm-capval` is a non-normative
   executable sketch for first-class capability values in a future 0.2:
   effect-bounded `cap<E>` types, affine ownership (borrow on `cap.call`, move

@@ -1,12 +1,24 @@
 //! Static checks for prototype modules with capability values.
 //!
-//! The verifier is intentionally small and explicit: straight-line bodies, no
-//! recursion or forward calls, affine capability ownership, effect-bounded
-//! `cap<E>` types and statically checked derivation whenever the parent's
-//! concrete grant is known from a `CapRef` in the same function. When a parent
-//! value arrives through a parameter or a call result, the verifier can only
-//! check the type bound; the concrete attenuation check is deferred to the
-//! runtime (see [`crate::eval`]).
+//! The verifier is intentionally small and explicit: structured bodies
+//! (`if`/`else` and bounded loops), no recursion or forward calls, affine
+//! capability ownership, effect-bounded `cap<E>` types and statically checked
+//! derivation whenever the parent's concrete grant is known from a `CapRef` in
+//! the same function. When a parent value arrives through a parameter or a call
+//! result, the verifier can only check the type bound; the concrete
+//! attenuation check is deferred to the runtime (see [`crate::eval`]).
+//!
+//! Control-flow ownership rules:
+//!
+//! * Blocks are lexically scoped: a value defined inside an `if` branch or a
+//!   loop body is not visible after the block (`VALUE_OUT_OF_SCOPE`).
+//! * At an `if` join a capability is moved afterwards if it was moved on
+//!   either continuing branch; a branch that ended in `Return` is excluded
+//!   from the join.
+//! * Loops are capability-invariant: capabilities live on loop entry are
+//!   frozen inside the body and may only be borrowed by `cap.call`
+//!   (`CAP_MOVED_IN_LOOP`). `Return` is rejected inside loop bodies
+//!   (`RETURN_IN_LOOP`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -16,7 +28,10 @@ use lbm_ir::CapabilityGrant;
 
 use crate::codes::*;
 use crate::ir::{Function, PrototypeModule, Stmt, Type, ValueId};
-use crate::{DELEGATION_ALLOWED, MAX_FUNCTIONS, MAX_GRANTS, MAX_STMTS, MAX_VALUES};
+use crate::{
+    DELEGATION_ALLOWED, MAX_BLOCK_DEPTH, MAX_FUNCTIONS, MAX_GRANTS, MAX_LOOP_ITERATIONS, MAX_STMTS,
+    MAX_VALUES,
+};
 
 /// Host policy for prototype verification.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -197,14 +212,27 @@ fn check_function(
     state.run(diags);
 }
 
+/// Per-path flow state of the ownership check.
+#[derive(Clone, Debug)]
+struct Flow {
+    /// Value ids visible at this point (parameters and enclosing blocks).
+    visible: BTreeSet<ValueId>,
+    /// Capability values already moved on this path.
+    moved: BTreeSet<ValueId>,
+    /// True once this path has executed `Return`.
+    returned: bool,
+}
+
 struct FunctionCheck<'a> {
     module: &'a PrototypeModule,
     fn_index: usize,
     function: &'a Function,
     types: BTreeMap<ValueId, Type>,
-    moved: BTreeSet<ValueId>,
     ref_origin: BTreeMap<ValueId, u32>,
-    returned: bool,
+    /// Visible id sets captured on entry to each enclosing loop body.
+    frozen: Vec<BTreeSet<ValueId>>,
+    block_depth: usize,
+    loop_depth: usize,
 }
 
 impl<'a> FunctionCheck<'a> {
@@ -214,9 +242,10 @@ impl<'a> FunctionCheck<'a> {
             fn_index,
             function,
             types: BTreeMap::new(),
-            moved: BTreeSet::new(),
             ref_origin: BTreeMap::new(),
-            returned: false,
+            frozen: Vec::new(),
+            block_depth: 0,
+            loop_depth: 0,
         }
     }
 
@@ -224,7 +253,7 @@ impl<'a> FunctionCheck<'a> {
         diags.push(Diagnostic::new(code, message).in_function(self.fn_index));
     }
 
-    fn fresh(&self, dst: ValueId, diags: &mut Vec<Diagnostic>) -> bool {
+    fn fresh(&mut self, dst: ValueId, diags: &mut Vec<Diagnostic>) -> bool {
         if self.types.contains_key(&dst) {
             self.push(
                 diags,
@@ -244,27 +273,44 @@ impl<'a> FunctionCheck<'a> {
         true
     }
 
-    fn define(&mut self, dst: ValueId, ty: Type) {
+    fn define(&mut self, flow: &mut Flow, dst: ValueId, ty: Type) {
         self.types.insert(dst, ty);
+        flow.visible.insert(dst);
     }
 
-    fn lookup(&self, value: ValueId, diags: &mut Vec<Diagnostic>) -> Option<Type> {
-        match self.types.get(&value) {
-            Some(ty) => Some(*ty),
-            None => {
+    fn lookup_visible(
+        &self,
+        value: ValueId,
+        flow: &Flow,
+        diags: &mut Vec<Diagnostic>,
+    ) -> Option<Type> {
+        if !flow.visible.contains(&value) {
+            if self.types.contains_key(&value) {
+                self.push(
+                    diags,
+                    VALUE_OUT_OF_SCOPE,
+                    format!("value v{value} belongs to a block that has ended"),
+                );
+            } else {
                 self.push(
                     diags,
                     USE_BEFORE_DEF,
                     format!("value v{value} is used before it is defined"),
                 );
-                None
             }
+            return None;
         }
+        self.types.get(&value).copied()
     }
 
-    fn lookup_live(&self, value: ValueId, diags: &mut Vec<Diagnostic>) -> Option<Type> {
-        let ty = self.lookup(value, diags)?;
-        if ty.is_cap() && self.moved.contains(&value) {
+    fn lookup_live(
+        &self,
+        value: ValueId,
+        flow: &Flow,
+        diags: &mut Vec<Diagnostic>,
+    ) -> Option<Type> {
+        let ty = self.lookup_visible(value, flow, diags)?;
+        if ty.is_cap() && flow.moved.contains(&value) {
             self.push(
                 diags,
                 CAP_USE_AFTER_MOVE,
@@ -273,6 +319,21 @@ impl<'a> FunctionCheck<'a> {
             return None;
         }
         Some(ty)
+    }
+
+    /// Mark a capability value moved, rejecting moves of loop-invariant
+    /// capabilities inside a loop body.
+    fn move_cap(&mut self, flow: &mut Flow, value: ValueId, diags: &mut Vec<Diagnostic>) {
+        if self.frozen.iter().any(|set| set.contains(&value)) {
+            self.push(
+                diags,
+                CAP_MOVED_IN_LOOP,
+                format!(
+                    "capability v{value} is live on loop entry and cannot be moved inside a loop body; borrow it with cap.call instead"
+                ),
+            );
+        }
+        flow.moved.insert(value);
     }
 
     fn run(&mut self, diags: &mut Vec<Diagnostic>) {
@@ -284,34 +345,63 @@ impl<'a> FunctionCheck<'a> {
             );
             return;
         }
+        let mut flow = Flow {
+            visible: BTreeSet::new(),
+            moved: BTreeSet::new(),
+            returned: false,
+        };
         for (index, ty) in self.function.params.iter().enumerate() {
             self.types.insert(index as ValueId, *ty);
+            flow.visible.insert(index as ValueId);
         }
-        for stmt in &self.function.body {
-            if self.returned {
-                self.push(
-                    diags,
-                    STATEMENT_AFTER_RETURN,
-                    "statements follow the function's Return",
-                );
-                break;
-            }
-            self.check_stmt(stmt, diags);
-        }
-        if !self.returned {
+        let function: &'a Function = self.function;
+        self.check_block(&function.body, &mut flow, diags);
+        if !flow.returned {
             self.push(
                 diags,
                 MISSING_RETURN,
-                format!("function {} has no Return terminator", self.function.name),
+                format!("function {} has no Return terminator", function.name),
             );
         }
     }
 
-    fn check_stmt(&mut self, stmt: &Stmt, diags: &mut Vec<Diagnostic>) {
+    fn check_block(&mut self, stmts: &[Stmt], flow: &mut Flow, diags: &mut Vec<Diagnostic>) {
+        for stmt in stmts {
+            if flow.returned {
+                self.push(
+                    diags,
+                    STATEMENT_AFTER_RETURN,
+                    "statements follow a Return on this path",
+                );
+                break;
+            }
+            self.check_stmt(stmt, flow, diags);
+        }
+    }
+
+    fn check_branch(&mut self, body: &[Stmt], flow: &mut Flow, diags: &mut Vec<Diagnostic>) {
+        if body.len() > MAX_STMTS {
+            self.push(
+                diags,
+                LIMIT_EXCEEDED,
+                format!(
+                    "block has {} statements; the prototype limit is {MAX_STMTS}",
+                    body.len()
+                ),
+            );
+        }
+        let outer_visible = flow.visible.clone();
+        self.check_block(body, flow, diags);
+        // Lexical scope: definitions inside the block do not escape it.
+        flow.visible = outer_visible;
+    }
+
+    fn check_stmt(&mut self, stmt: &Stmt, flow: &mut Flow, diags: &mut Vec<Diagnostic>) {
         match stmt {
             Stmt::Const { dst, value } => {
                 if self.fresh(*dst, diags) {
-                    self.define(*dst, value.ty());
+                    let ty = value.ty();
+                    self.define(flow, *dst, ty);
                 }
             }
             Stmt::CapRef { dst, grant } => {
@@ -330,24 +420,24 @@ impl<'a> FunctionCheck<'a> {
                 let Some(effect) = operation_effect(&entry.operation) else {
                     return;
                 };
-                self.define(*dst, Type::Cap(effect));
+                self.define(flow, *dst, Type::Cap(effect));
                 self.ref_origin.insert(*dst, *grant);
             }
             Stmt::CapDerive { dst, parent, grant } => {
-                self.check_derive(*dst, *parent, *grant, diags);
+                self.check_derive(*dst, *parent, *grant, flow, diags);
             }
             Stmt::CapCall { dst, cap, arg } => {
-                self.check_cap_call(*dst, *cap, *arg, diags);
+                self.check_cap_call(*dst, *cap, *arg, flow, diags);
             }
             Stmt::Call {
                 dsts,
                 function,
                 args,
             } => {
-                self.check_call(dsts, *function, args, diags);
+                self.check_call(dsts, *function, args, flow, diags);
             }
             Stmt::Drop { value } => {
-                let Some(ty) = self.lookup_live(*value, diags) else {
+                let Some(ty) = self.lookup_live(*value, flow, diags) else {
                     return;
                 };
                 if !ty.is_cap() {
@@ -358,12 +448,120 @@ impl<'a> FunctionCheck<'a> {
                     );
                     return;
                 }
-                self.moved.insert(*value);
+                self.move_cap(flow, *value, diags);
             }
             Stmt::Return { values } => {
-                self.check_return(values, diags);
+                if self.loop_depth > 0 {
+                    self.push(
+                        diags,
+                        RETURN_IN_LOOP,
+                        "Return is not allowed inside a loop body; the loop must complete its static bound",
+                    );
+                    flow.returned = true;
+                    return;
+                }
+                self.check_return(values, flow, diags);
+            }
+            Stmt::If {
+                cond,
+                then_body,
+                else_body,
+            } => {
+                self.check_if(*cond, then_body, else_body, flow, diags);
+            }
+            Stmt::Loop { count, body } => {
+                self.check_loop(*count, body, flow, diags);
             }
         }
+    }
+
+    fn check_if(
+        &mut self,
+        cond: ValueId,
+        then_body: &[Stmt],
+        else_body: &[Stmt],
+        flow: &mut Flow,
+        diags: &mut Vec<Diagnostic>,
+    ) {
+        if let Some(ty) = self.lookup_visible(cond, flow, diags) {
+            if ty != Type::Bool {
+                self.push(
+                    diags,
+                    CONDITION_TYPE,
+                    format!("if condition v{cond} must be bool, found {}", ty.name()),
+                );
+            }
+        }
+        if self.block_depth >= MAX_BLOCK_DEPTH {
+            self.push(
+                diags,
+                LIMIT_EXCEEDED,
+                format!("control-flow nesting exceeds the prototype limit {MAX_BLOCK_DEPTH}"),
+            );
+            return;
+        }
+        self.block_depth += 1;
+        let mut then_flow = flow.clone();
+        self.check_branch(then_body, &mut then_flow, diags);
+        let mut else_flow = flow.clone();
+        self.check_branch(else_body, &mut else_flow, diags);
+        self.block_depth -= 1;
+
+        match (then_flow.returned, else_flow.returned) {
+            (true, true) => {
+                flow.returned = true;
+            }
+            (false, true) => {
+                *flow = then_flow;
+            }
+            (true, false) => {
+                *flow = else_flow;
+            }
+            (false, false) => {
+                // Affine join: moved on either continuing branch means the
+                // value is consumed after the join; the branch that still
+                // held it implicitly discards it.
+                let mut moved = then_flow.moved;
+                moved.extend(else_flow.moved);
+                flow.moved = moved;
+                flow.returned = false;
+            }
+        }
+    }
+
+    fn check_loop(
+        &mut self,
+        count: u32,
+        body: &[Stmt],
+        flow: &mut Flow,
+        diags: &mut Vec<Diagnostic>,
+    ) {
+        if count > MAX_LOOP_ITERATIONS {
+            self.push(
+                diags,
+                LIMIT_EXCEEDED,
+                format!("loop count {count} exceeds the prototype limit {MAX_LOOP_ITERATIONS}"),
+            );
+        }
+        if self.block_depth >= MAX_BLOCK_DEPTH {
+            self.push(
+                diags,
+                LIMIT_EXCEEDED,
+                format!("control-flow nesting exceeds the prototype limit {MAX_BLOCK_DEPTH}"),
+            );
+            return;
+        }
+        self.block_depth += 1;
+        self.loop_depth += 1;
+        self.frozen.push(flow.visible.clone());
+        let mut body_flow = flow.clone();
+        self.check_branch(body, &mut body_flow, diags);
+        self.frozen.pop();
+        self.loop_depth -= 1;
+        self.block_depth -= 1;
+        // The outer path continues unchanged: entry capabilities stay live
+        // (only borrows were allowed), body locals are out of scope and a
+        // body Return was already rejected as RETURN_IN_LOOP.
     }
 
     fn check_derive(
@@ -371,12 +569,13 @@ impl<'a> FunctionCheck<'a> {
         dst: ValueId,
         parent: ValueId,
         grant: u32,
+        flow: &mut Flow,
         diags: &mut Vec<Diagnostic>,
     ) {
         if !self.fresh(dst, diags) {
             return;
         }
-        let Some(parent_ty) = self.lookup_live(parent, diags) else {
+        let Some(parent_ty) = self.lookup_live(parent, flow, diags) else {
             return;
         };
         let Some(parent_bound) = parent_ty.cap_bound() else {
@@ -426,8 +625,8 @@ impl<'a> FunctionCheck<'a> {
                         "grant #{parent_index} lacks the DELEGATION_ALLOWED policy bit and cannot derive grant #{grant}"
                     ),
                 );
-                self.define(dst, Type::Cap(child_effect));
-                self.moved.insert(parent);
+                self.define(flow, dst, Type::Cap(child_effect));
+                self.move_cap(flow, parent, diags);
                 return;
             }
             if child.delegation_policy & !parent_grant.delegation_policy != 0
@@ -438,16 +637,16 @@ impl<'a> FunctionCheck<'a> {
                     CAP_DERIVE_WIDENS,
                     format!("grant #{grant} is not an attenuation of parent grant #{parent_index}"),
                 );
-                self.define(dst, Type::Cap(child_effect));
-                self.moved.insert(parent);
+                self.define(flow, dst, Type::Cap(child_effect));
+                self.move_cap(flow, parent, diags);
                 return;
             }
             // The derived value's concrete grant is still statically known, so
             // a further derivation from it remains checked at verification.
             self.ref_origin.insert(dst, grant);
         }
-        self.define(dst, Type::Cap(child_effect));
-        self.moved.insert(parent);
+        self.define(flow, dst, Type::Cap(child_effect));
+        self.move_cap(flow, parent, diags);
     }
 
     fn check_cap_call(
@@ -455,13 +654,14 @@ impl<'a> FunctionCheck<'a> {
         dst: ValueId,
         cap: ValueId,
         arg: ValueId,
+        flow: &mut Flow,
         diags: &mut Vec<Diagnostic>,
     ) {
         if !self.fresh(dst, diags) {
             return;
         }
-        let cap_ty = self.lookup_live(cap, diags);
-        let arg_ty = self.lookup(arg, diags);
+        let cap_ty = self.lookup_live(cap, flow, diags);
+        let arg_ty = self.lookup_visible(arg, flow, diags);
         if let Some(ty) = cap_ty {
             match ty.cap_bound() {
                 Some(bound) => {
@@ -502,7 +702,7 @@ impl<'a> FunctionCheck<'a> {
         // Define the result even after an operand diagnostic so later
         // statements do not report unrelated use-before-definition errors.
         if cap_ty.is_some() || arg_ty.is_some() {
-            self.define(dst, Type::Bytes);
+            self.define(flow, dst, Type::Bytes);
         }
     }
 
@@ -511,6 +711,7 @@ impl<'a> FunctionCheck<'a> {
         dsts: &[ValueId],
         function: u32,
         args: &[ValueId],
+        flow: &mut Flow,
         diags: &mut Vec<Diagnostic>,
     ) {
         let Some(callee) = self.module.functions.get(function as usize) else {
@@ -543,7 +744,7 @@ impl<'a> FunctionCheck<'a> {
             );
         }
         for (index, arg) in args.iter().enumerate() {
-            let Some(arg_ty) = self.lookup_live(*arg, diags) else {
+            let Some(arg_ty) = self.lookup_live(*arg, flow, diags) else {
                 continue;
             };
             if let Some(param_ty) = callee.params.get(index) {
@@ -570,7 +771,7 @@ impl<'a> FunctionCheck<'a> {
                 }
             }
             if arg_ty.is_cap() {
-                self.moved.insert(*arg);
+                self.move_cap(flow, *arg, diags);
             }
         }
         if !self.function.effects.contains(callee.effects) {
@@ -602,12 +803,12 @@ impl<'a> FunctionCheck<'a> {
                 continue;
             }
             let ty = callee.returns.get(index).copied().unwrap_or(Type::Unit);
-            self.define(*dst, ty);
+            self.define(flow, *dst, ty);
         }
     }
 
-    fn check_return(&mut self, values: &[ValueId], diags: &mut Vec<Diagnostic>) {
-        self.returned = true;
+    fn check_return(&mut self, values: &[ValueId], flow: &mut Flow, diags: &mut Vec<Diagnostic>) {
+        flow.returned = true;
         if values.len() != self.function.returns.len() {
             self.push(
                 diags,
@@ -621,7 +822,7 @@ impl<'a> FunctionCheck<'a> {
             );
         }
         for (index, value) in values.iter().enumerate() {
-            let Some(ty) = self.lookup_live(*value, diags) else {
+            let Some(ty) = self.lookup_live(*value, flow, diags) else {
                 continue;
             };
             let Some(expected) = self.function.returns.get(index).copied() else {

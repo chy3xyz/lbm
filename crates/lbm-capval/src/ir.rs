@@ -1,9 +1,13 @@
 //! Prototype IR for the 0.2 capability-values draft.
 //!
-//! Functions are straight-line: one list of statements ending in `Return`, and
-//! capability values are created, used and consumed in the same body. This
-//! restriction is the prototype's stand-in for the control-flow rules a real
-//! 0.2 would need (no capability across a phi or loop back-edge).
+//! Function bodies are structured blocks: straight-line statements plus
+//! `if`/`else` (whose branches may end in an early `Return`) and bounded
+//! `loop` blocks. Capability ownership across a join is affine: a value moved
+//! on either branch is consumed after the join, and a value defined inside a
+//! branch or loop body does not escape that block. Loops are required to be
+//! capability-invariant: values live on loop entry may only be borrowed
+//! inside the body, never moved. There are no phi values or loop-carried
+//! capability results.
 
 use lbm_core::EffectSet;
 use lbm_ir::CapabilityGrant;
@@ -133,14 +137,44 @@ pub enum Stmt {
         /// Capability value to discard.
         value: ValueId,
     },
-    /// Return from the function (must be the final statement).
+    /// Return from the function (must be the final statement of the
+    /// function body or of an `if` branch; forbidden inside a loop body).
     Return {
         /// Returned values, matching the function's return types.
         values: Vec<ValueId>,
     },
+    /// Conditional block: execute exactly one of two nested blocks.
+    ///
+    /// `cond` must be a visible `bool`. Values defined inside a branch are
+    /// local to it. At the join a capability that was live on entry is live
+    /// afterwards only if neither branch moved it; a capability moved on one
+    /// branch is consumed at the join (the other branch implicitly discards
+    /// it, as affine values may be discarded). A branch that executes
+    /// `Return` terminates the function on that path and is excluded from
+    /// the join; if both branches return, the code after the `If` is
+    /// unreachable.
+    If {
+        /// Condition value; must have type `bool`.
+        cond: ValueId,
+        /// Statements executed when the condition is true.
+        then_body: Vec<Stmt>,
+        /// Statements executed when the condition is false.
+        else_body: Vec<Stmt>,
+    },
+    /// Bounded loop: execute `body` exactly `count` times (`count` may be
+    /// zero). Capabilities live on loop entry are frozen for the body: they
+    /// may be borrowed by `cap.call` but not moved. Values defined inside
+    /// the body are local to each iteration. `Return` is forbidden inside
+    /// the body.
+    Loop {
+        /// Static iteration count; must not exceed `MAX_LOOP_ITERATIONS`.
+        count: u32,
+        /// Statements executed each iteration.
+        body: Vec<Stmt>,
+    },
 }
 
-/// Function signature and straight-line body.
+/// Function signature and structured body.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Function {
     /// Function name; the entry function must be named `run`.
@@ -151,7 +185,7 @@ pub struct Function {
     pub returns: Vec<Type>,
     /// Static upper bound on effects the function may exercise.
     pub effects: EffectSet,
-    /// Straight-line statements ending in `Return`.
+    /// Structured statements; every path must end in `Return`.
     pub body: Vec<Stmt>,
 }
 

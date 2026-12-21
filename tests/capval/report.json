@@ -2,12 +2,12 @@
   "schema": "lbm-capval-report/1",
   "status": "prototype-non-normative",
   "draft": "0.2.0-draft",
-  "total": 45,
-  "accepted": 6,
-  "rejected": 32,
-  "runtime_rejected": 7,
-  "codec_roundtrip": 6,
-  "codec_rejected": 8,
+  "total": 60,
+  "accepted": 11,
+  "rejected": 40,
+  "runtime_rejected": 9,
+  "codec_roundtrip": 11,
+  "codec_rejected": 10,
   "cases": [
     {
       "case": "passthrough_emit_baseline",
@@ -41,6 +41,36 @@
     },
     {
       "case": "derive_from_param_runtime_checked",
+      "outcome": "accept",
+      "stage": "run",
+      "code": "OK"
+    },
+    {
+      "case": "if_emit_selected",
+      "outcome": "accept",
+      "stage": "run",
+      "code": "OK"
+    },
+    {
+      "case": "if_join_moved_branch",
+      "outcome": "accept",
+      "stage": "run",
+      "code": "OK"
+    },
+    {
+      "case": "if_early_return",
+      "outcome": "accept",
+      "stage": "run",
+      "code": "OK"
+    },
+    {
+      "case": "loop_emit_borrowed",
+      "outcome": "accept",
+      "stage": "run",
+      "code": "OK"
+    },
+    {
+      "case": "loop_ref_per_iteration",
       "outcome": "accept",
       "stage": "run",
       "code": "OK"
@@ -86,6 +116,18 @@
       "outcome": "runtime-reject",
       "stage": "run",
       "code": "CAP_DERIVE_WIDENS"
+    },
+    {
+      "case": "runtime_loop_root_quota_exhausted",
+      "outcome": "runtime-reject",
+      "stage": "run",
+      "code": "CAPABILITY_DENIED"
+    },
+    {
+      "case": "runtime_if_branch_expired",
+      "outcome": "runtime-reject",
+      "stage": "run",
+      "code": "CAPABILITY_EXPIRED"
     },
     {
       "case": "use_after_move",
@@ -278,6 +320,54 @@
       "outcome": "reject",
       "stage": "verify",
       "code": "INVALID_ENTRY"
+    },
+    {
+      "case": "if_condition_not_bool",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "CONDITION_TYPE"
+    },
+    {
+      "case": "branch_local_value_escapes",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "VALUE_OUT_OF_SCOPE"
+    },
+    {
+      "case": "loop_moves_outer_capability",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "CAP_MOVED_IN_LOOP"
+    },
+    {
+      "case": "loop_derives_outer_capability",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "CAP_MOVED_IN_LOOP"
+    },
+    {
+      "case": "return_inside_loop",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "RETURN_IN_LOOP"
+    },
+    {
+      "case": "use_after_branch_move",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "CAP_USE_AFTER_MOVE"
+    },
+    {
+      "case": "loop_bound_exceeds_limit",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "LIMIT_EXCEEDED"
+    },
+    {
+      "case": "nesting_exceeds_limit",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "LIMIT_EXCEEDED"
     }
   ],
   "fixtures": [
@@ -310,6 +400,31 @@
       "fixture": "derive_from_param_runtime_checked",
       "proto_bytes": 361,
       "proto_hash": "3e3847bc357b2db3eff36302afbbe9277e896a7ef056a3dbde22bc39476f32b7"
+    },
+    {
+      "fixture": "if_emit_selected",
+      "proto_bytes": 239,
+      "proto_hash": "16503172c1adf913ffe1e7a567ed918b770d5acae308bcedd6efbd9dac3dd97b"
+    },
+    {
+      "fixture": "if_join_moved_branch",
+      "proto_bytes": 212,
+      "proto_hash": "1a7018ecce354552fd5b4591f3fd26ce311386e295740565d10a5c954f9e05d4"
+    },
+    {
+      "fixture": "if_early_return",
+      "proto_bytes": 200,
+      "proto_hash": "fb9a88a646ffce6a10fca3216c621a77f185c6b847d0b0dd278338af03bdb3e4"
+    },
+    {
+      "fixture": "loop_emit_borrowed",
+      "proto_bytes": 199,
+      "proto_hash": "f78634eba39e7001d11387c566e31687f9b94cf1df4d33863fdfd46ea2f24f28"
+    },
+    {
+      "fixture": "loop_ref_per_iteration",
+      "proto_bytes": 196,
+      "proto_hash": "66d2a46e062a644821f9911cc5289b9e4dda5402dc1756463dfadab59e8f03d5"
     }
   ],
   "codec_checks": [
@@ -344,6 +459,14 @@
     {
       "check": "malformed_utf8",
       "code": "MALFORMED_UTF8"
+    },
+    {
+      "check": "loop_count_limit_exceeded",
+      "code": "LIMIT_EXCEEDED"
+    },
+    {
+      "check": "nesting_limit_exceeded",
+      "code": "LIMIT_EXCEEDED"
     }
   ]
 }

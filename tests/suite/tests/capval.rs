@@ -239,12 +239,12 @@ fn campaign_matches_committed_report() {
     assert_eq!(fresh.schema, REPORT_SCHEMA);
     assert_eq!(fresh.status, REPORT_STATUS);
     assert_eq!(fresh.draft, DRAFT_VERSION);
-    assert_eq!(fresh.total, 45);
-    assert_eq!(fresh.accepted, 6);
-    assert_eq!(fresh.rejected, 32);
-    assert_eq!(fresh.runtime_rejected, 7);
-    assert_eq!(fresh.codec_roundtrip, 6);
-    assert_eq!(fresh.codec_rejected, 8);
+    assert_eq!(fresh.total, 60);
+    assert_eq!(fresh.accepted, 11);
+    assert_eq!(fresh.rejected, 40);
+    assert_eq!(fresh.runtime_rejected, 9);
+    assert_eq!(fresh.codec_roundtrip, 11);
+    assert_eq!(fresh.codec_rejected, 10);
     let case = |name: &str| {
         fresh
             .cases
@@ -288,11 +288,57 @@ fn campaign_matches_committed_report() {
         "CAP_UNSUPPORTED_POLICY"
     );
     assert_eq!(case("call_not_forward").code, "CALL_NOT_FORWARD");
+    for name in [
+        "if_emit_selected",
+        "if_join_moved_branch",
+        "if_early_return",
+        "loop_emit_borrowed",
+        "loop_ref_per_iteration",
+    ] {
+        assert_eq!(case(name).outcome, "accept", "control-flow case {name}");
+    }
+    assert_eq!(
+        case("runtime_loop_root_quota_exhausted").code,
+        "CAPABILITY_DENIED"
+    );
+    assert_eq!(case("runtime_if_branch_expired").code, "CAPABILITY_EXPIRED");
+    assert_eq!(case("if_condition_not_bool").code, "CONDITION_TYPE");
+    assert_eq!(
+        case("branch_local_value_escapes").code,
+        "VALUE_OUT_OF_SCOPE"
+    );
+    assert_eq!(
+        case("loop_moves_outer_capability").code,
+        "CAP_MOVED_IN_LOOP"
+    );
+    assert_eq!(
+        case("loop_derives_outer_capability").code,
+        "CAP_MOVED_IN_LOOP"
+    );
+    assert_eq!(case("return_inside_loop").code, "RETURN_IN_LOOP");
+    assert_eq!(case("use_after_branch_move").code, "CAP_USE_AFTER_MOVE");
+    assert_eq!(case("loop_bound_exceeds_limit").code, "LIMIT_EXCEEDED");
+    assert_eq!(case("nesting_exceeds_limit").code, "LIMIT_EXCEEDED");
+
+    for check in &fresh.codec_checks {
+        if check.check == "loop_count_limit_exceeded" || check.check == "nesting_limit_exceeded" {
+            assert_eq!(check.code, "LIMIT_EXCEEDED", "codec check {}", check.check);
+        }
+    }
+    assert_eq!(
+        fresh
+            .codec_checks
+            .iter()
+            .filter(|check| check.code == "LIMIT_EXCEEDED")
+            .count(),
+        3,
+        "string, loop-count and nesting limit checks"
+    );
 
     for check in &fresh.codec_checks {
         assert_ne!(check.code, "UNEXPECTED_OK", "codec check {}", check.check);
     }
-    assert_eq!(fresh.fixtures.len(), 6);
+    assert_eq!(fresh.fixtures.len(), 11);
     for fixture in &fresh.fixtures {
         assert_eq!(fixture.proto_hash.len(), 64);
     }
@@ -633,5 +679,270 @@ fn codec_roundtrip_and_corruption() {
     assert_eq!(
         decode(&bad_effects).unwrap_err().code,
         "UNKNOWN_EFFECT_BITS"
+    );
+}
+
+fn cbool(dst: u32, flag: bool) -> Stmt {
+    Stmt::Const {
+        dst,
+        value: Constant::Bool(flag),
+    }
+}
+
+fn if_stmt(cond: u32, then_body: Vec<Stmt>, else_body: Vec<Stmt>) -> Stmt {
+    Stmt::If {
+        cond,
+        then_body,
+        else_body,
+    }
+}
+
+fn loop_stmt(count: u32, body: Vec<Stmt>) -> Stmt {
+    Stmt::Loop { count, body }
+}
+
+fn run_fn(body: Vec<Stmt>) -> Function {
+    Function {
+        name: "run".into(),
+        params: vec![Type::U64],
+        returns: vec![Type::Bytes],
+        effects: EffectSet::PURE,
+        body,
+    }
+}
+
+fn proto(grants: Vec<CapabilityGrant>, functions: Vec<Function>) -> PrototypeModule {
+    PrototypeModule {
+        grants,
+        declared_effects: EffectSet::PURE,
+        functions,
+    }
+}
+
+#[test]
+fn structured_control_flow_ownership_and_budget() {
+    let emit_policy = policy(&["OUTPUT_EMIT"]);
+    let empty_policy = policy(&[]);
+
+    // `if` executes only the selected branch and early `Return` diverges
+    // from the join: both branches returning ends the function, and one
+    // branch returning leaves the other path to continue.
+    let mut dispatch = proto(
+        Vec::new(),
+        vec![run_fn(vec![
+            cbool(1, false),
+            cbytes(2, b"then"),
+            cbytes(3, b"else"),
+            if_stmt(
+                1,
+                vec![Stmt::Return { values: vec![2] }],
+                vec![Stmt::Return { values: vec![3] }],
+            ),
+        ])],
+    );
+    assert!(verify(&dispatch, &empty_policy).is_empty());
+    let mut host = RecordingHost::new();
+    assert_eq!(
+        execute(&dispatch, &mut host, 0).expect("execute").returned,
+        b"else"
+    );
+    dispatch.functions[0].body[0] = cbool(1, true);
+    let mut host = RecordingHost::new();
+    assert_eq!(
+        execute(&dispatch, &mut host, 0).expect("execute").returned,
+        b"then"
+    );
+
+    let mut early = proto(
+        Vec::new(),
+        vec![run_fn(vec![
+            cbool(1, true),
+            cbytes(2, b"early"),
+            cbytes(3, b"late"),
+            if_stmt(1, vec![Stmt::Return { values: vec![2] }], vec![]),
+            Stmt::Return { values: vec![3] },
+        ])],
+    );
+    assert!(verify(&early, &empty_policy).is_empty());
+    let mut host = RecordingHost::new();
+    assert_eq!(
+        execute(&early, &mut host, 0).expect("execute").returned,
+        b"early"
+    );
+    early.functions[0].body[0] = cbool(1, false);
+    let mut host = RecordingHost::new();
+    assert_eq!(
+        execute(&early, &mut host, 0).expect("execute").returned,
+        b"late"
+    );
+
+    // Affine join: a capability dropped on one branch is consumed after the
+    // join, while borrowing it on the other branch keeps the path usable.
+    let joined = proto(
+        vec![emit_grant(0, 0, 0, "")],
+        vec![run_fn(vec![
+            Stmt::CapRef { dst: 1, grant: 0 },
+            cbool(2, false),
+            cbytes(3, b"x"),
+            if_stmt(
+                2,
+                vec![Stmt::Drop { value: 1 }],
+                vec![Stmt::CapCall {
+                    dst: 4,
+                    cap: 1,
+                    arg: 3,
+                }],
+            ),
+            cbytes(5, b"ok"),
+            Stmt::Return { values: vec![5] },
+        ])],
+    );
+    assert!(verify(&joined, &emit_policy).is_empty());
+    let mut host = RecordingHost::new();
+    let outcome = execute(&joined, &mut host, 0).expect("execute");
+    assert_eq!(outcome.emitted, vec![b"x".to_vec()]);
+    assert_eq!(host.calls().len(), 1);
+
+    let mut reused = joined.clone();
+    reused.functions[0].body.insert(
+        5,
+        Stmt::CapCall {
+            dst: 6,
+            cap: 1,
+            arg: 3,
+        },
+    );
+    reused.functions[0].body[6] = Stmt::Return { values: vec![6] };
+    assert_eq!(codes(&reused, &emit_policy), vec!["CAP_USE_AFTER_MOVE"]);
+
+    // Loops borrow entry capabilities and are charged to the lineage-root
+    // pool: five iterations over a quota-2 grant stop after two calls.
+    let borrowed = proto(
+        vec![emit_grant(2, 0, 0, "")],
+        vec![run_fn(vec![
+            Stmt::CapRef { dst: 1, grant: 0 },
+            cbytes(2, b"t"),
+            loop_stmt(
+                5,
+                vec![Stmt::CapCall {
+                    dst: 3,
+                    cap: 1,
+                    arg: 2,
+                }],
+            ),
+            cbytes(4, b"ok"),
+            Stmt::Return { values: vec![4] },
+        ])],
+    );
+    assert!(verify(&borrowed, &emit_policy).is_empty());
+    let mut host = RecordingHost::new();
+    assert_eq!(
+        execute(&borrowed, &mut host, 0)
+            .expect_err("quota is pooled")
+            .code,
+        "CAPABILITY_DENIED"
+    );
+    assert_eq!(host.calls().len(), 2);
+
+    // A fresh `cap.ref` each iteration shares the same root pool, so two
+    // iterations consume exactly a quota-2 grant.
+    let per_iteration = proto(
+        vec![emit_grant(2, 0, 0, "")],
+        vec![run_fn(vec![
+            cbytes(1, b"r"),
+            loop_stmt(
+                2,
+                vec![
+                    Stmt::CapRef { dst: 2, grant: 0 },
+                    Stmt::CapCall {
+                        dst: 3,
+                        cap: 2,
+                        arg: 1,
+                    },
+                ],
+            ),
+            cbytes(4, b"ok"),
+            Stmt::Return { values: vec![4] },
+        ])],
+    );
+    assert!(verify(&per_iteration, &emit_policy).is_empty());
+    let mut host = RecordingHost::new();
+    let outcome = execute(&per_iteration, &mut host, 0).expect("execute");
+    assert_eq!(outcome.emitted, vec![b"r".to_vec(), b"r".to_vec()]);
+    assert_eq!(host.calls().len(), 2);
+
+    // Loop verifier rejections: moving an entry capability, returning from
+    // inside a body, non-bool condition, escaping branch local, count limit.
+    let moved = proto(
+        vec![emit_grant(0, 0, 0, "")],
+        vec![run_fn(vec![
+            Stmt::CapRef { dst: 1, grant: 0 },
+            loop_stmt(1, vec![Stmt::Drop { value: 1 }]),
+            cbytes(2, b"ok"),
+            Stmt::Return { values: vec![2] },
+        ])],
+    );
+    assert_eq!(codes(&moved, &emit_policy), vec!["CAP_MOVED_IN_LOOP"]);
+
+    let returned = proto(
+        Vec::new(),
+        vec![run_fn(vec![
+            loop_stmt(1, vec![cbytes(1, b"x"), Stmt::Return { values: vec![1] }]),
+            cbytes(2, b"ok"),
+            Stmt::Return { values: vec![2] },
+        ])],
+    );
+    assert_eq!(codes(&returned, &empty_policy), vec!["RETURN_IN_LOOP"]);
+
+    let bad_cond = proto(
+        Vec::new(),
+        vec![run_fn(vec![
+            Stmt::Const {
+                dst: 1,
+                value: Constant::U64(1),
+            },
+            cbytes(2, b"a"),
+            if_stmt(1, vec![], vec![]),
+            Stmt::Return { values: vec![2] },
+        ])],
+    );
+    assert_eq!(codes(&bad_cond, &empty_policy), vec!["CONDITION_TYPE"]);
+
+    let escaped = proto(
+        Vec::new(),
+        vec![run_fn(vec![
+            cbytes(1, b"a"),
+            cbool(2, true),
+            if_stmt(2, vec![cbytes(3, b"b")], vec![]),
+            Stmt::Return { values: vec![3] },
+        ])],
+    );
+    assert_eq!(codes(&escaped, &empty_policy), vec!["VALUE_OUT_OF_SCOPE"]);
+
+    let too_many = proto(
+        Vec::new(),
+        vec![run_fn(vec![
+            loop_stmt(1025, vec![]),
+            cbytes(1, b"ok"),
+            Stmt::Return { values: vec![1] },
+        ])],
+    );
+    assert_eq!(codes(&too_many, &empty_policy), vec!["LIMIT_EXCEEDED"]);
+
+    // Nested bounded loops multiply; the interpreter's step budget stops
+    // the run fail-closed even though verification accepted the module.
+    let budget = proto(
+        Vec::new(),
+        vec![run_fn(vec![
+            loop_stmt(1024, vec![loop_stmt(1024, vec![cbytes(1, b"x")])]),
+            cbytes(2, b"ok"),
+            Stmt::Return { values: vec![2] },
+        ])],
+    );
+    assert!(verify(&budget, &empty_policy).is_empty());
+    let mut host = RecordingHost::new();
+    assert_eq!(
+        execute(&budget, &mut host, 0).expect_err("budget").code,
+        "STEP_LIMIT"
     );
 }

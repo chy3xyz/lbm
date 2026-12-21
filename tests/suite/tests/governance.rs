@@ -941,6 +941,11 @@ fn capability_values_draft_is_recorded() {
         "CAP_DERIVE_WIDENS",
         "CAP_EFFECT_BOUND",
         "CALL_NOT_FORWARD",
+        "CONDITION_TYPE",
+        "VALUE_OUT_OF_SCOPE",
+        "CAP_MOVED_IN_LOOP",
+        "RETURN_IN_LOOP",
+        "STEP_LIMIT",
     ] {
         assert!(
             codes.contains(needle),
@@ -948,21 +953,41 @@ fn capability_values_draft_is_recorded() {
         );
     }
     let verify = read("crates/lbm-capval/src/verify.rs");
-    for needle in ["fn check_derive", "fn check_call", "fn argument_fits"] {
+    for needle in [
+        "fn check_derive",
+        "fn check_call",
+        "fn argument_fits",
+        "fn check_if",
+        "fn check_loop",
+        "fn move_cap",
+    ] {
         assert!(
             verify.contains(needle),
             "lbm-capval/src/verify.rs must cover {needle:?}"
         );
     }
     let eval = read("crates/lbm-capval/src/eval.rs");
-    for needle in ["fn charge", "root_grant", "CAPABILITY_EXPIRED"] {
+    for needle in [
+        "fn charge",
+        "root_grant",
+        "CAPABILITY_EXPIRED",
+        "fn exec_block",
+        "STEP_LIMIT",
+    ] {
         assert!(
             eval.contains(needle),
             "lbm-capval/src/eval.rs must cover {needle:?}"
         );
     }
     let codec = read("crates/lbm-capval/src/codec.rs");
-    for needle in ["LBM02PRT", "fn encode_header", "UNKNOWN_EFFECT_BITS"] {
+    for needle in [
+        "LBM02PRT",
+        "fn encode_header",
+        "UNKNOWN_EFFECT_BITS",
+        "STMT_IF",
+        "STMT_LOOP",
+        "fn stmts",
+    ] {
         assert!(
             codec.contains(needle),
             "lbm-capval/src/codec.rs must cover {needle:?}"
@@ -976,12 +1001,16 @@ fn capability_values_draft_is_recorded() {
         "\"schema\": \"lbm-capval-report/1\"",
         "\"status\": \"prototype-non-normative\"",
         "\"draft\": \"0.2.0-draft\"",
-        "\"total\": 45",
-        "\"accepted\": 6",
-        "\"rejected\": 32",
-        "\"runtime_rejected\": 7",
+        "\"total\": 60",
+        "\"accepted\": 11",
+        "\"rejected\": 40",
+        "\"runtime_rejected\": 9",
         "\"case\": \"runtime_derive_widening_via_param\"",
         "\"case\": \"derive_without_delegation_bit\"",
+        "\"case\": \"runtime_loop_root_quota_exhausted\"",
+        "\"case\": \"loop_moves_outer_capability\"",
+        "\"case\": \"if_condition_not_bool\"",
+        "\"check\": \"nesting_limit_exceeded\"",
         "\"proto_hash\"",
     ] {
         assert!(
@@ -997,6 +1026,12 @@ fn capability_values_draft_is_recorded() {
         "cap<E>",
         "DELEGATION_ALLOWED",
         "CAP_DERIVE_WIDENS",
+        "Loop invariance",
+        "CAP_MOVED_IN_LOOP",
+        "RETURN_IN_LOOP",
+        "VALUE_OUT_OF_SCOPE",
+        "STEP_LIMIT",
+        "60-case report",
         "Open questions for a real 0.2",
         "lbm-capval -- --root . campaign --check",
     ] {

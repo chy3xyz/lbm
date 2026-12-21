@@ -42,8 +42,17 @@ pub const MAX_GRANTS: usize = 64;
 /// Largest number of functions in a prototype module.
 pub const MAX_FUNCTIONS: usize = 64;
 
-/// Largest number of statements in one function body.
+/// Largest number of statements in one block (function body or nested block).
 pub const MAX_STMTS: usize = 256;
+
+/// Largest nesting depth of `if`/`loop` blocks.
+pub const MAX_BLOCK_DEPTH: usize = 8;
+
+/// Largest iteration count of a single `loop` statement.
+pub const MAX_LOOP_ITERATIONS: u32 = 1024;
+
+/// Largest number of statements the interpreter executes in one run.
+pub const MAX_STEPS: u64 = 100_000;
 
 /// Largest number of values defined in one function.
 pub const MAX_VALUES: usize = 256;

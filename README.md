@@ -4,7 +4,7 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Rust 1.85+](https://img.shields.io/badge/rustc-1.85%2B-orange.svg)](https://www.rust-lang.org/)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
-[![Tests](https://img.shields.io/badge/tests-315%20passing-success)](#testing)
+[![Tests](https://img.shields.io/badge/tests-326%20passing-success)](#testing)
 
 ![LBM 30-second demo: build, verify, run and prove an arithmetic module](docs/assets/demo.gif)
 
@@ -41,9 +41,9 @@ ship AI-produced programs inside a real trust boundary.
   anchored in the trust store, delegatee key pinned per hop) let a principal
   hand a narrower grant to agents without changing the module format (ADR-029).
 * 🧬 **0.2 draft prototype** — `lbm-capval` explores first-class, affine
-  capability values (`cap<E>`) passed across functions, with static
-  derivation and fail-closed runtime fallback; non-normative, 0.1 unchanged
-  (ADR-030).
+  capability values (`cap<E>`) passed across functions and structured
+  `if`/bounded-loop control flow, with static derivation and fail-closed
+  runtime fallback; non-normative, 0.1 unchanged (ADR-030).
 * 🔒 **Verify before you run** — only `VerifiedModule` values are executable;
   the runtime re-hashes bytes and re-checks the policy on every execution.
 * 🎯 **Capability-based security** — deny-all by default; grants carry scope,
@@ -292,7 +292,7 @@ separate cargo-fuzz crate under `fuzz/` (excluded from the workspace).
 | `lbm-compat` | P2-6 forward-compatibility tooling: unknown section/TLV classification, feature negotiation and migration checks without a 0.1 format change (`docs/guide/COMPAT.md`, ADR-027) |
 | `lbm-vectors` | P2-5 golden conformance vectors: generates, drift-checks and replays `tests/vectors/vectors.json` (parse/plan/verify/execute) for third-party implementations (`docs/guide/GOLDEN-VECTORS.md`, ADR-028) |
 | `lbm-delegation` | P2-4 capability delegation chains: signed, attenuating host-side tokens with `TrustStore`-anchored roots, per-hop delegatee key pinning, `DELEGATION_ALLOWED` policy bit, revocation/window/binding checks, CLI and a 22-case campaign (`docs/guide/DELEGATION.md`, ADR-029) |
-| `lbm-capval` | non-normative 0.2 draft prototype: `cap<E>` capability values, affine ownership, static derivation with runtime fallback, root-pooled quotas, prototype encoding and a 45-case campaign (`docs/specification/CAP-VALUES-0.2-DRAFT.md`, ADR-030) |
+| `lbm-capval` | non-normative 0.2 draft prototype: `cap<E>` capability values, affine ownership, `if`/bounded-loop control flow, static derivation with runtime fallback, root-pooled quotas, prototype encoding and a 60-case campaign (`docs/specification/CAP-VALUES-0.2-DRAFT.md`, ADR-030) |
 | `lbm-fuzz` | deterministic fuzzing library + `lbm-fuzz` binary for module, capsule and registry byte boundaries, plus the `fuzz_*` entry points and corpus generator used by the cargo-fuzz targets in `fuzz/` |
 | `lbm-sdk` | facade re-exports (including SCP, `SignedPolicy`, registry, proof/certificates, verification cache, execution events and WASM types) and convenience helpers |
 | `lbm-bench` | dependency-free release-mode timing harness (`lbm-bench` binary): 12 metrics, `--json`, baseline comparison/update, `--min-ms` (see `docs/operations/PERFORMANCE.md`) |
@@ -631,7 +631,7 @@ pure-Rust structural checks.
 
 ## Testing
 
-`cargo test --workspace` runs 325 tests: crate unit/integration tests (including
+`cargo test --workspace` runs 326 tests: crate unit/integration tests (including
 15 MCP protocol/round-trip tests) plus thirty-four integration suites in
 `tests/suite/tests/`:
 
@@ -683,7 +683,7 @@ pure-Rust structural checks.
 * `compat.rs` — P2-6 unknown-tag classification, negotiation and framing rejection
 * `vectors.rs` — golden vectors drift, replay, tamper rejection and digest stability
 * `delegation.rs` — P2-4 delegation chains: campaign report, attenuation, policy bits, trust anchoring, revocation/windows and module binding
-* `capval.rs` — 0.2 draft prototype: campaign snapshot, affine ownership/escapes, effect bounds, static/runtime derivation rules, lifecycle/quotas and prototype codec
+* `capval.rs` — 0.2 draft prototype: campaign snapshot, affine ownership/escapes, effect bounds, static/runtime derivation rules, lifecycle/quotas, control-flow ownership/step budget and prototype codec
 
 Crate-level suites: `lbm-proof` (9 tests: static proofs, bounded proofs,
 counterexamples, record forgery, SMT script obligations, certificates and

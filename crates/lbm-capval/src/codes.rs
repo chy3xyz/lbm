@@ -69,6 +69,17 @@ pub const RETURN_TYPE_MISMATCH: &str = "RETURN_TYPE_MISMATCH";
 pub const MISSING_RETURN: &str = "MISSING_RETURN";
 /// Diagnosed when statements follow a `Return`.
 pub const STATEMENT_AFTER_RETURN: &str = "STATEMENT_AFTER_RETURN";
+/// Diagnosed when an `if` condition is not a bool value.
+pub const CONDITION_TYPE: &str = "CONDITION_TYPE";
+/// Diagnosed when a value defined inside a branch or loop body is used after
+/// that block ends.
+pub const VALUE_OUT_OF_SCOPE: &str = "VALUE_OUT_OF_SCOPE";
+/// Diagnosed when a capability that was live on loop entry is moved inside
+/// the loop body; loop-invariant capabilities may only be borrowed there.
+pub const CAP_MOVED_IN_LOOP: &str = "CAP_MOVED_IN_LOOP";
+/// Diagnosed when a `Return` appears inside a loop body; a loop must complete
+/// its static iteration count.
+pub const RETURN_IN_LOOP: &str = "RETURN_IN_LOOP";
 
 /// Runtime status: a timed grant reached expiry or the host has no clock.
 pub const CAPABILITY_EXPIRED: &str = "CAPABILITY_EXPIRED";
@@ -82,6 +93,8 @@ pub const HOST_ERROR: &str = "HOST_ERROR";
 pub const CALL_DEPTH: &str = "CALL_DEPTH";
 /// Runtime status: interpreter state violated a verified invariant.
 pub const INVALID_RUNTIME_STATE: &str = "INVALID_RUNTIME_STATE";
+/// Runtime status: the interpreter exhausted its step budget (`MAX_STEPS`).
+pub const STEP_LIMIT: &str = "STEP_LIMIT";
 /// Report code for a case that completed successfully.
 pub const OK: &str = "OK";
 

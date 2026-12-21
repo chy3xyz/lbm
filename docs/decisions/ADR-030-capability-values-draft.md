@@ -19,7 +19,8 @@ Before scheduling a format revision, the open question was whether
 capability values can be added without losing the static guarantees that make
 0.1 attractive. This ADR records an executable answer: `lbm-capval`, a
 non-normative prototype crate (prototype IR, verifier, interpreter,
-prototype encoding, 45-case campaign). It does not change the 0.1 module
+prototype encoding including structured control flow, 60-case campaign). It
+does not change the 0.1 module
 format, verifier, runtime, pinned hashes, golden vectors or compat tooling.
 
 ## Decision
@@ -29,10 +30,11 @@ format, verifier, runtime, pinned hashes, golden vectors or compat tooling.
    it is accepted by the 0.1 parser; its diagnostics and hash are
    prototype-local and carry no compatibility promise.
 2. The prototype explores only **in-module, static capability values**:
-   typed `cap<E>` values, affine ownership, compile-time derivation where the
-   parent grant is statically known, and fail-closed runtime checks where it
-   is not. Runtime-created/forwarded delegation tokens in the module, module
-   linking and cross-module capability passing remain out of scope.
+   typed `cap<E>` values, affine ownership across structured control flow,
+   compile-time derivation where the parent grant is statically known, and
+   fail-closed runtime checks where it is not. Runtime-created/forwarded
+   delegation tokens in the module, module linking and cross-module
+   capability passing remain out of scope.
 3. Promote only with demand evidence, a full 0.2 spec, regenerated fixtures
    and vectors, and the same security gates required today (external review
    ADR-020, 72-hour fuzz ADR-023, release gate). This ADR is not a commitment
@@ -41,23 +43,31 @@ format, verifier, runtime, pinned hashes, golden vectors or compat tooling.
 ## What the prototype contains
 
 * `ir`: prototype module with grant table, effect-bounded function signatures
-  and straight-line bodies (parameters occupy ids `0..params.len()`; calls
-  only target later function indices, so there is no recursion).
+  and structured bodies (`if`/`else`, bounded `loop`; parameters occupy ids
+  `0..params.len()`; calls only target later function indices, so there is
+  no recursion).
 * `verify`: policy coverage of every grant, unknown delegation-policy bits,
   entry boundary (`CAP_ESCAPES_MODULE`), affine ownership (`CAP_USE_AFTER_MOVE`,
   `NOT_A_CAPABILITY`), `cap<E>` bound compatibility at arguments, returns and
-  `CAP.CALL`, function/caller effect containment, call arity/type rules, and
+  `CAP.CALL`, function/caller effect containment, call arity/type rules,
   static derivation checks (`CAP_DERIVE_REQUIRES_DELEGATION`,
-  `CAP_DERIVE_WIDENS`, `CAP_EFFECT_BOUND`).
+  `CAP_DERIVE_WIDENS`, `CAP_EFFECT_BOUND`), and control-flow ownership:
+  lexical block scopes (`VALUE_OUT_OF_SCOPE`), affine branch joins,
+  divergent `Return` branches, capability-invariant loops
+  (`CAP_MOVED_IN_LOOP`), no `Return` in loops (`RETURN_IN_LOOP`), bool
+  conditions (`CONDITION_TYPE`) and depth/iteration limits.
 * `eval`: borrow-on-call, move-on-pass/derive/return/drop; lineage-root quota
   pools; leaf-grant quota; expiry/revocation re-checked before every host call
   through `now`/`is_revoked` (no clock fails closed); derivation re-checks
-  concrete parent/child grants at run time.
+  concrete parent/child grants at run time; recursive block execution with a
+  global 100000-step budget (`STEP_LIMIT`).
 * `codec`: deterministic prototype encoding (16-byte header, LE fields,
   length-prefixed UTF-8, type/statement tags, limits, trailing-byte rejection)
-  and SHA-256 `proto_hash` over those bytes.
-* `campaign`: 45 module cases (6 accepted, 7 runtime-rejected, 32
-  verify-rejected), 6 pinned accepted fixtures, 8 corrupted-encoding checks,
+  and SHA-256 `proto_hash` over those bytes; statement tags `7`/`8` encode
+  `if` and `loop` blocks, and decoding enforces the nesting-depth, statement
+  and loop-count limits.
+* `campaign`: 60 module cases (11 accepted, 9 runtime-rejected, 40
+  verify-rejected), 11 pinned accepted fixtures, 10 corrupted-encoding checks,
   committed at `tests/capval/report.json`.
 
 ## Findings
@@ -99,10 +109,18 @@ format, verifier, runtime, pinned hashes, golden vectors or compat tooling.
 5. **The entry boundary stays closed.** Capability values never appear in
    entry parameters or returns (`CAP_ESCAPES_MODULE`); they exist only
    between internal functions and the host boundary.
-6. **Control flow is the real remaining language work.** Straight-line bodies
-   avoid the question of capability ownership across branches, merges and
-   loop back-edges. A production 0.2 needs explicit rules (phi/borrow rules
-   or a region discipline); this prototype does not claim them.
+6. **Control flow needs explicit, conservative rules.** The prototype now
+   includes structured `if`/`else` and bounded `loop` blocks. The rules that
+   kept the ownership check manageable are: lexical block scopes; an affine
+   branch join where a capability moved on either continuing branch is
+   consumed after the join (a `Return`-ing branch diverges and is excluded);
+   and capability-invariant loops, where entry capabilities may only be
+   borrowed inside the body (`CAP_MOVED_IN_LOOP`) and `Return` is rejected
+   (`RETURN_IN_LOOP`). Nested loop bounds are charged against a 100000-step
+   interpreter budget (`STEP_LIMIT`). This is sound but deliberately
+   restrictive: there are no phi/result values, no loop-carried capabilities,
+   no early exit from loops and no `while` loops. Whether 0.2 should keep
+   these restrictions or adopt a region/borrow discipline is still open.
 7. **The format delta is additive in shape but breaking in identity.** The
    prototype encoding adds a `cap<E>` type tag and new statements under a new
    magic/version/ABI; a real 0.2 would be a new format version. Any such
@@ -132,8 +150,9 @@ format, verifier, runtime, pinned hashes, golden vectors or compat tooling.
 The repository gains a runnable prototype, a committed evidence report and a
 draft specification chapter, without touching the 0.1 trust boundary. Users
 who see `lbm-capval` must treat it as a draft experiment. Promotion requires:
-a complete 0.2 specification (control flow, memory/bytes interop, ownership
-transfer across calls, error semantics), demand evidence from real programs,
+a complete 0.2 specification (richer control flow, memory/bytes interop,
+ownership transfer across calls, error semantics), demand evidence from real
+programs,
 a new format version with migration, regenerated fixtures/vectors and the
 existing security gates. Until then, the production-relevant capability story
 remains 0.1 static grants plus host-side delegation (ADR-029).

@@ -13,6 +13,10 @@
 //! * Derivation checks the concrete parent and child grants at run time, which
 //!   is what keeps attenuation sound when the verifier only saw an effect bound
 //!   through a parameter or call result.
+//! * Structured control flow executes blocks recursively and charges a global
+//!   step budget (`MAX_STEPS`); `if` selects one branch, `loop` executes its
+//!   body the static number of times (at most `MAX_LOOP_ITERATIONS`), and a
+//!   `Return` reached inside a loop body is defensively rejected.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -23,7 +27,7 @@ use lbm_ir::CapabilityGrant;
 
 use crate::codes::*;
 use crate::ir::{Constant, PrototypeModule, Stmt, ValueId};
-use crate::{DELEGATION_ALLOWED, MAX_STMTS};
+use crate::{DELEGATION_ALLOWED, MAX_BLOCK_DEPTH, MAX_LOOP_ITERATIONS, MAX_STEPS, MAX_STMTS};
 
 /// Maximum interpreter call depth (the verifier already forbids recursion).
 pub const MAX_CALL_DEPTH: u32 = 8;
@@ -176,6 +180,7 @@ pub fn execute<H: ProtoHost>(
         root_used: BTreeMap::new(),
         emitted: Vec::new(),
         depth: 0,
+        steps_left: MAX_STEPS,
     };
     let returned = interpreter.call_function(0, vec![RtValue::U64(input)])?;
     if returned.len() != 1 {
@@ -246,6 +251,7 @@ struct Interpreter<'a, H: ProtoHost> {
     root_used: BTreeMap<u32, u64>,
     emitted: Vec<Vec<u8>>,
     depth: u32,
+    steps_left: u64,
 }
 
 impl<H: ProtoHost> Interpreter<'_, H> {
@@ -295,20 +301,100 @@ impl<H: ProtoHost> Interpreter<'_, H> {
         for (index, value) in args.into_iter().enumerate() {
             env.insert(index as ValueId, value);
         }
-        for stmt in &function.body {
-            if let Stmt::Return { values } = stmt {
-                let mut returned = Vec::with_capacity(values.len());
-                for value in values {
-                    returned.push(take_value(&mut env, *value)?);
-                }
-                return Ok(returned);
-            }
-            self.step(stmt, &mut env)?;
+        match self.exec_block(&function.body, &mut env, 0)? {
+            Some(returned) => Ok(returned),
+            None => Err(RunError::new(
+                INVALID_RUNTIME_STATE,
+                format!("function {} ended without Return", function.name),
+            )),
         }
-        Err(RunError::new(
-            INVALID_RUNTIME_STATE,
-            format!("function {} ended without Return", function.name),
-        ))
+    }
+
+    fn tick(&mut self) -> Result<(), RunError> {
+        if self.steps_left == 0 {
+            return Err(RunError::new(
+                STEP_LIMIT,
+                format!("interpreter exceeded the step budget of {MAX_STEPS} statements"),
+            ));
+        }
+        self.steps_left -= 1;
+        Ok(())
+    }
+
+    /// Execute a structured block; `Some(values)` means a `Return` ended the
+    /// function along this path.
+    fn exec_block(
+        &mut self,
+        stmts: &[Stmt],
+        env: &mut Env,
+        depth: usize,
+    ) -> Result<Option<Vec<RtValue>>, RunError> {
+        if depth > MAX_BLOCK_DEPTH {
+            return Err(RunError::new(
+                INVALID_RUNTIME_STATE,
+                format!("block nesting exceeds the prototype limit {MAX_BLOCK_DEPTH}"),
+            ));
+        }
+        for stmt in stmts {
+            self.tick()?;
+            match stmt {
+                Stmt::Return { values } => {
+                    let mut returned = Vec::with_capacity(values.len());
+                    for value in values {
+                        returned.push(take_value(env, *value)?);
+                    }
+                    return Ok(Some(returned));
+                }
+                Stmt::If {
+                    cond,
+                    then_body,
+                    else_body,
+                } => {
+                    let taken = match env.get(cond) {
+                        Some(RtValue::Bool(flag)) => *flag,
+                        Some(other) => {
+                            return Err(RunError::new(
+                                INVALID_RUNTIME_STATE,
+                                format!(
+                                    "if condition v{cond} has runtime type {}",
+                                    other.describe()
+                                ),
+                            ));
+                        }
+                        None => {
+                            return Err(RunError::new(
+                                CAP_USE_AFTER_MOVE,
+                                format!("if condition v{cond} is undefined or was moved"),
+                            ));
+                        }
+                    };
+                    let branch = if taken { then_body } else { else_body };
+                    if let Some(values) = self.exec_block(branch, env, depth + 1)? {
+                        return Ok(Some(values));
+                    }
+                }
+                Stmt::Loop { count, body } => {
+                    if *count > MAX_LOOP_ITERATIONS {
+                        return Err(RunError::new(
+                            LIMIT_EXCEEDED,
+                            format!(
+                                "loop count {count} exceeds the prototype limit {MAX_LOOP_ITERATIONS}"
+                            ),
+                        ));
+                    }
+                    for _ in 0..*count {
+                        if self.exec_block(body, env, depth + 1)?.is_some() {
+                            return Err(RunError::new(
+                                RETURN_IN_LOOP,
+                                "Return executed inside a loop body",
+                            ));
+                        }
+                    }
+                }
+                other => self.step(other, env)?,
+            }
+        }
+        Ok(None)
     }
 
     fn step(&mut self, stmt: &Stmt, env: &mut Env) -> Result<(), RunError> {
@@ -465,10 +551,17 @@ impl<H: ProtoHost> Interpreter<'_, H> {
                 let _ = remove_cap(env, *value)?;
             }
             Stmt::Return { .. } => {
-                // Handled by `run_body`; a Return here would be unreachable.
+                // Handled by `exec_block`; a Return here would be unreachable.
                 return Err(RunError::new(
                     INVALID_RUNTIME_STATE,
                     "Return reached statement dispatch",
+                ));
+            }
+            Stmt::If { .. } | Stmt::Loop { .. } => {
+                // Handled by `exec_block`; control flow never reaches leaf dispatch.
+                return Err(RunError::new(
+                    INVALID_RUNTIME_STATE,
+                    "control-flow statement reached statement dispatch",
                 ));
             }
         }
