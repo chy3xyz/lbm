@@ -4,7 +4,7 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Rust 1.85+](https://img.shields.io/badge/rustc-1.85%2B-orange.svg)](https://www.rust-lang.org/)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
-[![Tests](https://img.shields.io/badge/tests-326%20passing-success)](#testing)
+[![Tests](https://img.shields.io/badge/tests-333%20passing-success)](#testing)
 
 ![LBM 30-second demo: build, verify, run and prove an arithmetic module](docs/assets/demo.gif)
 
@@ -41,9 +41,11 @@ ship AI-produced programs inside a real trust boundary.
   anchored in the trust store, delegatee key pinned per hop) let a principal
   hand a narrower grant to agents without changing the module format (ADR-029).
 * 🧬 **0.2 draft prototype** — `lbm-capval` explores first-class, affine
-  capability values (`cap<E>`) passed across functions and structured
-  `if`/bounded-loop control flow, with static derivation and fail-closed
-  runtime fallback; non-normative, 0.1 unchanged (ADR-030).
+  capability values (`cap<E>`) passed across functions and hash-pinned module
+  boundaries: structured `if`/bounded-loop control flow, a component linker
+  (imports/exports, transitive verification, shared lineage-root quotas) and
+  static derivation with fail-closed runtime fallback; non-normative, 0.1
+  unchanged (ADR-030).
 * 🔒 **Verify before you run** — only `VerifiedModule` values are executable;
   the runtime re-hashes bytes and re-checks the policy on every execution.
 * 🎯 **Capability-based security** — deny-all by default; grants carry scope,
@@ -55,7 +57,7 @@ ship AI-produced programs inside a real trust boundary.
   permission.
 * 🤖 **Agent-ready** — an MCP server exposes `build/verify/run/prove` to AI
   agents over stdio (ADR-026).
-* 🧪 **Batteries included** — 315 tests, five cargo-fuzz targets, CI on
+* 🧪 **Batteries included** — 333 tests, five cargo-fuzz targets, CI on
   Linux/macOS/Windows × stable/1.85, audit/deny/SBOM gates.
 * ⚡ **Cheap to verify** — parse, verify and execute a module in single-digit
   µs; see the [honest performance vs productivity comparison](docs/guide/performance-productivity.md).
@@ -292,7 +294,7 @@ separate cargo-fuzz crate under `fuzz/` (excluded from the workspace).
 | `lbm-compat` | P2-6 forward-compatibility tooling: unknown section/TLV classification, feature negotiation and migration checks without a 0.1 format change (`docs/guide/COMPAT.md`, ADR-027) |
 | `lbm-vectors` | P2-5 golden conformance vectors: generates, drift-checks and replays `tests/vectors/vectors.json` (parse/plan/verify/execute) for third-party implementations (`docs/guide/GOLDEN-VECTORS.md`, ADR-028) |
 | `lbm-delegation` | P2-4 capability delegation chains: signed, attenuating host-side tokens with `TrustStore`-anchored roots, per-hop delegatee key pinning, `DELEGATION_ALLOWED` policy bit, revocation/window/binding checks, CLI and a 22-case campaign (`docs/guide/DELEGATION.md`, ADR-029) |
-| `lbm-capval` | non-normative 0.2 draft prototype: `cap<E>` capability values, affine ownership, `if`/bounded-loop control flow, static derivation with runtime fallback, root-pooled quotas, prototype encoding and a 60-case campaign (`docs/specification/CAP-VALUES-0.2-DRAFT.md`, ADR-030) |
+| `lbm-capval` | non-normative 0.2 draft prototype: `cap<E>` capability values, affine ownership, `if`/bounded-loop control flow, hash-pinned cross-module components (imports/exports, transitive linking, shared lineage-root pools), static derivation with runtime fallback, prototype encodings (`LBM02PRT` modules, `LBM02LNK` components) and 60-case module plus 21-case component campaigns (`docs/specification/CAP-VALUES-0.2-DRAFT.md`, ADR-030) |
 | `lbm-fuzz` | deterministic fuzzing library + `lbm-fuzz` binary for module, capsule and registry byte boundaries, plus the `fuzz_*` entry points and corpus generator used by the cargo-fuzz targets in `fuzz/` |
 | `lbm-sdk` | facade re-exports (including SCP, `SignedPolicy`, registry, proof/certificates, verification cache, execution events and WASM types) and convenience helpers |
 | `lbm-bench` | dependency-free release-mode timing harness (`lbm-bench` binary): 12 metrics, `--json`, baseline comparison/update, `--min-ms` (see `docs/operations/PERFORMANCE.md`) |
@@ -551,7 +553,7 @@ dependency to `lbm-verifier`, `lbm-ir` or `lbm-interpreter`.
 | `docs/specification/WASM-0.1.md` | supported fragment, exports, trap global, control-flow encoding, tests |
 | `docs/specification/FUZZ-0.1.md` | deterministic campaign, generator, invariants, CLI, limits |
 | `docs/specification/DIAGNOSTICS-0.1.md` | reference table of every `DiagCode` and its meaning |
-| `docs/specification/CAP-VALUES-0.2-DRAFT.md` | non-normative 0.2 draft: prototype capability-value rules, diagnostics, encoding and open questions |
+| `docs/specification/CAP-VALUES-0.2-DRAFT.md` | non-normative 0.2 draft: prototype capability-value rules, structured control flow, cross-module components, diagnostics, encodings and open questions |
 | `docs/architecture/system-architecture.md` | layers, data flow, trust-boundary objects |
 | `docs/architecture/trust-model.md` | parties, threats, TCB, out-of-scope |
 | `docs/architecture/execution-model.md` | lifecycle, semantics, budgets, traps, evidence |
@@ -583,7 +585,7 @@ dependency to `lbm-verifier`, `lbm-ir` or `lbm-interpreter`.
 | `docs/decisions/ADR-027-compat-tooling.md` | P2-6 read-only forward-compatibility analysis without a 0.1 format change |
 | `docs/decisions/ADR-028-golden-vectors.md` | P2-5 in-repository golden conformance vectors, drift and replay |
 | `docs/decisions/ADR-029-capability-delegation.md` | P2-4 additive host-side signed, attenuating delegation chains |
-| `docs/decisions/ADR-030-capability-values-draft.md` | proposed 0.2 draft prototype for capability values (non-normative, 0.1 unchanged) |
+| `docs/decisions/ADR-030-capability-values-draft.md` | proposed 0.2 draft prototype for capability values and hash-pinned components (non-normative, 0.1 unchanged) |
 | `docs/operations/KEY-MANAGEMENT.md` | trust-store rotation/overlap, revocation and host signing key procedure |
 
 ## Examples and checks
@@ -631,8 +633,8 @@ pure-Rust structural checks.
 
 ## Testing
 
-`cargo test --workspace` runs 326 tests: crate unit/integration tests (including
-15 MCP protocol/round-trip tests) plus thirty-four integration suites in
+`cargo test --workspace` runs 333 tests: crate unit/integration tests (including
+15 MCP protocol/round-trip tests) plus thirty-five integration suites in
 `tests/suite/tests/`:
 
 * `binary.rs` — framing, bounds, ordering, overlap, per-section hashes, TLV rules
@@ -684,6 +686,7 @@ pure-Rust structural checks.
 * `vectors.rs` — golden vectors drift, replay, tamper rejection and digest stability
 * `delegation.rs` — P2-4 delegation chains: campaign report, attenuation, policy bits, trust anchoring, revocation/windows and module binding
 * `capval.rs` — 0.2 draft prototype: campaign snapshot, affine ownership/escapes, effect bounds, static/runtime derivation rules, lifecycle/quotas, control-flow ownership/step budget and prototype codec
+* `capval_component.rs` — 0.2 draft prototype: component campaign snapshot, hash-pinned imports/exports, cross-module capability flow and shared root pools, link/verify/runtime rejection paths and component codec
 
 Crate-level suites: `lbm-proof` (9 tests: static proofs, bounded proofs,
 counterexamples, record forgery, SMT script obligations, certificates and
@@ -749,7 +752,8 @@ multi-tenant single-node registry service (ADR-024) and
 protocol with signed attenuating chains (ADR-029). P2-7 (MCP, ADR-026),
 P2-5 golden vectors (ADR-028), P2-6 analysis tooling (ADR-027) and the
 non-normative 0.2 capability-values prototype `lbm-capval` (ADR-030, proposed;
-no 0.1 format change) are also delivered; language bindings (P2-3), external
+no 0.1 format change, including a hash-pinned cross-module component
+prototype) are also delivered; language bindings (P2-3), external
 standardisation and a P2-6 format revision remain deferred by ADR-022. The
 workspace is therefore pilot-ready under written waivers, not unconditionally
 production-ready.

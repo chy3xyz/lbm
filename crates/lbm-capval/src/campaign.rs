@@ -17,7 +17,10 @@ use crate::codes::*;
 use crate::eval::{RecordingHost, execute};
 use crate::ir::{Constant, Function, PrototypeModule, Stmt, Type, ValueId};
 use crate::verify::{Policy, verify};
-use crate::{DELEGATION_ALLOWED, DRAFT_VERSION, MAX_BLOCK_DEPTH, MAX_LOOP_ITERATIONS, MAX_STRING};
+use crate::{
+    DELEGATION_ALLOWED, DRAFT_VERSION, MAX_BLOCK_DEPTH, MAX_IMPORTS, MAX_LOOP_ITERATIONS,
+    MAX_STRING,
+};
 
 /// Schema identifier of the committed campaign report.
 pub const REPORT_SCHEMA: &str = "lbm-capval-report/1";
@@ -265,6 +268,8 @@ fn module(
         grants,
         declared_effects,
         functions,
+        imports: Vec::new(),
+        exports: Vec::new(),
     }
 }
 
@@ -1137,9 +1142,14 @@ fn push_codec_check(checks: &mut Vec<CodecCheck>, name: &str, bytes: &[u8]) {
     });
 }
 
+/// Header + declared effects + empty grant, import and export tables, so
+/// crafted checks can append a function table or malformed field directly.
 fn raw_prefix(declared_effects: u64) -> Vec<u8> {
     let mut out = encode_header();
     out.extend_from_slice(&declared_effects.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
     out
 }
 
@@ -1157,7 +1167,6 @@ fn codec_checks(valid: &[u8]) -> Vec<CodecCheck> {
     push_codec_check(&mut checks, "trailing_bytes", &trailing);
 
     let mut unknown_type = raw_prefix(0);
-    unknown_type.extend_from_slice(&0u32.to_le_bytes());
     unknown_type.extend_from_slice(&1u32.to_le_bytes());
     unknown_type.extend_from_slice(&3u32.to_le_bytes());
     unknown_type.extend_from_slice(b"run");
@@ -1171,17 +1180,21 @@ fn codec_checks(valid: &[u8]) -> Vec<CodecCheck> {
     push_codec_check(&mut checks, "unknown_effect_bits", &unknown_effects);
 
     let mut too_long_string = raw_prefix(0);
-    too_long_string.extend_from_slice(&0u32.to_le_bytes());
     too_long_string.extend_from_slice(&1u32.to_le_bytes());
     too_long_string.extend_from_slice(&(MAX_STRING as u32 + 1).to_le_bytes());
     push_codec_check(&mut checks, "string_limit_exceeded", &too_long_string);
 
     let mut bad_utf8 = raw_prefix(0);
-    bad_utf8.extend_from_slice(&0u32.to_le_bytes());
     bad_utf8.extend_from_slice(&1u32.to_le_bytes());
     bad_utf8.extend_from_slice(&2u32.to_le_bytes());
     bad_utf8.extend_from_slice(&[0xFF, 0xFE]);
     push_codec_check(&mut checks, "malformed_utf8", &bad_utf8);
+
+    let mut too_many_imports = encode_header();
+    too_many_imports.extend_from_slice(&0u64.to_le_bytes());
+    too_many_imports.extend_from_slice(&0u32.to_le_bytes());
+    too_many_imports.extend_from_slice(&((MAX_IMPORTS as u32) + 1).to_le_bytes());
+    push_codec_check(&mut checks, "import_limit_exceeded", &too_many_imports);
 
     let too_many_iterations = encode(&case_loop_bound_exceeds_limit());
     push_codec_check(

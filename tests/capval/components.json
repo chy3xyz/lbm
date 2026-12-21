@@ -1,0 +1,193 @@
+{
+  "schema": "lbm-capval-components/1",
+  "status": "prototype-non-normative",
+  "draft": "0.2.0-draft",
+  "total": 21,
+  "accepted": 4,
+  "rejected": 12,
+  "runtime_rejected": 5,
+  "cases": [
+    {
+      "case": "component_import_passthrough",
+      "outcome": "accept",
+      "stage": "run",
+      "code": "OK"
+    },
+    {
+      "case": "component_forwarded_cap_derived",
+      "outcome": "accept",
+      "stage": "run",
+      "code": "OK"
+    },
+    {
+      "case": "component_diamond_shared_pool",
+      "outcome": "accept",
+      "stage": "run",
+      "code": "OK"
+    },
+    {
+      "case": "component_provider_issued_capability",
+      "outcome": "accept",
+      "stage": "run",
+      "code": "OK"
+    },
+    {
+      "case": "component_root_pool_exhausted_across_modules",
+      "outcome": "runtime-reject",
+      "stage": "run",
+      "code": "CAPABILITY_DENIED"
+    },
+    {
+      "case": "component_provider_issued_pool_exhausted",
+      "outcome": "runtime-reject",
+      "stage": "run",
+      "code": "CAPABILITY_DENIED"
+    },
+    {
+      "case": "component_derive_widens_at_runtime",
+      "outcome": "runtime-reject",
+      "stage": "run",
+      "code": "CAP_DERIVE_WIDENS"
+    },
+    {
+      "case": "component_derive_requires_delegation",
+      "outcome": "runtime-reject",
+      "stage": "run",
+      "code": "CAP_DERIVE_REQUIRES_DELEGATION"
+    },
+    {
+      "case": "component_imported_leaf_expired",
+      "outcome": "runtime-reject",
+      "stage": "run",
+      "code": "CAPABILITY_EXPIRED"
+    },
+    {
+      "case": "component_import_effect_not_declared",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "CALL_EFFECT_NOT_DECLARED"
+    },
+    {
+      "case": "component_import_cap_bound_mismatch",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "CAP_EFFECT_BOUND"
+    },
+    {
+      "case": "component_import_argument_type_mismatch",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "TYPE_MISMATCH"
+    },
+    {
+      "case": "component_import_result_arity_mismatch",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "CALL_RETURN_ARITY"
+    },
+    {
+      "case": "component_import_index_out_of_range",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "INVALID_IMPORT_REFERENCE"
+    },
+    {
+      "case": "component_import_moves_capability",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "CAP_USE_AFTER_MOVE"
+    },
+    {
+      "case": "component_duplicate_function_name",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "DUPLICATE_FUNCTION"
+    },
+    {
+      "case": "component_export_index_out_of_range",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "INVALID_EXPORT"
+    },
+    {
+      "case": "component_dependency_fails_verification",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "MISSING_RETURN"
+    },
+    {
+      "case": "component_import_module_pin_missing",
+      "outcome": "reject",
+      "stage": "link",
+      "code": "IMPORT_MODULE_MISSING"
+    },
+    {
+      "case": "component_import_function_missing",
+      "outcome": "reject",
+      "stage": "link",
+      "code": "IMPORT_FUNCTION_MISSING"
+    },
+    {
+      "case": "component_import_not_exported",
+      "outcome": "reject",
+      "stage": "link",
+      "code": "IMPORT_NOT_EXPORTED"
+    }
+  ],
+  "fixtures": [
+    {
+      "fixture": "component_import_passthrough",
+      "proto_bytes": 450,
+      "proto_hash": "d9e5ec6f362421baea2dd498928f204d6918dcffa0d029feb6b1a1786f13cbc0"
+    },
+    {
+      "fixture": "component_forwarded_cap_derived",
+      "proto_bytes": 572,
+      "proto_hash": "e5da8fd45c2900bfc91fd2b94c92320eec42da6c582bc1030e2ccbab5b13672f"
+    },
+    {
+      "fixture": "component_diamond_shared_pool",
+      "proto_bytes": 731,
+      "proto_hash": "b3d73034f14fcbf4c9a5fe0a88c08b5a434876fe7c7de7ea5e79de44e3047970"
+    },
+    {
+      "fixture": "component_provider_issued_capability",
+      "proto_bytes": 468,
+      "proto_hash": "c1575067d72179045c26a5aa04ebc3270db040088fe6a5bc3020f1ed47b0e789"
+    }
+  ],
+  "codec_checks": [
+    {
+      "check": "bad_magic",
+      "code": "BAD_MAGIC"
+    },
+    {
+      "check": "unsupported_version",
+      "code": "UNSUPPORTED_VERSION"
+    },
+    {
+      "check": "truncated",
+      "code": "TRUNCATED"
+    },
+    {
+      "check": "trailing_bytes",
+      "code": "TRAILING_BYTES"
+    },
+    {
+      "check": "root_hash_unknown",
+      "code": "MALFORMED"
+    },
+    {
+      "check": "empty_component",
+      "code": "MALFORMED"
+    },
+    {
+      "check": "module_count_limit_exceeded",
+      "code": "LIMIT_EXCEEDED"
+    },
+    {
+      "check": "nested_module_bad_magic",
+      "code": "BAD_MAGIC"
+    }
+  ]
+}

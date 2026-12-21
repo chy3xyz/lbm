@@ -8,8 +8,14 @@
 //! capability-invariant: values live on loop entry may only be borrowed
 //! inside the body, never moved. There are no phi values or loop-carried
 //! capability results.
+//!
+//! Modules declare an import table of `(pinned module hash, exported function
+//! name)` pairs and an export list over their own functions. An imported call
+//! targets the resolved signature of the pinned export, so a component can
+//! hand capability values to functions in other modules while every call edge
+//! stays pinned by content hash.
 
-use lbm_core::EffectSet;
+use lbm_core::{EffectSet, Hash256};
 use lbm_ir::CapabilityGrant;
 
 /// Identifier of an SSA value inside a function.
@@ -123,6 +129,18 @@ pub enum Stmt {
         /// Argument bytes, read without moving.
         arg: ValueId,
     },
+    /// Call an exported function of another module through the import table.
+    ///
+    /// The resolved import signature is supplied by the linker; capability
+    /// arguments move exactly like internal calls.
+    ImportCall {
+        /// Newly defined result values, one per callee return.
+        dsts: Vec<ValueId>,
+        /// Index into [`PrototypeModule::imports`].
+        import: u32,
+        /// Argument values; capability arguments are moved to the callee.
+        args: Vec<ValueId>,
+    },
     /// Call a later function (no recursion); capability arguments move.
     Call {
         /// Newly defined result values, one per callee return.
@@ -189,6 +207,28 @@ pub struct Function {
     pub body: Vec<Stmt>,
 }
 
+/// A module import pinned to a target module hash and exported function name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Import {
+    /// Prototype hash (`proto_hash`) of the target module.
+    pub module: Hash256,
+    /// Name of an exported function of the target module.
+    pub function: String,
+}
+
+/// Resolved signature of one import, supplied to the verifier by the linker.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImportSig {
+    /// Exported function name.
+    pub name: String,
+    /// Parameter types of the exported function.
+    pub params: Vec<Type>,
+    /// Return types of the exported function.
+    pub returns: Vec<Type>,
+    /// Effects declared by the exported function.
+    pub effects: EffectSet,
+}
+
 /// A prototype (0.2 draft) module.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PrototypeModule {
@@ -199,4 +239,10 @@ pub struct PrototypeModule {
     pub declared_effects: EffectSet,
     /// Functions; index 0 is the entry point and must be `run(u64) -> bytes`.
     pub functions: Vec<Function>,
+    /// Imports pinned by target module hash and exported function name;
+    /// resolved by the component linker before verification.
+    pub imports: Vec<Import>,
+    /// Indices of functions callable from other modules. Only exported
+    /// functions can satisfy an import; the entry `run` is importable too.
+    pub exports: Vec<u32>,
 }

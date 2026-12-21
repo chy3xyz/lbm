@@ -1,15 +1,17 @@
 //! Prototype wire encoding for the 0.2 capability-values draft.
 //!
 //! This is a sketch of the format delta a 0.2 revision would need (a `cap<E>`
-//! type tag, new statement opcodes, a root grant index per handle is *not*
-//! encoded because it is derived at runtime). It uses its own magic
-//! (`LBM02PRT`) and is **not** an LBM 0.1 module: nothing here is accepted by
-//! the 0.1 parser, and the prototype hash is plain SHA-256 over these bytes
-//! with no relationship to 0.1 `module_hash` values.
+//! type tag, new statement opcodes, import/export tables, a linked component
+//! container; a root grant index per handle is *not* encoded because it is
+//! derived at runtime). Modules use their own magic (`LBM02PRT`) and
+//! components use `LBM02LNK`; neither is an LBM 0.1 module: nothing here is
+//! accepted by the 0.1 parser, and the prototype hashes are plain SHA-256
+//! over these bytes with no relationship to 0.1 `module_hash` values.
 //!
-//! Encoding is canonical for a given prototype module: fixed-width
-//! little-endian fields, length-prefixed UTF-8 strings and byte strings, no
-//! padding and no alternative spellings. Decoding rejects trailing bytes.
+//! Encoding is canonical for a given prototype module or component:
+//! fixed-width little-endian fields, length-prefixed UTF-8 strings and byte
+//! strings, no padding and no alternative spellings. Decoding rejects trailing
+//! bytes, non-canonical module sections and non-canonical module order.
 
 use std::fmt;
 
@@ -18,22 +20,26 @@ use lbm_hash::sha256;
 use lbm_ir::CapabilityGrant;
 
 use crate::codes::*;
-use crate::ir::{Constant, Function, PrototypeModule, Stmt, Type, ValueId};
+use crate::ir::{Constant, Function, Import, PrototypeModule, Stmt, Type, ValueId};
+use crate::link::{LinkedComponent, resolve_modules};
 use crate::{
-    MAX_BLOCK_DEPTH, MAX_BYTES, MAX_FUNCTIONS, MAX_GRANTS, MAX_LOOP_ITERATIONS, MAX_STMTS,
-    MAX_STRING, MAX_VALUES,
+    MAX_BLOCK_DEPTH, MAX_BYTES, MAX_COMPONENT_MODULES, MAX_FUNCTIONS, MAX_GRANTS, MAX_IMPORTS,
+    MAX_LOOP_ITERATIONS, MAX_STMTS, MAX_STRING, MAX_VALUES,
 };
 
-/// Prototype magic (`LBM02PRT`).
+/// Prototype magic for modules (`LBM02PRT`).
 pub const MAGIC: [u8; 8] = *b"LBM02PRT";
+/// Prototype magic for linked components (`LBM02LNK`).
+pub const LINK_MAGIC: [u8; 8] = *b"LBM02LNK";
 /// Draft major version.
 pub const MAJOR: u16 = 0;
 /// Draft minor version.
 pub const MINOR: u16 = 2;
 /// Draft patch version.
 pub const PATCH: u16 = 0;
-/// Draft ABI number claimed by the prototype encoding.
-pub const ABI: u16 = 2;
+/// Draft ABI number claimed by the prototype encoding (imports and component
+/// linking).
+pub const ABI: u16 = 3;
 
 const TYPE_UNIT: u8 = 0;
 const TYPE_BOOL: u8 = 1;
@@ -55,6 +61,7 @@ const STMT_DROP: u8 = 5;
 const STMT_RETURN: u8 = 6;
 const STMT_IF: u8 = 7;
 const STMT_LOOP: u8 = 8;
+const STMT_CALL_IMPORT: u8 = 9;
 
 /// Prototype decoding failure.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -82,10 +89,19 @@ impl fmt::Display for DecodeError {
 
 impl std::error::Error for DecodeError {}
 
-/// Encode the 16-byte prototype header.
+/// Encode the 16-byte prototype module header.
 pub fn encode_header() -> Vec<u8> {
+    header(MAGIC)
+}
+
+/// Encode the 16-byte prototype component header.
+pub fn encode_component_header() -> Vec<u8> {
+    header(LINK_MAGIC)
+}
+
+fn header(magic: [u8; 8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(16);
-    out.extend_from_slice(&MAGIC);
+    out.extend_from_slice(&magic);
     out.extend_from_slice(&MAJOR.to_le_bytes());
     out.extend_from_slice(&MINOR.to_le_bytes());
     out.extend_from_slice(&PATCH.to_le_bytes());
@@ -113,6 +129,15 @@ pub fn encode(module: &PrototypeModule) -> Vec<u8> {
         out.push(grant.delegation_policy);
         put_str(&mut out, &grant.revocation_id);
     }
+    put_u32(&mut out, module.imports.len() as u32);
+    for import in &module.imports {
+        out.extend_from_slice(import.module.as_bytes());
+        put_str(&mut out, &import.function);
+    }
+    put_u32(&mut out, module.exports.len() as u32);
+    for export in &module.exports {
+        put_u32(&mut out, *export);
+    }
     put_u32(&mut out, module.functions.len() as u32);
     for function in &module.functions {
         put_str(&mut out, &function.name);
@@ -134,6 +159,13 @@ fn put_block(out: &mut Vec<u8>, stmts: &[Stmt]) {
     put_u32(out, stmts.len() as u32);
     for stmt in stmts {
         put_stmt(out, stmt);
+    }
+}
+
+fn put_value_list(out: &mut Vec<u8>, values: &[ValueId]) {
+    put_u32(out, values.len() as u32);
+    for value in values {
+        put_u32(out, *value);
     }
 }
 
@@ -208,15 +240,15 @@ fn put_stmt(out: &mut Vec<u8>, stmt: &Stmt) {
             args,
         } => {
             out.push(STMT_CALL);
-            put_u32(out, dsts.len() as u32);
-            for dst in dsts {
-                put_u32(out, *dst);
-            }
+            put_value_list(out, dsts);
             put_u32(out, *function);
-            put_u32(out, args.len() as u32);
-            for arg in args {
-                put_u32(out, *arg);
-            }
+            put_value_list(out, args);
+        }
+        Stmt::ImportCall { dsts, import, args } => {
+            out.push(STMT_CALL_IMPORT);
+            put_value_list(out, dsts);
+            put_u32(out, *import);
+            put_value_list(out, args);
         }
         Stmt::Drop { value } => {
             out.push(STMT_DROP);
@@ -281,6 +313,19 @@ pub fn decode(bytes: &[u8]) -> Result<PrototypeModule, DecodeError> {
             revocation_id: reader.string()?,
         });
     }
+    let import_count = reader.count(MAX_IMPORTS, "imports")?;
+    let mut imports = Vec::with_capacity(import_count);
+    for _ in 0..import_count {
+        imports.push(Import {
+            module: reader.hash()?,
+            function: reader.string()?,
+        });
+    }
+    let export_count = reader.count(MAX_FUNCTIONS, "exports")?;
+    let mut exports = Vec::with_capacity(export_count);
+    for _ in 0..export_count {
+        exports.push(reader.u32()?);
+    }
     let function_count = reader.count(MAX_FUNCTIONS, "functions")?;
     let mut functions = Vec::with_capacity(function_count);
     for _ in 0..function_count {
@@ -315,7 +360,97 @@ pub fn decode(bytes: &[u8]) -> Result<PrototypeModule, DecodeError> {
         grants,
         declared_effects,
         functions,
+        imports,
+        exports,
     })
+}
+
+/// Deterministically encode one linked component.
+///
+/// Layout: the 16-byte component header, the root module's 32-byte prototype
+/// hash, the module count, then each module in canonical link order as a
+/// length-prefixed canonical module encoding.
+pub fn encode_component(component: &LinkedComponent) -> Vec<u8> {
+    let mut out = encode_component_header();
+    if let Some(root) = component.modules.first() {
+        out.extend_from_slice(root.hash.as_bytes());
+    } else {
+        out.extend_from_slice(Hash256::ZERO.as_bytes());
+    }
+    put_u32(&mut out, component.modules.len() as u32);
+    for linked in &component.modules {
+        let bytes = encode(&linked.module);
+        put_u32(&mut out, bytes.len() as u32);
+        out.extend_from_slice(&bytes);
+    }
+    out
+}
+
+/// Decode a linked component; module sections must be canonical, the import
+/// graph must resolve inside the listed modules and the module order must be
+/// the canonical link order (root first, depth-first in import order).
+pub fn decode_component(bytes: &[u8]) -> Result<LinkedComponent, DecodeError> {
+    let mut reader = Reader { bytes, pos: 0 };
+    if reader.take(8)? != LINK_MAGIC {
+        return Err(DecodeError::new(
+            BAD_MAGIC,
+            "component magic must be LBM02LNK",
+        ));
+    }
+    let major = reader.u16()?;
+    let minor = reader.u16()?;
+    let patch = reader.u16()?;
+    let abi = reader.u16()?;
+    if (major, minor, patch, abi) != (MAJOR, MINOR, PATCH, ABI) {
+        return Err(DecodeError::new(
+            UNSUPPORTED_VERSION,
+            format!("unsupported component version {major}.{minor}.{patch} abi {abi}"),
+        ));
+    }
+    let root_hash = reader.hash()?;
+    let module_count = reader.count(MAX_COMPONENT_MODULES, "component modules")?;
+    if module_count == 0 {
+        return Err(DecodeError::new(MALFORMED, "component lists no modules"));
+    }
+    let mut modules = Vec::with_capacity(module_count);
+    let mut listed_hashes = Vec::with_capacity(module_count);
+    for _ in 0..module_count {
+        let len = reader.u32()? as usize;
+        let raw = reader.take(len)?;
+        let module = decode(raw)?;
+        if encode(&module) != raw {
+            return Err(DecodeError::new(
+                MALFORMED,
+                "module section is not a canonical prototype encoding",
+            ));
+        }
+        listed_hashes.push(sha256(raw));
+        modules.push(module);
+    }
+    if reader.pos != bytes.len() {
+        return Err(DecodeError::new(
+            TRAILING_BYTES,
+            format!(
+                "{} bytes remain after the component",
+                bytes.len() - reader.pos
+            ),
+        ));
+    }
+    let component = resolve_modules(root_hash, &modules).map_err(|diagnostics| {
+        let detail = diagnostics
+            .first()
+            .map(|diagnostic| diagnostic.message.clone())
+            .unwrap_or_else(|| "unresolved component".to_string());
+        DecodeError::new(MALFORMED, detail)
+    })?;
+    let resolved_hashes: Vec<Hash256> = component.modules.iter().map(|m| m.hash).collect();
+    if resolved_hashes != listed_hashes {
+        return Err(DecodeError::new(
+            MALFORMED,
+            "component modules are out of canonical link order or include unreachable entries",
+        ));
+    }
+    Ok(component)
 }
 
 struct Reader<'a> {
@@ -363,6 +498,13 @@ impl<'a> Reader<'a> {
         let mut array = [0u8; 8];
         array.copy_from_slice(bytes);
         Ok(u64::from_le_bytes(array))
+    }
+
+    fn hash(&mut self) -> Result<Hash256, DecodeError> {
+        let bytes = self.take(32)?;
+        let mut array = [0u8; 32];
+        array.copy_from_slice(bytes);
+        Ok(Hash256::from_bytes(array))
     }
 
     fn count(&mut self, max: usize, what: &str) -> Result<usize, DecodeError> {
@@ -494,6 +636,12 @@ impl<'a> Reader<'a> {
                     args,
                 })
             }
+            STMT_CALL_IMPORT => {
+                let dsts = self.value_list()?;
+                let import = self.u32()?;
+                let args = self.value_list()?;
+                Ok(Stmt::ImportCall { dsts, import, args })
+            }
             STMT_DROP => Ok(Stmt::Drop { value: self.u32()? }),
             STMT_RETURN => Ok(Stmt::Return {
                 values: self.value_list()?,
@@ -588,6 +736,8 @@ mod tests {
                     Stmt::Return { values: vec![4] },
                 ],
             }],
+            imports: Vec::new(),
+            exports: Vec::new(),
         }
     }
 

@@ -927,6 +927,8 @@ fn capability_values_draft_is_recorded() {
         "DRAFT_VERSION",
         "DELEGATION_ALLOWED",
         "MAX_GRANTS",
+        "MAX_IMPORTS",
+        "MAX_COMPONENT_MODULES",
     ] {
         assert!(
             lib.contains(needle),
@@ -946,6 +948,15 @@ fn capability_values_draft_is_recorded() {
         "CAP_MOVED_IN_LOOP",
         "RETURN_IN_LOOP",
         "STEP_LIMIT",
+        "DUPLICATE_FUNCTION",
+        "INVALID_EXPORT",
+        "INVALID_IMPORT_REFERENCE",
+        "IMPORT_NOT_RESOLVED",
+        "IMPORT_MODULE_MISSING",
+        "IMPORT_FUNCTION_MISSING",
+        "IMPORT_NOT_EXPORTED",
+        "IMPORT_CYCLE",
+        "HASH_COLLISION",
     ] {
         assert!(
             codes.contains(needle),
@@ -956,6 +967,9 @@ fn capability_values_draft_is_recorded() {
     for needle in [
         "fn check_derive",
         "fn check_call",
+        "fn check_import_call",
+        "fn check_invocation",
+        "fn verify_with_imports",
         "fn argument_fits",
         "fn check_if",
         "fn check_loop",
@@ -966,6 +980,20 @@ fn capability_values_draft_is_recorded() {
             "lbm-capval/src/verify.rs must cover {needle:?}"
         );
     }
+    let link = read("crates/lbm-capval/src/link.rs");
+    for needle in [
+        "pub fn link",
+        "fn resolve_modules",
+        "fn visit",
+        "IMPORT_CYCLE",
+        "IMPORT_NOT_EXPORTED",
+        "LinkedComponent",
+    ] {
+        assert!(
+            link.contains(needle),
+            "lbm-capval/src/link.rs must cover {needle:?}"
+        );
+    }
     let eval = read("crates/lbm-capval/src/eval.rs");
     for needle in [
         "fn charge",
@@ -973,6 +1001,10 @@ fn capability_values_draft_is_recorded() {
         "CAPABILITY_EXPIRED",
         "fn exec_block",
         "STEP_LIMIT",
+        "execute_component",
+        "ComponentOutcome",
+        "ImportCall",
+        "fn call_function",
     ] {
         assert!(
             eval.contains(needle),
@@ -982,10 +1014,14 @@ fn capability_values_draft_is_recorded() {
     let codec = read("crates/lbm-capval/src/codec.rs");
     for needle in [
         "LBM02PRT",
+        "LBM02LNK",
         "fn encode_header",
+        "fn encode_component",
+        "fn decode_component",
         "UNKNOWN_EFFECT_BITS",
         "STMT_IF",
         "STMT_LOOP",
+        "STMT_CALL_IMPORT",
         "fn stmts",
     ] {
         assert!(
@@ -996,6 +1032,10 @@ fn capability_values_draft_is_recorded() {
     let campaign = read("crates/lbm-capval/src/campaign.rs");
     assert!(campaign.contains("lbm-capval-report/1"));
     assert!(campaign.contains("run_campaign"));
+    let component_campaign = read("crates/lbm-capval/src/component_campaign.rs");
+    assert!(component_campaign.contains("lbm-capval-components/1"));
+    assert!(component_campaign.contains("run_component_campaign"));
+    assert!(component_campaign.contains("component_demo"));
     let report = read("tests/capval/report.json");
     for needle in [
         "\"schema\": \"lbm-capval-report/1\"",
@@ -1011,6 +1051,7 @@ fn capability_values_draft_is_recorded() {
         "\"case\": \"loop_moves_outer_capability\"",
         "\"case\": \"if_condition_not_bool\"",
         "\"check\": \"nesting_limit_exceeded\"",
+        "\"check\": \"import_limit_exceeded\"",
         "\"proto_hash\"",
     ] {
         assert!(
@@ -1018,11 +1059,35 @@ fn capability_values_draft_is_recorded() {
             "tests/capval/report.json must cover {needle:?}"
         );
     }
+    let components = read("tests/capval/components.json");
+    for needle in [
+        "\"schema\": \"lbm-capval-components/1\"",
+        "\"status\": \"prototype-non-normative\"",
+        "\"draft\": \"0.2.0-draft\"",
+        "\"total\": 21",
+        "\"accepted\": 4",
+        "\"rejected\": 12",
+        "\"runtime_rejected\": 5",
+        "\"case\": \"component_import_passthrough\"",
+        "\"case\": \"component_diamond_shared_pool\"",
+        "\"case\": \"component_provider_issued_capability\"",
+        "\"case\": \"component_derive_widens_at_runtime\"",
+        "\"case\": \"component_import_module_pin_missing\"",
+        "\"case\": \"component_dependency_fails_verification\"",
+        "\"check\": \"root_hash_unknown\"",
+        "\"proto_hash\"",
+    ] {
+        assert!(
+            components.contains(needle),
+            "tests/capval/components.json must cover {needle:?}"
+        );
+    }
     let draft = read("docs/specification/CAP-VALUES-0.2-DRAFT.md");
     for needle in [
         "non-normative",
         "0.2.0-draft",
         "LBM02PRT",
+        "LBM02LNK",
         "cap<E>",
         "DELEGATION_ALLOWED",
         "CAP_DERIVE_WIDENS",
@@ -1032,6 +1097,10 @@ fn capability_values_draft_is_recorded() {
         "VALUE_OUT_OF_SCOPE",
         "STEP_LIMIT",
         "60-case report",
+        "21-case component campaign",
+        "call.import",
+        "IMPORT_MODULE_MISSING",
+        "IMPORT_NOT_RESOLVED",
         "Open questions for a real 0.2",
         "lbm-capval -- --root . campaign --check",
     ] {
@@ -1047,11 +1116,15 @@ fn capability_values_draft_is_recorded() {
         "does not change the 0.1 module",
         "lbm-capval",
         "Promotion requires",
+        "IMPORT_CYCLE",
+        "21-case component",
     ] {
         assert!(adr.contains(needle), "ADR-030 must cover {needle:?}");
     }
     assert!(read("README.md").contains("docs/specification/CAP-VALUES-0.2-DRAFT.md"));
+    assert!(read("README.md").contains("capval_component.rs"));
     assert!(read("CHANGELOG.md").contains("Capability values 0.2 draft prototype"));
+    assert!(read("CHANGELOG.md").contains("cross-module components"));
     assert!(read("docs/ROADMAP-production.md").contains("ADR-030"));
     assert!(read(".github/workflows/ci.yml").contains("lbm-capval"));
 }

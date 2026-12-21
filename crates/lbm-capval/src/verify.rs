@@ -27,10 +27,10 @@ use lbm_core::EffectSet;
 use lbm_ir::CapabilityGrant;
 
 use crate::codes::*;
-use crate::ir::{Function, PrototypeModule, Stmt, Type, ValueId};
+use crate::ir::{Function, ImportSig, PrototypeModule, Stmt, Type, ValueId};
 use crate::{
-    DELEGATION_ALLOWED, MAX_BLOCK_DEPTH, MAX_FUNCTIONS, MAX_GRANTS, MAX_LOOP_ITERATIONS, MAX_STMTS,
-    MAX_VALUES,
+    DELEGATION_ALLOWED, MAX_BLOCK_DEPTH, MAX_FUNCTIONS, MAX_GRANTS, MAX_IMPORTS,
+    MAX_LOOP_ITERATIONS, MAX_STMTS, MAX_VALUES,
 };
 
 /// Host policy for prototype verification.
@@ -78,10 +78,25 @@ impl Diagnostic {
     }
 }
 
-/// Verify `module` against `policy`; returns every diagnostic found.
+/// Verify `module` against `policy` with no resolved imports.
 ///
+/// A module that declares imports cannot be accepted this way: every import
+/// needs a signature resolved by the component linker (`IMPORT_NOT_RESOLVED`).
 /// An empty result means the module is accepted by the prototype verifier.
 pub fn verify(module: &PrototypeModule, policy: &Policy) -> Vec<Diagnostic> {
+    verify_with_imports(module, policy, &[])
+}
+
+/// Verify `module` against `policy`, resolving its imports from `imports`.
+///
+/// `imports[i]` is the signature of the exported function pinned by
+/// `module.imports[i]`, as resolved by the component linker. An empty result
+/// means the module is accepted by the prototype verifier.
+pub fn verify_with_imports(
+    module: &PrototypeModule,
+    policy: &Policy,
+    imports: &[ImportSig],
+) -> Vec<Diagnostic> {
     let mut diags = Vec::new();
     if module.functions.is_empty() {
         diags.push(Diagnostic::new(INVALID_MODULE, "module has no functions"));
@@ -104,6 +119,64 @@ pub fn verify(module: &PrototypeModule, policy: &Policy) -> Vec<Diagnostic> {
                 module.grants.len()
             ),
         ));
+    }
+    if module.imports.len() > MAX_IMPORTS {
+        diags.push(Diagnostic::new(
+            LIMIT_EXCEEDED,
+            format!(
+                "module has {} imports; the prototype limit is {MAX_IMPORTS}",
+                module.imports.len()
+            ),
+        ));
+    }
+    if module.exports.len() > MAX_FUNCTIONS {
+        diags.push(Diagnostic::new(
+            LIMIT_EXCEEDED,
+            format!(
+                "module has {} exports; the prototype limit is {MAX_FUNCTIONS}",
+                module.exports.len()
+            ),
+        ));
+    }
+    let mut seen_names = BTreeSet::new();
+    for (index, function) in module.functions.iter().enumerate() {
+        if !seen_names.insert(function.name.as_str()) {
+            diags.push(
+                Diagnostic::new(
+                    DUPLICATE_FUNCTION,
+                    format!(
+                        "function name {} is defined more than once in this module",
+                        function.name
+                    ),
+                )
+                .in_function(index),
+            );
+        }
+    }
+    let mut seen_exports = BTreeSet::new();
+    for export in &module.exports {
+        if *export as usize >= module.functions.len() {
+            diags.push(Diagnostic::new(
+                INVALID_EXPORT,
+                format!("export references missing function #{export}"),
+            ));
+        } else if !seen_exports.insert(*export) {
+            diags.push(Diagnostic::new(
+                INVALID_EXPORT,
+                format!("function #{export} is exported more than once"),
+            ));
+        }
+    }
+    for (index, import) in module.imports.iter().enumerate() {
+        if imports.get(index).is_none() {
+            diags.push(Diagnostic::new(
+                IMPORT_NOT_RESOLVED,
+                format!(
+                    "import #{index} ({} of module {}) has no resolved target signature",
+                    import.function, import.module
+                ),
+            ));
+        }
     }
     if !policy.allowed_effects.contains(module.declared_effects) {
         diags.push(Diagnostic::new(
@@ -170,7 +243,7 @@ pub fn verify(module: &PrototypeModule, policy: &Policy) -> Vec<Diagnostic> {
     }
 
     for (index, function) in module.functions.iter().enumerate() {
-        check_function(module, index, function, &mut diags);
+        check_function(module, index, function, imports, &mut diags);
     }
     diags
 }
@@ -179,6 +252,7 @@ fn check_function(
     module: &PrototypeModule,
     fn_index: usize,
     function: &Function,
+    imports: &[ImportSig],
     diags: &mut Vec<Diagnostic>,
 ) {
     if function.body.len() > MAX_STMTS {
@@ -208,7 +282,7 @@ fn check_function(
             .in_function(fn_index),
         );
     }
-    let mut state = FunctionCheck::new(module, fn_index, function);
+    let mut state = FunctionCheck::new(module, fn_index, function, imports);
     state.run(diags);
 }
 
@@ -227,6 +301,7 @@ struct FunctionCheck<'a> {
     module: &'a PrototypeModule,
     fn_index: usize,
     function: &'a Function,
+    imports: &'a [ImportSig],
     types: BTreeMap<ValueId, Type>,
     ref_origin: BTreeMap<ValueId, u32>,
     /// Visible id sets captured on entry to each enclosing loop body.
@@ -236,11 +311,17 @@ struct FunctionCheck<'a> {
 }
 
 impl<'a> FunctionCheck<'a> {
-    fn new(module: &'a PrototypeModule, fn_index: usize, function: &'a Function) -> Self {
+    fn new(
+        module: &'a PrototypeModule,
+        fn_index: usize,
+        function: &'a Function,
+        imports: &'a [ImportSig],
+    ) -> Self {
         Self {
             module,
             fn_index,
             function,
+            imports,
             types: BTreeMap::new(),
             ref_origin: BTreeMap::new(),
             frozen: Vec::new(),
@@ -428,6 +509,9 @@ impl<'a> FunctionCheck<'a> {
             }
             Stmt::CapCall { dst, cap, arg } => {
                 self.check_cap_call(*dst, *cap, *arg, flow, diags);
+            }
+            Stmt::ImportCall { dsts, import, args } => {
+                self.check_import_call(dsts, *import, args, flow, diags);
             }
             Stmt::Call {
                 dsts,
@@ -731,15 +815,70 @@ impl<'a> FunctionCheck<'a> {
                 ),
             );
         }
-        if args.len() != callee.params.len() {
+        let name = callee.name.clone();
+        let params = callee.params.clone();
+        let returns = callee.returns.clone();
+        let effects = callee.effects;
+        self.check_invocation(&name, &params, &returns, effects, dsts, args, flow, diags);
+    }
+
+    fn check_import_call(
+        &mut self,
+        dsts: &[ValueId],
+        import: u32,
+        args: &[ValueId],
+        flow: &mut Flow,
+        diags: &mut Vec<Diagnostic>,
+    ) {
+        let Some(declared) = self.module.imports.get(import as usize) else {
+            self.push(
+                diags,
+                INVALID_IMPORT_REFERENCE,
+                format!("call.import references undeclared import #{import}"),
+            );
+            return;
+        };
+        let Some(sig) = self.imports.get(import as usize) else {
+            self.push(
+                diags,
+                IMPORT_NOT_RESOLVED,
+                format!(
+                    "import #{import} ({} of module {}) has no resolved target signature",
+                    declared.function, declared.module
+                ),
+            );
+            return;
+        };
+        let name = sig.name.clone();
+        let params = sig.params.clone();
+        let returns = sig.returns.clone();
+        let effects = sig.effects;
+        self.check_invocation(&name, &params, &returns, effects, dsts, args, flow, diags);
+    }
+
+    /// Shared call checks for internal calls and resolved imported calls:
+    /// arity, argument ownership and type/bound compatibility, callee effect
+    /// containment, result binding and definition of result values.
+    #[allow(clippy::too_many_arguments)]
+    fn check_invocation(
+        &mut self,
+        callee: &str,
+        params: &[Type],
+        returns: &[Type],
+        callee_effects: EffectSet,
+        dsts: &[ValueId],
+        args: &[ValueId],
+        flow: &mut Flow,
+        diags: &mut Vec<Diagnostic>,
+    ) {
+        if args.len() != params.len() {
             self.push(
                 diags,
                 CALL_ARITY,
                 format!(
-                    "call passes {} arguments but function {} takes {}",
+                    "call passes {} arguments but function {callee} takes {}",
                     args.len(),
-                    callee.name,
-                    callee.params.len()
+                    params.len()
                 ),
             );
         }
@@ -747,7 +886,7 @@ impl<'a> FunctionCheck<'a> {
             let Some(arg_ty) = self.lookup_live(*arg, flow, diags) else {
                 continue;
             };
-            if let Some(param_ty) = callee.params.get(index) {
+            if let Some(param_ty) = params.get(index) {
                 if !argument_fits(arg_ty, *param_ty) {
                     if arg_ty.is_cap() && param_ty.is_cap() {
                         self.push(
@@ -774,27 +913,25 @@ impl<'a> FunctionCheck<'a> {
                 self.move_cap(flow, *arg, diags);
             }
         }
-        if !self.function.effects.contains(callee.effects) {
+        if !self.function.effects.contains(callee_effects) {
             self.push(
                 diags,
                 CALL_EFFECT_NOT_DECLARED,
                 format!(
-                    "callee {} may exercise effects {} beyond the caller's declared effects {}",
-                    callee.name,
-                    callee.effects.bits(),
+                    "callee {callee} may exercise effects {} beyond the caller's declared effects {}",
+                    callee_effects.bits(),
                     self.function.effects.bits()
                 ),
             );
         }
-        if dsts.len() != callee.returns.len() {
+        if dsts.len() != returns.len() {
             self.push(
                 diags,
                 CALL_RETURN_ARITY,
                 format!(
-                    "call binds {} results but function {} returns {}",
+                    "call binds {} results but function {callee} returns {}",
                     dsts.len(),
-                    callee.name,
-                    callee.returns.len()
+                    returns.len()
                 ),
             );
         }
@@ -802,7 +939,7 @@ impl<'a> FunctionCheck<'a> {
             if !self.fresh(*dst, diags) {
                 continue;
             }
-            let ty = callee.returns.get(index).copied().unwrap_or(Type::Unit);
+            let ty = returns.get(index).copied().unwrap_or(Type::Unit);
             self.define(flow, *dst, ty);
         }
     }
@@ -882,6 +1019,8 @@ mod tests {
             grants: Vec::new(),
             declared_effects: EffectSet::PURE,
             functions: Vec::new(),
+            imports: Vec::new(),
+            exports: Vec::new(),
         };
         assert_eq!(verify(&empty, &policy)[0].code, INVALID_MODULE);
     }

@@ -6,21 +6,25 @@ not accepted, and does not change LBM 0.1 modules, the 0.1 verifier, the 0.1
 runtime or any pinned hash. ADR-030 records the motivation, findings and
 promotion criteria.
 
-Prototype identifiers: draft `0.2.0-draft`, prototype magic `LBM02PRT`,
-prototype ABI `2`.
+Prototype identifiers: draft `0.2.0-draft`, module magic `LBM02PRT`, component
+magic `LBM02LNK`, prototype ABI `3`.
 
 ## 1. Scope of the prototype
 
 In scope: in-module capability values that can be passed across functions,
 returned, dropped, borrowed for host calls, statically derived into narrower
 capabilities, and carried through structured `if`/`else` and bounded `loop`
-blocks under the ownership rules of Section 3.1.
+blocks under the ownership rules of Section 3.1; plus **cross-module
+components**, where a module imports exported functions of modules pinned by
+content hash, passes capability values across the boundary, derives from a
+capability it received, and returns capabilities it issued, all under one
+linked verification and one root-pooled quota ledger.
 
 Out of scope: branch/loop result values (phi joins), loop-carried capability
-state, `while`/data-dependent loops, `return` inside loop bodies, runtime-
-created delegation tokens, cross-module capability passing (0.1 has no
-linking model), memory or serialization interop for capability values, and
-any change to 0.1.
+state, `while`/data-dependent loops, `return` inside loop bodies, runtime-created
+delegation tokens, package/version resolution beyond pinned prototype hashes,
+dynamic loading or ABI negotiation, memory or serialization interop for
+capability values, and any change to 0.1.
 
 ## 2. Program model
 
@@ -28,16 +32,22 @@ A prototype module has:
 
 * a capability grant table (`grants: Vec<CapabilityGrant>`, same fields as
   0.1 grants), every entry statically visible to the verifier;
+* an import table (`imports`): each import pins a target module's
+  `proto_hash` and the name of one exported function of that module;
+* an export list (`exports`): indices of the module's functions that may be
+  imported by other modules;
 * a module effect bound `declared_effects`;
 * functions `f(params) -> returns effects E`, each with a structured body of
   statements; every path must end in `Return`.
 
-Function index 0 is the entry and must be `run(u64) -> bytes`; it must not
-mention capability types in its parameters or returns. A statement may call
-only a function with a **greater** index than its own (no recursion, no
-forward reference to earlier functions). Parameters occupy value ids
-`0..params.len()`; later statements define fresh ids, and value ids are
-unique across the whole function including nested blocks.
+Function names are unique inside a module (`DUPLICATE_FUNCTION`); export
+entries must be in range and unique (`INVALID_EXPORT`). Function index 0 is
+the entry and must be `run(u64) -> bytes`; it must not mention capability types
+in its parameters or returns. A statement may call only a function with a
+**greater** index than its own (no recursion, no forward reference to earlier
+functions). Parameters occupy value ids `0..params.len()`; later statements
+define fresh ids, and value ids are unique across the whole function including
+nested blocks.
 
 Statements:
 
@@ -48,6 +58,7 @@ Statements:
 | `cap.derive dst, parent, grant#` | consume `parent`, produce a derived capability value |
 | `cap.call dst, cap, arg` | borrow `cap`, invoke the host with `arg: bytes`, produce `bytes` |
 | `call dsts..., fn#, args...` | call a later function; capability arguments move |
+| `call.import dsts..., import#, args...` | call an exported function of another module through an import; capability arguments move |
 | `drop value` | consume a capability value |
 | `return values...` | return from the function; terminal |
 | `if cond { then } else { else }` | run one branch; `cond` must be `bool` |
@@ -59,10 +70,10 @@ Types: `unit`, `bool`, `u64`, `bytes`, and `cap<E>` where `E` is an effect
 bitset (the static upper bound on effects the capability may exercise).
 
 * **Affine use.** A capability value is created once. `cap.call` *borrows*
-  it (it stays usable). Passing it as a call argument, `cap.derive`, `drop`
-  and `return` *move* it; a moved value cannot be read, borrowed, moved or
-  returned again (`CAP_USE_AFTER_MOVE`). A still-live capability may be
-  implicitly discarded at `Return`.
+  it (it stays usable). Passing it as a call argument (internal or imported),
+  `cap.derive`, `drop` and `return` *move* it; a moved value cannot be read,
+  borrowed, moved or returned again (`CAP_USE_AFTER_MOVE`). A still-live
+  capability may be implicitly discarded at `Return`.
 * **Covariance.** `cap<A>` flows into a position declared `cap<D>` when
   `D` contains `A`. Plain types must match exactly. A capability never
   implicitly converts to `bytes`/`u64` and cannot be stored in byte strings,
@@ -74,7 +85,7 @@ bitset (the static upper bound on effects the capability may exercise).
 * **Boundary.** Capability values cannot appear in the entry signature
   (`CAP_ESCAPES_MODULE`).
 
-## 3.1 Control flow and ownership
+### 3.1 Control flow and ownership
 
 Bodies are structured blocks; there is no phi or goto.
 
@@ -89,12 +100,12 @@ Bodies are structured blocks; there is no phi or goto.
   may be discarded); it stays live only if neither branch moved it.
 * **Loop invariance.** Every capability visible on entry to a `loop` is
   *frozen* for the body: `cap.call` may borrow it (each call is charged to
-  its lineage-root pool as usual), but passing it to a call, deriving from
-  it or dropping it is rejected with `CAP_MOVED_IN_LOOP`. Capabilities
-  created inside the body are ordinary affine values local to each
-  iteration; they may be moved within that iteration. Nested loops apply
-  the same rule (values created in an outer loop body are frozen for an
-  inner loop).
+  its lineage-root pool as usual), but passing it to a call, importing it as
+  an argument, deriving from it or dropping it is rejected with
+  `CAP_MOVED_IN_LOOP`. Capabilities created inside the body are ordinary
+  affine values local to each iteration; they may be moved within that
+  iteration. Nested loops apply the same rule (values created in an outer
+  loop body are frozen for an inner loop).
 * **No early loop exit.** `Return` inside a loop body is rejected with
   `RETURN_IN_LOOP`; a loop always completes its static iteration count. A
   `Return` inside an `if` that is itself inside a loop is therefore also
@@ -121,8 +132,8 @@ grant. Rules, in order:
    `E_c` must satisfy `E_p ⊇ E_c` (`CAP_EFFECT_BOUND` otherwise). A
    capability typed `cap<PURE>` therefore cannot derive an `FS_READ` grant.
 2. If the parent's concrete grant is **known statically** (the parent was
-   produced by `cap.ref`, or by a derivation that was itself anchored in one),
-   the verifier also requires:
+   produced by `cap.ref`, or by a derivation that was itself anchored in one,
+   in the module that executes the `cap.derive`), the verifier also requires:
    * the parent grant has `delegation_policy` bit 0 set (`DELEGATION_ALLOWED`,
      `CAP_DERIVE_REQUIRES_DELEGATION`);
    * the child's `delegation_policy` is a subset of the parent's and the
@@ -130,26 +141,30 @@ grant. Rules, in order:
      resource, operation, scope, quota, expiry and revocation id
      (`CAP_DERIVE_WIDENS`).
    A derivation of a statically known parent is itself statically known.
-3. If the parent arrives through a parameter or a call result, only the bound
-   check in step 1 can run at verification time. The runtime re-checks the
-   concrete parent grant against the child grant with the same lattice and
-   delegation-bit rule, failing closed with `CAP_DERIVE_REQUIRES_DELEGATION`
-   or `CAP_DERIVE_WIDENS` at run time.
+3. If the parent arrives through a parameter (including a capability received
+   across a module boundary) or a call result, only the bound check in step 1
+   can run at verification time. The runtime re-checks the concrete parent
+   grant against the child grant with the same lattice and delegation-bit
+   rule, failing closed with `CAP_DERIVE_REQUIRES_DELEGATION` or
+   `CAP_DERIVE_WIDENS` at run time.
 
 Derivation does not exercise the capability; only `cap.call` does.
 
 ## 5. Runtime semantics
 
-* A capability value is an unforgeable handle to `{leaf grant, remaining leaf
-  quota, lineage-root grant}`. Handles are never exposed as data.
-* Every `cap.ref` of a module grant creates a handle with the grant's quota
-  and roots its lineage at that grant.
+* A capability value is an unforgeable handle to `{defining module, leaf
+  grant, remaining leaf quota, lineage-root module and grant}`. Handles are
+  never exposed as data.
+* Every `cap.ref` of a module grant creates a handle rooted at that grant.
+  The leaf grant is always read from the **defining module's** grant table,
+  even when the handle is borrowed or passed in another module.
 * A derived handle keeps the parent's root and starts with the child grant's
   own quota. Every call is charged to the **root's shared pool** (quota of
-  the root grant, pooled across all handles rooted there) and to the handle's
-  leaf remaining quota; the call is refused with `CAPABILITY_DENIED` when
-  either is exhausted. Thus `cap.ref` twice or deriving cannot multiply the
-  authority of a grant.
+  the root grant, pooled across all handles rooted there, regardless of which
+  module executes the call) and to the handle's leaf remaining quota; the
+  call is refused with `CAPABILITY_DENIED` when either is exhausted. Thus
+  `cap.ref` twice, deriving, or handing a capability to another module cannot
+  multiply the authority of a grant.
 * Before every host invocation the interpreter classifies the leaf grant with
   the 0.1 `grant_state` rules: a timed grant is `CAPABILITY_EXPIRED` when
   `now >= expiry` or when the host supplies no clock; a non-empty
@@ -157,8 +172,59 @@ Derivation does not exercise the capability; only `cap.call` does.
   taken only after these checks.
 * `OUTPUT_EMIT` invocations append their argument to the run's emitted bytes
   (same convention as 0.1); hosts return opaque bytes for the call result.
+* A module that declares imports cannot be executed alone: the single-module
+  entry fails closed with `IMPORT_NOT_RESOLVED`. Linked components are
+  executed from entry function 0 of the root module; the call depth
+  (`MAX_CALL_DEPTH = 8`) and step budget (`MAX_STEPS`) are shared by the whole
+  run.
 
-## 6. Diagnostics
+## 6. Cross-module components
+
+A component is a root module plus the transitive closure of modules its
+imports pin, in canonical link order: root first, then depth-first in import
+table order.
+
+* **Pins.** An import names `(proto_hash, exported function)`, where
+  `proto_hash` is SHA-256 over the canonical module encoding. The linker
+  resolves the import only against the module whose hash equals the pin, and
+  only if that module lists the function in its export list. Missing module,
+  missing function and non-exported function fail closed with
+  `IMPORT_MODULE_MISSING`, `IMPORT_FUNCTION_MISSING` and `IMPORT_NOT_EXPORTED`.
+  Supplying a modified module changes its hash and therefore cannot satisfy a
+  pin.
+* **Acyclic by construction.** A cycle would require a module encoding to
+  contain the SHA-256 hash of a module that contains its own hash, i.e. a hash
+  fixed point. The linker still detects cycles defensively and rejects them
+  with `IMPORT_CYCLE`; two different encodings claiming one hash are rejected
+  with `HASH_COLLISION`.
+* **Transitive verification.** The linker verifies **every reachable module**
+  with its import signatures resolved from the pinned targets (the target's
+  declared parameter types, return types and effects). A dependency that
+  fails verification fails the link, attributed to the dependency's hash.
+  Modules supplied to the linker but not reachable from the root are ignored.
+* **Effects across boundaries.** An imported call is checked like an internal
+  call against the resolved signature: argument count and types, `cap<E>`
+  bounds, affine moves on capability arguments, result arity, and
+  `callee effects ⊆ caller effects` (`CALL_EFFECT_NOT_DECLARED`). Combined
+  with the per-module checks, the root's declared effects bound every module
+  reachable from it.
+* **Capability values across modules.** Handles keep their defining module
+  (Section 5). A caller may pass a handle to an imported function: the
+  provider may borrow it, derive a narrower grant using its own grant table
+  (runtime-checked against the caller's concrete grant), or return it to the
+  caller. A provider may also create a handle from its own grants and return
+  it; the caller then borrows it through `cap.call` while its leaf grant and
+  root pool remain in the provider. In every direction, attenuation, expiry,
+  revocation and quotas stay anchored where the grant was defined.
+* **Import interface limits.** `MAX_IMPORTS = 64` per module,
+  `MAX_COMPONENT_MODULES = 16` per component, and imports nest no deeper than
+  the call-depth limit at run time.
+* **Link diagnostics.** Structural failures (`IMPORT_MODULE_MISSING`,
+  `IMPORT_FUNCTION_MISSING`, `IMPORT_NOT_EXPORTED`, `IMPORT_CYCLE`,
+  `HASH_COLLISION`) are reported before module verification diagnostics; all
+  module verifier diagnostics are reported with the offending module's hash.
+
+## 7. Diagnostics
 
 Verifier (`stage=verify`):
 
@@ -174,21 +240,25 @@ Verifier (`stage=verify`):
 | `CAPABILITY_NOT_ALLOWED` | grant not covered by any host policy grant |
 | `CAP_UNSUPPORTED_POLICY` | grant sets delegation-policy bits other than bit 0 |
 | `INVALID_CAPABILITY_REFERENCE` | grant index absent from the table |
+| `DUPLICATE_FUNCTION` | two functions in one module share a name |
+| `INVALID_EXPORT` | export index out of range or exported twice |
+| `INVALID_IMPORT_REFERENCE` | `call.import` index absent from the import table |
+| `IMPORT_NOT_RESOLVED` | declared import has no resolved target signature |
 | `NOT_A_CAPABILITY` | drop/derive expects a capability value |
 | `CAP_USE_AFTER_MOVE` | moved capability used again |
 | `DUPLICATE_VALUE` | value id defined twice in one function |
 | `USE_BEFORE_DEF` | value id used before definition |
 | `CAP_DERIVE_REQUIRES_DELEGATION` | known parent grant lacks bit 0 |
 | `CAP_DERIVE_WIDENS` | child not covered by known parent or policy bits widen |
-| `CAP_EFFECT_BOUND` | capability bound incompatible at derive/call/return |
+| `CAP_EFFECT_BOUND` | capability bound incompatible at derive/call/import/return |
 | `CAP_CALL_ON_NON_CAPABILITY` | `cap.call` handle is not a capability |
 | `CAP_CALL_ARG_TYPE` | `cap.call` argument is not `bytes` |
 | `CAP_EFFECT_MISSING` | `cap.call` bound exceeds function effects |
 | `FUNCTION_NOT_FOUND` | call target index absent |
-| `CALL_NOT_FORWARD` | call does not target a later function (recursion/back-call) |
+| `CALL_NOT_FORWARD` | internal call does not target a later function (recursion/back-call) |
 | `CALL_ARITY` | argument count differs from callee parameters |
 | `CALL_RETURN_ARITY` | bound result count differs from callee returns |
-| `CALL_EFFECT_NOT_DECLARED` | callee effects exceed caller effects |
+| `CALL_EFFECT_NOT_DECLARED` | callee (or imported) effects exceed caller effects |
 | `TYPE_MISMATCH` | argument type mismatch |
 | `RETURN_ARITY` | returned value count differs from signature |
 | `RETURN_TYPE_MISMATCH` | returned plain type differs from signature |
@@ -199,27 +269,40 @@ Verifier (`stage=verify`):
 | `CAP_MOVED_IN_LOOP` | capability live on loop entry moved inside the body |
 | `RETURN_IN_LOOP` | `Return` appears inside a loop body |
 
+Linker (`stage=link`, reported before verifier diagnostics):
+
+| Code | Condition |
+|------|-----------|
+| `IMPORT_MODULE_MISSING` | pinned module hash not supplied (or root absent) |
+| `IMPORT_FUNCTION_MISSING` | pinned module does not define the imported name |
+| `IMPORT_NOT_EXPORTED` | pinned module defines the name but does not export it |
+| `IMPORT_CYCLE` | import graph contains a cycle (defensive; infeasible by hash pinning) |
+| `HASH_COLLISION` | two different modules encode to the same prototype hash |
+
 Runtime (`stage=run`, outcome `runtime-reject`): `CAPABILITY_EXPIRED`,
 `CAPABILITY_REVOKED`, `CAPABILITY_DENIED`, `CAP_DERIVE_REQUIRES_DELEGATION`,
-`CAP_DERIVE_WIDENS`, `STEP_LIMIT`, plus defensive `HOST_ERROR`, `CALL_DEPTH`,
-`INVALID_RUNTIME_STATE`.
+`CAP_DERIVE_WIDENS`, `STEP_LIMIT`, `IMPORT_NOT_RESOLVED`, plus defensive
+`HOST_ERROR`, `CALL_DEPTH`, `INVALID_RUNTIME_STATE`.
 
-## 7. Prototype encoding
+## 8. Prototype encoding
 
 Little-endian, no padding, no alternative spellings; trailing bytes are
 rejected. This encoding is **not** an LBM 0.1 module and has no relationship
 to 0.1 `module_hash`.
 
-Header (16 bytes): magic `LBM02PRT` (8), major `u16` = 0, minor `u16` = 2,
-patch `u16` = 0, abi `u16` = 2.
+Module header (16 bytes): magic `LBM02PRT` (8), major `u16` = 0, minor `u16` =
+2, patch `u16` = 0, abi `u16` = 3.
 
-Body, in order:
+Module body, in order:
 
 1. `declared_effects: u64`
 2. `grant_count: u32`, then per grant: `capability_id`, `resource_id`,
    `operation`, `scope` (each `u32` length + UTF-8), `quota: u64`,
    `expiry: u64`, `delegation_policy: u8`, `revocation_id`
-3. `function_count: u32`, then per function: `name`, `effects: u64`,
+3. `import_count: u32`, then per import: `module_hash: [u8; 32]`,
+   `function` (length-prefixed UTF-8)
+4. `export_count: u32`, then per export: function index `u32`
+5. `function_count: u32`, then per function: `name`, `effects: u64`,
    `param_count: u32` + types, `return_count: u32` + types,
    `stmt_count: u32` + statements
 
@@ -229,19 +312,51 @@ Effect words with bits outside the defined set fail decoding.
 Statement tags: `0` const (`dst: u32`, literal tag: `0` unit, `1` bool + `0|1`,
 `2` u64, `3` bytes as `u32` len + bytes); `1` cap.ref (`dst`, `grant`);
 `2` cap.derive (`dst`, `parent`, `grant`); `3` cap.call (`dst`, `cap`, `arg`);
-`4` call (`dst_count` + ids, `function`, `arg_count` + ids); `5` drop (`value`);
-`6` return (`count` + ids); `7` if (`cond`, then block, else block); `8` loop
-(`count`, body block). A block is `stmt_count: u32` followed by that many
-statements; blocks nest up to the depth limit, enforced by the decoder.
+`4` call (`dst_count` + ids, `function`, `arg_count` + ids); `5` drop
+(`value`); `6` return (`count` + ids); `7` if (`cond`, then block, else
+block); `8` loop (`count`, body block); `9` call.import (`dst_count` + ids,
+`import`, `arg_count` + ids). A block is `stmt_count: u32` followed by that
+many statements; blocks nest up to the depth limit, enforced by the decoder.
 
-Limits: 64 grants, 64 functions, 256 values per list/function, 256 statements
-per block, 8 nested block levels, loop count at most 1024, 1024-byte strings,
-4096-byte literals. Decoder codes: `BAD_MAGIC`, `UNSUPPORTED_VERSION`,
-`TRUNCATED`, `TRAILING_BYTES`, `UNKNOWN_TAG`, `UNKNOWN_EFFECT_BITS`,
-`LIMIT_EXCEEDED`, `MALFORMED_UTF8`, `MALFORMED`. `proto_hash` is SHA-256 over
-the encoded bytes (prototype-local).
+Component container: 16-byte header with magic `LBM02LNK` and the same
+version/ABI fields, then `root_hash: [u8; 32]`, `module_count: u32`, and per
+module `module_len: u32` + that many canonical module bytes. Modules must be
+listed in canonical link order (root first, depth-first in import order),
+every module section must re-encode to the exact bytes read, every import must
+resolve inside the listed modules, and the root hash must name the first
+module; otherwise decoding fails with `MALFORMED`. Trailing bytes are
+rejected. The component hash is SHA-256 over the encoded component
+(prototype-local).
 
-## 8. Open questions for a real 0.2
+Limits: 64 grants, 64 imports, 64 functions/exports, 16 modules per component,
+256 values per list/function, 256 statements per block, 8 nested block levels,
+loop count at most 1024, 1024-byte strings, 4096-byte literals. Decoder codes:
+`BAD_MAGIC`, `UNSUPPORTED_VERSION`, `TRUNCATED`, `TRAILING_BYTES`,
+`UNKNOWN_TAG`, `UNKNOWN_EFFECT_BITS`, `LIMIT_EXCEEDED`, `MALFORMED_UTF8`,
+`MALFORMED`. `proto_hash` is SHA-256 over the encoded module bytes
+(prototype-local).
+
+## 9. Campaign evidence
+
+The committed reports are produced by `lbm-capval campaign` and checked for
+drift by `--check`:
+
+* **Module campaign** (`tests/capval/report.json`, schema
+  `lbm-capval-report/1`): 60 cases (11 accepted, 9 runtime-rejected, 40
+  verify-rejected), 11 pinned accepted fixtures and 11 corrupted module
+  encodings (including import-count and nested-flow limits).
+* **Component campaign** (`tests/capval/components.json`, schema
+  `lbm-capval-components/1`): 21 cases (4 accepted, 5 runtime-rejected, 12
+  rejected: 9 module-verification and 3 link-stage), 4 pinned accepted
+  components and 8 corrupted component encodings (magic, version,
+  truncation, trailing bytes, unknown root hash, empty component, module-count
+  limit, nested module magic).
+
+The 21-case component campaign and the 60-case report are both regenerated by
+the same command, so the full 60-case report and the component report cannot
+drift independently.
+
+## 10. Open questions for a real 0.2
 
 * **Control flow beyond the restricted prototype.** The prototype ships
   explicit rules for `if`/`else` joins and capability-invariant bounded
@@ -253,24 +368,28 @@ the encoded bytes (prototype-local).
   `derive` to statically known references for an all-static story. The
   prototype implements runtime checking so the trade-off can be measured.
 * **Delegation bit semantics.** Whether `DELEGATION_ALLOWED` should gate
-  in-module derivation at all or only cross-principal tokens.
+  in-module/cross-module derivation at all or only cross-principal tokens.
 * **Memory and data interop.** Guaranteeing capabilities are never
   serializable, comparable or storable in byte memory once a memory model
   exists.
-* **Quota inheritance.** Root-pool plus leaf quota works in the prototype;
-  a 0.2 needs to define interaction with module-level `capability_call_limit`
-  and host policies.
+* **Quota inheritance.** Root-pool plus leaf quota works in the prototype
+  across modules; a 0.2 needs to define interaction with module-level
+  `capability_call_limit`, per-module quotas and host policies.
 * **Error semantics.** Runtime derivation widening currently traps; a 0.2
   could require provable non-widening or offer checked failure values.
-* **Cross-module.** A component/link model, symbol pinning, per-module quotas
-  and cross-module capability passing are separate 0.2 work (see ADR-030).
+* **Cross-module beyond pinned hashes.** The component prototype pins exact
+  module hashes and resolves imports by `(hash, export name)` with exact
+  signature matching. Still open: interface versioning/ABI negotiation,
+  variance of capability bounds in import signatures, package-level symbol
+  resolution, optional/feature-gated imports, and whether cross-module
+  capability transfer should be gated by a separate host policy dimension.
 * **Migration and codec.** Real 0.2 requires TLV/section integration, format
   version negotiation, fixture/vector regeneration and a compatibility plan.
 
-## 9. Reproduce
+## 11. Reproduce
 
 ```sh
-cargo run -q -p lbm-capval -- --root . campaign --check   # drift gate on committed report
-cargo run -q -p lbm-capval -- --root . campaign --json    # full 60-case report
-cargo run -q -p lbm-capval -- --root . demo               # flagship accepted module
+cargo run -q -p lbm-capval -- --root . campaign --check   # drift gate on both committed reports
+cargo run -q -p lbm-capval -- --root . campaign --json    # full 60-case report + 21-case component report
+cargo run -q -p lbm-capval -- --root . demo               # flagship accepted module and component
 ```

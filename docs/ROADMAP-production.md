@@ -65,14 +65,18 @@ Effort figures are rough engineer-days (one engineer familiar with the code).
 
 ### 0.2 capability values — exploratory prototype (non-normative)
 
-`lbm-capval` prototypes in-module capability values (ADR-030, proposed and
-not accepted): typed `cap<E>` values, affine ownership, structured `if`/`else`
-and capability-invariant bounded loops, static derivation with fail-closed
-runtime fallback, root-pooled quotas and a prototype encoding
-(`docs/specification/CAP-VALUES-0.2-DRAFT.md`, 60-case campaign and committed
-report). The 0.1 module format, verifier, runtime and pinned hashes are
-unchanged; phi/loop-carried values, in-runtime dynamic delegation, module
-linking and P2-3 bindings remain out of scope.
+`lbm-capval` prototypes in-module and cross-module capability values (ADR-030,
+proposed and not accepted): typed `cap<E>` values, affine ownership, structured
+`if`/`else` and capability-invariant bounded loops, static derivation with
+fail-closed runtime fallback, root-pooled quotas, hash-pinned components
+(imports pin `(proto_hash, exported function)`, the linker verifies every
+reachable module and capability handles keep their defining module and root
+pool across boundaries) and prototype encodings
+(`docs/specification/CAP-VALUES-0.2-DRAFT.md`; 60-case module campaign and
+21-case component campaign with committed reports). The 0.1 module format,
+verifier, runtime and pinned hashes are unchanged; phi/loop-carried values,
+in-runtime dynamic delegation, package resolution beyond hash pins and P2-3
+bindings remain out of scope.
 
 ## Milestones
 

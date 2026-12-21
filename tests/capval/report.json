@@ -7,7 +7,7 @@
   "rejected": 40,
   "runtime_rejected": 9,
   "codec_roundtrip": 11,
-  "codec_rejected": 10,
+  "codec_rejected": 11,
   "cases": [
     {
       "case": "passthrough_emit_baseline",
@@ -373,58 +373,58 @@
   "fixtures": [
     {
       "fixture": "passthrough_emit_baseline",
-      "proto_bytes": 183,
-      "proto_hash": "8f50785734807d53c66405773ccaa64f3ad50e9d424c0dfa0d7db8c48ce74fb1"
+      "proto_bytes": 191,
+      "proto_hash": "f4d64c7e777b323e5f7789a0ffc9895ea1f6a7e15e5642c35159c9a0871ddc60"
     },
     {
       "fixture": "helper_typed_capability_param",
-      "proto_bytes": 263,
-      "proto_hash": "732831cf81a7952d44fc3cffc9cea2521c3b9530b042f10ae16a9411e7b3621b"
+      "proto_bytes": 271,
+      "proto_hash": "4f67384a7bea7f8497302bf5f5b7a7673ab5595d69a633a08a4fdef7213eba1d"
     },
     {
       "fixture": "static_derive_narrowing",
-      "proto_bytes": 359,
-      "proto_hash": "0ff131e63aa07fbf39da508ea2115b10268d23448e79c9e7d31cf2ce41d28dd7"
+      "proto_bytes": 367,
+      "proto_hash": "052fc313629779cd5f18b66f26bb0efdc547075f59a8c9003c74e9bc9de8088c"
     },
     {
       "fixture": "capability_return_and_quota_lineage",
-      "proto_bytes": 406,
-      "proto_hash": "a6c7f573b8238211ba2182597fcb413cab709f02c3f6cd64d74baa22425fb52b"
+      "proto_bytes": 414,
+      "proto_hash": "2b3ef6ee94d28a376fe5383a50f83473d07a01e77acb0a01c6bbcc38e22da808"
     },
     {
       "fixture": "drop_unused_capability",
-      "proto_bytes": 170,
-      "proto_hash": "f88f9a303a25b0683ef8db99b1e800c63ccf7767e69a604e8056834c34beeaea"
+      "proto_bytes": 178,
+      "proto_hash": "4ae0198e620aacd659d65c6ccd65feb6a92bf25213f150181e0b60aaf5033f4e"
     },
     {
       "fixture": "derive_from_param_runtime_checked",
-      "proto_bytes": 361,
-      "proto_hash": "3e3847bc357b2db3eff36302afbbe9277e896a7ef056a3dbde22bc39476f32b7"
+      "proto_bytes": 369,
+      "proto_hash": "ac3a4baecf501dd83bcb1bfa8dea3492331f4d2ecdfa654ebedc0896dbd5aaab"
     },
     {
       "fixture": "if_emit_selected",
-      "proto_bytes": 239,
-      "proto_hash": "16503172c1adf913ffe1e7a567ed918b770d5acae308bcedd6efbd9dac3dd97b"
+      "proto_bytes": 247,
+      "proto_hash": "b0c4792a75eb6e99a6b3b89c42a9bd59a17e4924db2077148d2fa9ca20a5c961"
     },
     {
       "fixture": "if_join_moved_branch",
-      "proto_bytes": 212,
-      "proto_hash": "1a7018ecce354552fd5b4591f3fd26ce311386e295740565d10a5c954f9e05d4"
+      "proto_bytes": 220,
+      "proto_hash": "4abc85069328d3f9e75558ffd27d555b21390d53e9588890146c124752e38505"
     },
     {
       "fixture": "if_early_return",
-      "proto_bytes": 200,
-      "proto_hash": "fb9a88a646ffce6a10fca3216c621a77f185c6b847d0b0dd278338af03bdb3e4"
+      "proto_bytes": 208,
+      "proto_hash": "03d186f934153bed64afb618092bbfd2dd1fd56a40c8f509dd047c93c43cf97c"
     },
     {
       "fixture": "loop_emit_borrowed",
-      "proto_bytes": 199,
-      "proto_hash": "f78634eba39e7001d11387c566e31687f9b94cf1df4d33863fdfd46ea2f24f28"
+      "proto_bytes": 207,
+      "proto_hash": "3bbb3e03db0262cf435f6dce1392b42854e2c76a4be382a3b3edb3ae68bdbcb2"
     },
     {
       "fixture": "loop_ref_per_iteration",
-      "proto_bytes": 196,
-      "proto_hash": "66d2a46e062a644821f9911cc5289b9e4dda5402dc1756463dfadab59e8f03d5"
+      "proto_bytes": 204,
+      "proto_hash": "7bbb8157ebe0eb8c638d9eabbc52220dbc3a849f7445e9713647726bcb598018"
     }
   ],
   "codec_checks": [
@@ -459,6 +459,10 @@
     {
       "check": "malformed_utf8",
       "code": "MALFORMED_UTF8"
+    },
+    {
+      "check": "import_limit_exceeded",
+      "code": "LIMIT_EXCEEDED"
     },
     {
       "check": "loop_count_limit_exceeded",

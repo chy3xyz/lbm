@@ -17,6 +17,13 @@
 //!   step budget (`MAX_STEPS`); `if` selects one branch, `loop` executes its
 //!   body the static number of times (at most `MAX_LOOP_ITERATIONS`), and a
 //!   `Return` reached inside a loop body is defensively rejected.
+//! * Handles remember the module whose grant table defines their leaf grant
+//!   and the module and grant that root their lineage. Across module
+//!   boundaries (`call.import`) a capability therefore keeps its original
+//!   leaf grant, revocation/expiry data and root quota pool: a provider
+//!   borrowing a caller-supplied capability spends the caller's pool, and a
+//!   provider-issued capability keeps spending the provider's pool when the
+//!   caller invokes it.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -27,6 +34,7 @@ use lbm_ir::CapabilityGrant;
 
 use crate::codes::*;
 use crate::ir::{Constant, PrototypeModule, Stmt, ValueId};
+use crate::link::LinkedComponent;
 use crate::{DELEGATION_ALLOWED, MAX_BLOCK_DEPTH, MAX_LOOP_ITERATIONS, MAX_STEPS, MAX_STMTS};
 
 /// Maximum interpreter call depth (the verifier already forbids recursion).
@@ -150,7 +158,7 @@ impl ProtoHost for RecordingHost {
     }
 }
 
-/// Successful prototype execution.
+/// Successful single-module execution.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunOutcome {
     /// Bytes returned by the entry function.
@@ -161,20 +169,68 @@ pub struct RunOutcome {
     pub root_used: BTreeMap<u32, u64>,
 }
 
-/// Execute a verified (or unverified, defensively checked) prototype module.
+/// Successful execution of a linked component.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ComponentOutcome {
+    /// Bytes returned by the root module's entry function.
+    pub returned: Vec<u8>,
+    /// Arguments of accepted `OUTPUT_EMIT` invocations, in order.
+    pub emitted: Vec<Vec<u8>>,
+    /// Calls charged against each grant-lineage root, keyed by the owning
+    /// module's link-order index and the grant index in that module.
+    pub root_used: BTreeMap<(usize, u32), u64>,
+}
+
+/// Execute one verified (or unverified, defensively checked) prototype module
+/// that declares no imports.
+///
+/// A module with imports must be linked into a component and executed through
+/// [`execute_component`]; this entry fails closed with `IMPORT_NOT_RESOLVED`.
 pub fn execute<H: ProtoHost>(
     module: &PrototypeModule,
     host: &mut H,
     input: u64,
 ) -> Result<RunOutcome, RunError> {
-    if module.functions.is_empty() {
+    if !module.imports.is_empty() {
+        return Err(RunError::new(
+            IMPORT_NOT_RESOLVED,
+            "module declares imports; link it into a component and call execute_component",
+        ));
+    }
+    let component = LinkedComponent::single(module.clone());
+    let outcome = execute_component(&component, host, input)?;
+    let mut root_used = BTreeMap::new();
+    for ((module_index, grant), calls) in outcome.root_used {
+        if module_index == 0 {
+            root_used.insert(grant, calls);
+        }
+    }
+    Ok(RunOutcome {
+        returned: outcome.returned,
+        emitted: outcome.emitted,
+        root_used,
+    })
+}
+
+/// Execute a linked component, starting at entry function 0 of the root module.
+///
+/// Capability handles keep the defining module of their leaf grant and the
+/// lineage-root `(module, grant)` across `call.import` boundaries; the shared
+/// root pool is charged in the root grant's module.
+pub fn execute_component<H: ProtoHost>(
+    component: &LinkedComponent,
+    host: &mut H,
+    input: u64,
+) -> Result<ComponentOutcome, RunError> {
+    if component.modules.is_empty() {
         return Err(RunError::new(
             INVALID_RUNTIME_STATE,
-            "module has no functions",
+            "component has no modules",
         ));
     }
     let mut interpreter = Interpreter {
-        module,
+        component,
+        module: 0,
         host,
         handles: Vec::new(),
         root_used: BTreeMap::new(),
@@ -182,7 +238,7 @@ pub fn execute<H: ProtoHost>(
         depth: 0,
         steps_left: MAX_STEPS,
     };
-    let returned = interpreter.call_function(0, vec![RtValue::U64(input)])?;
+    let returned = interpreter.call_function(0, 0, vec![RtValue::U64(input)])?;
     if returned.len() != 1 {
         return Err(RunError::new(
             INVALID_RUNTIME_STATE,
@@ -204,7 +260,7 @@ pub fn execute<H: ProtoHost>(
             ));
         }
     };
-    Ok(RunOutcome {
+    Ok(ComponentOutcome {
         returned: bytes,
         emitted: interpreter.emitted,
         root_used: interpreter.root_used,
@@ -213,12 +269,15 @@ pub fn execute<H: ProtoHost>(
 
 #[derive(Clone, Copy, Debug)]
 struct Handle {
+    /// Module whose grant table defines the leaf grant.
+    module: usize,
     /// Leaf grant describing operation, resource, scope, expiry and revocation.
     grant: u32,
     /// Leaf quota still remaining; `None` = unlimited.
     remaining: Option<u64>,
-    /// Grant whose quota pool every call in this lineage is charged against.
-    root_grant: u32,
+    /// Module and grant whose quota pool every call in this lineage is charged
+    /// against.
+    root: (usize, u32),
 }
 
 #[derive(Clone, Debug)]
@@ -245,10 +304,12 @@ impl RtValue {
 type Env = BTreeMap<ValueId, RtValue>;
 
 struct Interpreter<'a, H: ProtoHost> {
-    module: &'a PrototypeModule,
+    component: &'a LinkedComponent,
+    /// Module whose function is currently executing.
+    module: usize,
     host: &'a mut H,
     handles: Vec<Handle>,
-    root_used: BTreeMap<u32, u64>,
+    root_used: BTreeMap<(usize, u32), u64>,
     emitted: Vec<Vec<u8>>,
     depth: u32,
     steps_left: u64,
@@ -257,13 +318,20 @@ struct Interpreter<'a, H: ProtoHost> {
 impl<H: ProtoHost> Interpreter<'_, H> {
     fn call_function(
         &mut self,
+        module: usize,
         index: usize,
         args: Vec<RtValue>,
     ) -> Result<Vec<RtValue>, RunError> {
-        let Some(function) = self.module.functions.get(index).cloned() else {
+        let Some(function) = self
+            .component
+            .modules
+            .get(module)
+            .and_then(|linked| linked.module.functions.get(index))
+            .cloned()
+        else {
             return Err(RunError::new(
                 INVALID_RUNTIME_STATE,
-                format!("call targets missing function #{index}"),
+                format!("call targets missing function #{index} of module #{module}"),
             ));
         };
         if args.len() != function.params.len() {
@@ -281,7 +349,10 @@ impl<H: ProtoHost> Interpreter<'_, H> {
             return Err(RunError::new(CALL_DEPTH, "call depth limit reached"));
         }
         self.depth += 1;
+        let previous = self.module;
+        self.module = module;
         let result = self.run_body(&function, args);
+        self.module = previous;
         self.depth -= 1;
         result
     }
@@ -411,16 +482,23 @@ impl<H: ProtoHost> Interpreter<'_, H> {
                 );
             }
             Stmt::CapRef { dst, grant } => {
-                let Some(entry) = self.module.grants.get(*grant as usize) else {
+                let module = self.module;
+                let Some(entry) = self
+                    .component
+                    .modules
+                    .get(module)
+                    .and_then(|linked| linked.module.grants.get(*grant as usize))
+                else {
                     return Err(RunError::new(
                         INVALID_RUNTIME_STATE,
-                        format!("cap.ref references missing grant #{grant}"),
+                        format!("cap.ref references missing grant #{grant} of module #{module}"),
                     ));
                 };
                 let handle = Handle {
+                    module,
                     grant: *grant,
                     remaining: quota_remaining(entry.quota),
-                    root_grant: *grant,
+                    root: (module, *grant),
                 };
                 let handle_id = self.handles.len();
                 self.handles.push(handle);
@@ -428,20 +506,27 @@ impl<H: ProtoHost> Interpreter<'_, H> {
             }
             Stmt::CapDerive { dst, parent, grant } => {
                 let parent_handle = remove_cap(env, *parent)?;
-                let parent = self.handles[parent_handle];
-                let parent_grant = self.grant(parent.grant);
-                let Some(child) = self.module.grants.get(*grant as usize).cloned() else {
+                let handle = self.handles[parent_handle];
+                let parent_grant = self.grant(handle.module, handle.grant).clone();
+                let module = self.module;
+                let Some(child) = self
+                    .component
+                    .modules
+                    .get(module)
+                    .and_then(|linked| linked.module.grants.get(*grant as usize))
+                    .cloned()
+                else {
                     return Err(RunError::new(
                         INVALID_RUNTIME_STATE,
-                        format!("cap.derive references missing grant #{grant}"),
+                        format!("cap.derive references missing grant #{grant} of module #{module}"),
                     ));
                 };
                 if parent_grant.delegation_policy & DELEGATION_ALLOWED == 0 {
                     return Err(RunError::new(
                         CAP_DERIVE_REQUIRES_DELEGATION,
                         format!(
-                            "grant #{} lacks the DELEGATION_ALLOWED policy bit and cannot derive grant #{grant}",
-                            parent.grant
+                            "grant #{} of module #{} lacks the DELEGATION_ALLOWED policy bit and cannot derive grant #{grant}",
+                            handle.grant, handle.module
                         ),
                     ));
                 }
@@ -451,18 +536,19 @@ impl<H: ProtoHost> Interpreter<'_, H> {
                     return Err(RunError::new(
                         CAP_DERIVE_WIDENS,
                         format!(
-                            "grant #{grant} is not an attenuation of concrete parent grant #{}",
-                            parent.grant
+                            "grant #{grant} of module #{module} is not an attenuation of concrete parent grant #{} of module #{}",
+                            handle.grant, handle.module
                         ),
                     ));
                 }
-                let handle = Handle {
+                let new_handle = Handle {
+                    module,
                     grant: *grant,
                     remaining: quota_remaining(child.quota),
-                    root_grant: parent.root_grant,
+                    root: handle.root,
                 };
                 let handle_id = self.handles.len();
-                self.handles.push(handle);
+                self.handles.push(new_handle);
                 env.insert(*dst, RtValue::Cap(handle_id));
             }
             Stmt::CapCall { dst, cap, arg } => {
@@ -483,7 +569,7 @@ impl<H: ProtoHost> Interpreter<'_, H> {
                     }
                 };
                 let handle = self.handles[handle_id];
-                let grant = self.grant(handle.grant);
+                let grant = self.grant(handle.module, handle.grant).clone();
                 let state = grant_state(&grant, self.host.now(), &|id| self.host.is_revoked(id));
                 match state {
                     GrantState::Active => {}
@@ -491,8 +577,8 @@ impl<H: ProtoHost> Interpreter<'_, H> {
                         return Err(RunError::new(
                             CAPABILITY_EXPIRED,
                             format!(
-                                "grant #{} (expiry {}) has expired or the host has no clock",
-                                handle.grant, grant.expiry
+                                "grant #{} of module #{} (expiry {}) has expired or the host has no clock",
+                                handle.grant, handle.module, grant.expiry
                             ),
                         ));
                     }
@@ -500,8 +586,8 @@ impl<H: ProtoHost> Interpreter<'_, H> {
                         return Err(RunError::new(
                             CAPABILITY_REVOKED,
                             format!(
-                                "grant #{} (revocation id {:?}) is revoked",
-                                handle.grant, grant.revocation_id
+                                "grant #{} of module #{} (revocation id {:?}) is revoked",
+                                handle.grant, handle.module, grant.revocation_id
                             ),
                         ));
                     }
@@ -523,16 +609,47 @@ impl<H: ProtoHost> Interpreter<'_, H> {
                 }
                 env.insert(*dst, RtValue::Bytes(returned));
             }
+            Stmt::ImportCall { dsts, import, args } => {
+                let module = self.module;
+                let Some((target_module, target_function)) =
+                    self.component.import_target(module, *import as usize)
+                else {
+                    return Err(RunError::new(
+                        IMPORT_NOT_RESOLVED,
+                        format!("import #{import} of module #{module} has no resolved link target"),
+                    ));
+                };
+                let mut runtime_args = Vec::with_capacity(args.len());
+                for arg in args {
+                    runtime_args.push(take_value(env, *arg)?);
+                }
+                let results =
+                    self.call_function(target_module, target_function as usize, runtime_args)?;
+                if results.len() != dsts.len() {
+                    return Err(RunError::new(
+                        INVALID_RUNTIME_STATE,
+                        format!(
+                            "call bound {} results but callee returned {}",
+                            dsts.len(),
+                            results.len()
+                        ),
+                    ));
+                }
+                for (dst, value) in dsts.iter().zip(results) {
+                    env.insert(*dst, value);
+                }
+            }
             Stmt::Call {
                 dsts,
                 function,
                 args,
             } => {
+                let module = self.module;
                 let mut runtime_args = Vec::with_capacity(args.len());
                 for arg in args {
                     runtime_args.push(take_value(env, *arg)?);
                 }
-                let results = self.call_function(*function as usize, runtime_args)?;
+                let results = self.call_function(module, *function as usize, runtime_args)?;
                 if results.len() != dsts.len() {
                     return Err(RunError::new(
                         INVALID_RUNTIME_STATE,
@@ -568,30 +685,33 @@ impl<H: ProtoHost> Interpreter<'_, H> {
         Ok(())
     }
 
-    fn grant(&self, index: u32) -> CapabilityGrant {
-        self.module.grants[index as usize].clone()
+    fn grant(&self, module: usize, index: u32) -> &CapabilityGrant {
+        &self.component.modules[module].module.grants[index as usize]
     }
 
     fn charge(&mut self, handle_id: usize) -> Result<(), RunError> {
         let handle = self.handles[handle_id];
-        let root_quota = self.module.grants[handle.root_grant as usize].quota;
-        let used = self.root_used.get(&handle.root_grant).copied().unwrap_or(0);
+        let (root_module, root_grant) = handle.root;
+        let root_quota = self.grant(root_module, root_grant).quota;
+        let used = self.root_used.get(&handle.root).copied().unwrap_or(0);
         if root_quota != 0 && used >= root_quota {
             return Err(RunError::new(
                 CAPABILITY_DENIED,
                 format!(
-                    "lineage rooted at grant #{} exhausted its quota of {root_quota}",
-                    handle.root_grant
+                    "lineage rooted at grant #{root_grant} of module #{root_module} exhausted its quota of {root_quota}"
                 ),
             ));
         }
         if handle.remaining == Some(0) {
             return Err(RunError::new(
                 CAPABILITY_DENIED,
-                format!("grant #{} exhausted its own quota", handle.grant),
+                format!(
+                    "grant #{} of module #{} exhausted its own quota",
+                    handle.grant, handle.module
+                ),
             ));
         }
-        *self.root_used.entry(handle.root_grant).or_insert(0) += 1;
+        *self.root_used.entry(handle.root).or_insert(0) += 1;
         if let Some(remaining) = self.handles[handle_id].remaining.as_mut() {
             *remaining -= 1;
         }
@@ -690,6 +810,8 @@ mod tests {
                     Stmt::Return { values: vec![3] },
                 ],
             }],
+            imports: Vec::new(),
+            exports: Vec::new(),
         };
         let mut host = RecordingHost::new();
         let outcome = execute(&module, &mut host, 7).expect("executes");

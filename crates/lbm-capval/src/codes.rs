@@ -81,6 +81,26 @@ pub const CAP_MOVED_IN_LOOP: &str = "CAP_MOVED_IN_LOOP";
 /// its static iteration count.
 pub const RETURN_IN_LOOP: &str = "RETURN_IN_LOOP";
 
+/// Diagnosed when two functions of one module share the same name.
+pub const DUPLICATE_FUNCTION: &str = "DUPLICATE_FUNCTION";
+/// Diagnosed when an export list entry is out of range or appears twice.
+pub const INVALID_EXPORT: &str = "INVALID_EXPORT";
+/// Diagnosed when `call.import` references an index outside the import table.
+pub const INVALID_IMPORT_REFERENCE: &str = "INVALID_IMPORT_REFERENCE";
+/// Diagnosed when a declared import has no resolved signature (the module was
+/// verified without a linker interface).
+pub const IMPORT_NOT_RESOLVED: &str = "IMPORT_NOT_RESOLVED";
+/// Link error: an import's pinned module hash is not present in the component.
+pub const IMPORT_MODULE_MISSING: &str = "IMPORT_MODULE_MISSING";
+/// Link error: the pinned module does not define the imported function name.
+pub const IMPORT_FUNCTION_MISSING: &str = "IMPORT_FUNCTION_MISSING";
+/// Link error: the pinned module defines the function but does not export it.
+pub const IMPORT_NOT_EXPORTED: &str = "IMPORT_NOT_EXPORTED";
+/// Link error: the module import graph contains a cycle.
+pub const IMPORT_CYCLE: &str = "IMPORT_CYCLE";
+/// Link error: two different modules claim the same prototype hash.
+pub const HASH_COLLISION: &str = "HASH_COLLISION";
+
 /// Runtime status: a timed grant reached expiry or the host has no clock.
 pub const CAPABILITY_EXPIRED: &str = "CAPABILITY_EXPIRED";
 /// Runtime status: the grant's revocation id was reported revoked.

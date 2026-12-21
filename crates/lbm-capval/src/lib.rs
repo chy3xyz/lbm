@@ -2,14 +2,17 @@
 //!
 //! This crate is an executable design sketch for one question of the 0.2
 //! language revision: can capability grants become first-class values that are
-//! passed across functions without weakening the static story of 0.1?
+//! passed across functions and module boundaries without weakening the static
+//! story of 0.1?
 //!
 //! It deliberately does not touch the 0.1 pipeline. It defines a small
 //! prototype IR ([`ir`]), a verifier ([`verify`]) for affine capability values
-//! with effect-bounded types and statically checked derivation, a reference
-//! interpreter ([`eval`]) with root-pooled quotas and fail-closed lifecycle
-//! checks, a prototype wire encoding ([`codec`]) under its own magic, and a
-//! deterministic campaign ([`campaign`]) with a committed report.
+//! with effect-bounded types and statically checked derivation, a component
+//! linker ([`link`]) that resolves hash-pinned imports and verifies every
+//! module of a component, a reference interpreter ([`eval`]) with root-pooled
+//! quotas and fail-closed lifecycle checks, a prototype wire encoding
+//! ([`codec`]) under its own magics, and deterministic module and component
+//! campaigns ([`campaign`], [`component_campaign`]) with committed reports.
 //!
 //! Everything here is a draft. The prototype format, diagnostics and rules are
 //! not a specification and carry no compatibility promise; ADR-030 records the
@@ -22,8 +25,10 @@
 pub mod campaign;
 pub mod codec;
 pub mod codes;
+pub mod component_campaign;
 pub mod eval;
 pub mod ir;
+pub mod link;
 pub mod verify;
 
 /// Prototype draft version string.
@@ -38,6 +43,12 @@ pub const DELEGATION_ALLOWED: u8 = 0x01;
 
 /// Largest number of module capability grants accepted by the prototype.
 pub const MAX_GRANTS: usize = 64;
+
+/// Largest number of imports declared by one prototype module.
+pub const MAX_IMPORTS: usize = 64;
+
+/// Largest number of modules linked into one prototype component.
+pub const MAX_COMPONENT_MODULES: usize = 16;
 
 /// Largest number of functions in a prototype module.
 pub const MAX_FUNCTIONS: usize = 64;

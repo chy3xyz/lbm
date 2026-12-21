@@ -148,6 +148,8 @@ fn move_cap_module(extra: Option<Stmt>) -> PrototypeModule {
     }
     body.push(Stmt::Return { values: vec![3] });
     PrototypeModule {
+        imports: Vec::new(),
+        exports: Vec::new(),
         grants: vec![emit_grant(0, 0, 0, "")],
         declared_effects: EffectSet::PURE,
         functions: vec![
@@ -165,6 +167,8 @@ fn move_cap_module(extra: Option<Stmt>) -> PrototypeModule {
 
 fn derive_module(parent: CapabilityGrant, child: CapabilityGrant) -> PrototypeModule {
     PrototypeModule {
+        imports: Vec::new(),
+        exports: Vec::new(),
         grants: vec![parent, child],
         declared_effects: EffectSet::FS_READ,
         functions: vec![Function {
@@ -188,6 +192,8 @@ fn derive_module(parent: CapabilityGrant, child: CapabilityGrant) -> PrototypeMo
 
 fn param_derive_module(parent_policy: u8, child_scope: &str) -> PrototypeModule {
     PrototypeModule {
+        imports: Vec::new(),
+        exports: Vec::new(),
         grants: vec![
             read_grant("data/pub", 4, 0, parent_policy),
             read_grant(child_scope, 2, 0, 0),
@@ -244,7 +250,7 @@ fn campaign_matches_committed_report() {
     assert_eq!(fresh.rejected, 40);
     assert_eq!(fresh.runtime_rejected, 9);
     assert_eq!(fresh.codec_roundtrip, 11);
-    assert_eq!(fresh.codec_rejected, 10);
+    assert_eq!(fresh.codec_rejected, 11);
     let case = |name: &str| {
         fresh
             .cases
@@ -331,8 +337,8 @@ fn campaign_matches_committed_report() {
             .iter()
             .filter(|check| check.code == "LIMIT_EXCEEDED")
             .count(),
-        3,
-        "string, loop-count and nesting limit checks"
+        4,
+        "import-count, string, loop-count and nesting limit checks"
     );
 
     for check in &fresh.codec_checks {
@@ -366,6 +372,8 @@ fn affine_ownership_rejects_moves_and_escapes() {
     );
 
     let doubled = PrototypeModule {
+        imports: Vec::new(),
+        exports: Vec::new(),
         grants: vec![emit_grant(0, 0, 0, "")],
         declared_effects: EffectSet::PURE,
         functions: vec![
@@ -400,6 +408,8 @@ fn affine_ownership_rejects_moves_and_escapes() {
     );
 
     let escaped = PrototypeModule {
+        imports: Vec::new(),
+        exports: Vec::new(),
         grants: vec![emit_grant(0, 0, 0, "")],
         declared_effects: EffectSet::PURE,
         functions: vec![Function {
@@ -420,6 +430,8 @@ fn affine_ownership_rejects_moves_and_escapes() {
 fn effect_bounds_flow_through_signatures() {
     let both = EffectSet::FS_READ.union(EffectSet::FS_WRITE);
     let narrow = PrototypeModule {
+        imports: Vec::new(),
+        exports: Vec::new(),
         grants: vec![grant("FILE_WRITE", "repo/data", "data/", 0, 0, 0, "")],
         declared_effects: both,
         functions: vec![
@@ -454,6 +466,8 @@ fn effect_bounds_flow_through_signatures() {
     );
 
     let undeclared = PrototypeModule {
+        imports: Vec::new(),
+        exports: Vec::new(),
         grants: vec![read_grant("data/", 0, 0, 0)],
         declared_effects: EffectSet::FS_READ,
         functions: vec![
@@ -495,6 +509,8 @@ fn effect_bounds_flow_through_signatures() {
     );
 
     let wrong_return = PrototypeModule {
+        imports: Vec::new(),
+        exports: Vec::new(),
         grants: Vec::new(),
         declared_effects: EffectSet::PURE,
         functions: vec![Function {
@@ -556,6 +572,8 @@ fn static_derivation_and_delegation_bit() {
 #[test]
 fn runtime_lifecycle_quota_and_derive_guards() {
     let expiring = PrototypeModule {
+        imports: Vec::new(),
+        exports: Vec::new(),
         grants: vec![emit_grant(0, 100, 0, "")],
         declared_effects: EffectSet::PURE,
         functions: vec![Function {
@@ -587,6 +605,8 @@ fn runtime_lifecycle_quota_and_derive_guards() {
     assert!(execute(&expiring, &mut host, 7).is_ok());
 
     let revoked = PrototypeModule {
+        imports: Vec::new(),
+        exports: Vec::new(),
         grants: vec![emit_grant(0, 0, 0, "rev-x")],
         ..expiring.clone()
     };
@@ -596,6 +616,8 @@ fn runtime_lifecycle_quota_and_derive_guards() {
     assert_eq!(error.code, "CAPABILITY_REVOKED");
 
     let shared_quota = PrototypeModule {
+        imports: Vec::new(),
+        exports: Vec::new(),
         grants: vec![emit_grant(1, 0, 0, "")],
         declared_effects: EffectSet::PURE,
         functions: vec![Function {
@@ -644,14 +666,14 @@ fn runtime_lifecycle_quota_and_derive_guards() {
 fn codec_roundtrip_and_corruption() {
     let (module, _) = demo_modules();
     let bytes = encode(&module);
-    assert_eq!(bytes.len(), 406);
+    assert_eq!(bytes.len(), 414);
     assert_eq!(decode(&bytes).expect("decodes"), module);
     assert_eq!(encode(&decode(&bytes).expect("decodes")), bytes);
     assert_eq!(encode(&module), bytes, "encoding is deterministic");
     let hash = proto_hash(&bytes).to_hex();
     assert_eq!(hash.len(), 64);
     assert_eq!(
-        hash, "a6c7f573b8238211ba2182597fcb413cab709f02c3f6cd64d74baa22425fb52b",
+        hash, "2b3ef6ee94d28a376fe5383a50f83473d07a01e77acb0a01c6bbcc38e22da808",
         "flagship fixture hash is pinned"
     );
 
@@ -713,6 +735,8 @@ fn run_fn(body: Vec<Stmt>) -> Function {
 
 fn proto(grants: Vec<CapabilityGrant>, functions: Vec<Function>) -> PrototypeModule {
     PrototypeModule {
+        imports: Vec::new(),
+        exports: Vec::new(),
         grants,
         declared_effects: EffectSet::PURE,
         functions,

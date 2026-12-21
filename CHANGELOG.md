@@ -10,6 +10,28 @@ with every entry.
 
 ### Added
 
+- **0.2 capability-values prototype: cross-module components.** `lbm-capval`
+  adds hash-pinned module imports and exports, statement tag `9`
+  (`call.import`), a component linker and component execution: imports pin
+  `(proto_hash, exported function)`, the linker resolves the transitive
+  closure, rejects missing modules/functions, non-exported functions, hash
+  collisions and cycles (defensive; a cycle needs a SHA-256 fixed point),
+  verifies every reachable module with resolved import signatures and returns
+  modules in canonical link order; handles remember their defining module and
+  lineage-root `(module, grant)` so attenuation, expiry/revocation and shared
+  root pools stay anchored across module boundaries (provider-issued
+  capabilities keep spending the provider's pool). New diagnostics
+  `DUPLICATE_FUNCTION`, `INVALID_EXPORT`, `INVALID_IMPORT_REFERENCE`,
+  `IMPORT_NOT_RESOLVED`, `IMPORT_MODULE_MISSING`, `IMPORT_FUNCTION_MISSING`,
+  `IMPORT_NOT_EXPORTED`, `IMPORT_CYCLE`, `HASH_COLLISION`. Prototype
+  encoding ABI 3 adds import/export tables and a canonical `LBM02LNK`
+  component container (`root_hash` + length-prefixed module sections,
+  canonical order enforced on decode). New `tests/capval/components.json`
+  (`lbm-capval-components/1`, 21 cases: 4 accepted, 5 runtime-rejected, 12
+  rejected = 9 verify + 3 link; 4 fixtures, 8 corrupted component encodings),
+  module campaign now has 11 module codec checks, plus 5 new suite tests in
+  `capval_component.rs`, component CLI report/demo output, draft spec,
+  ADR-030 and governance updates. 0.1 unchanged.
 - **0.2 capability-values prototype: structured control flow.** `lbm-capval`
   now supports `if`/`else` and bounded `loop` blocks with explicit ownership
   rules: lexical block scopes, affine branch joins, divergent `Return`
