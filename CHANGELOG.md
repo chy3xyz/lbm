@@ -10,6 +10,18 @@ with every entry.
 
 ### Added
 
+- **Capability values 0.2 draft prototype.** `lbm-capval` is a non-normative
+  executable sketch for first-class capability values in a future 0.2:
+  effect-bounded `cap<E>` types, affine ownership (borrow on `cap.call`, move
+  on call arguments/derive/return/drop), static derivation when the parent
+  grant provenance is known and fail-closed runtime checks otherwise,
+  root-pooled quotas with leaf-grant limits, lifecycle checks before every
+  host call, a prototype encoding under its own magic, and a 45-case campaign
+  (6 accepted, 7 runtime-rejected, 32 verify-rejected; `lbm-capval-report/1`,
+  `tests/capval/report.json`). ADR-030 (proposed), draft spec
+  `docs/specification/CAP-VALUES-0.2-DRAFT.md`, six suite tests, three unit
+  tests and governance record. The 0.1 module format, verifier, runtime,
+  pinned hashes, golden vectors and compat tooling are unchanged.
 - **Capability delegation chains (P2-4).** `lbm-delegation` adds an additive,
   host-side delegation protocol: Ed25519-signed tokens carrying one
   `CapabilityGrant`, a parent token id, depth, Unix-seconds validity window and

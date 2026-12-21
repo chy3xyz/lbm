@@ -1,0 +1,349 @@
+{
+  "schema": "lbm-capval-report/1",
+  "status": "prototype-non-normative",
+  "draft": "0.2.0-draft",
+  "total": 45,
+  "accepted": 6,
+  "rejected": 32,
+  "runtime_rejected": 7,
+  "codec_roundtrip": 6,
+  "codec_rejected": 8,
+  "cases": [
+    {
+      "case": "passthrough_emit_baseline",
+      "outcome": "accept",
+      "stage": "run",
+      "code": "OK"
+    },
+    {
+      "case": "helper_typed_capability_param",
+      "outcome": "accept",
+      "stage": "run",
+      "code": "OK"
+    },
+    {
+      "case": "static_derive_narrowing",
+      "outcome": "accept",
+      "stage": "run",
+      "code": "OK"
+    },
+    {
+      "case": "capability_return_and_quota_lineage",
+      "outcome": "accept",
+      "stage": "run",
+      "code": "OK"
+    },
+    {
+      "case": "drop_unused_capability",
+      "outcome": "accept",
+      "stage": "run",
+      "code": "OK"
+    },
+    {
+      "case": "derive_from_param_runtime_checked",
+      "outcome": "accept",
+      "stage": "run",
+      "code": "OK"
+    },
+    {
+      "case": "runtime_expired_grant",
+      "outcome": "runtime-reject",
+      "stage": "run",
+      "code": "CAPABILITY_EXPIRED"
+    },
+    {
+      "case": "runtime_missing_clock_fail_closed",
+      "outcome": "runtime-reject",
+      "stage": "run",
+      "code": "CAPABILITY_EXPIRED"
+    },
+    {
+      "case": "runtime_revoked_grant",
+      "outcome": "runtime-reject",
+      "stage": "run",
+      "code": "CAPABILITY_REVOKED"
+    },
+    {
+      "case": "runtime_root_quota_shared_across_refs",
+      "outcome": "runtime-reject",
+      "stage": "run",
+      "code": "CAPABILITY_DENIED"
+    },
+    {
+      "case": "runtime_child_quota_exhausted",
+      "outcome": "runtime-reject",
+      "stage": "run",
+      "code": "CAPABILITY_DENIED"
+    },
+    {
+      "case": "runtime_derive_requires_delegation_bit",
+      "outcome": "runtime-reject",
+      "stage": "run",
+      "code": "CAP_DERIVE_REQUIRES_DELEGATION"
+    },
+    {
+      "case": "runtime_derive_widening_via_param",
+      "outcome": "runtime-reject",
+      "stage": "run",
+      "code": "CAP_DERIVE_WIDENS"
+    },
+    {
+      "case": "use_after_move",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "CAP_USE_AFTER_MOVE"
+    },
+    {
+      "case": "double_move_into_call",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "CAP_USE_AFTER_MOVE"
+    },
+    {
+      "case": "derive_without_delegation_bit",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "CAP_DERIVE_REQUIRES_DELEGATION"
+    },
+    {
+      "case": "derive_scope_widening",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "CAP_DERIVE_WIDENS"
+    },
+    {
+      "case": "derive_quota_widening",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "CAP_DERIVE_WIDENS"
+    },
+    {
+      "case": "derive_expiry_widening",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "CAP_DERIVE_WIDENS"
+    },
+    {
+      "case": "derive_child_effect_exceeds_parent_bound",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "CAP_EFFECT_BOUND"
+    },
+    {
+      "case": "entry_cap_param_escape",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "CAP_ESCAPES_MODULE"
+    },
+    {
+      "case": "entry_cap_return_escape",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "CAP_ESCAPES_MODULE"
+    },
+    {
+      "case": "helper_effect_not_declared",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "CAP_EFFECT_MISSING"
+    },
+    {
+      "case": "function_effect_not_declared",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "FUNCTION_EFFECT_NOT_DECLARED"
+    },
+    {
+      "case": "call_cap_bound_too_narrow",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "CAP_EFFECT_BOUND"
+    },
+    {
+      "case": "cap_passed_as_bytes",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "TYPE_MISMATCH"
+    },
+    {
+      "case": "cap_call_arg_type",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "CAP_CALL_ARG_TYPE"
+    },
+    {
+      "case": "cap_call_on_non_capability",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "CAP_CALL_ON_NON_CAPABILITY"
+    },
+    {
+      "case": "call_unknown_function",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "FUNCTION_NOT_FOUND"
+    },
+    {
+      "case": "call_arity_mismatch",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "CALL_ARITY"
+    },
+    {
+      "case": "call_return_arity_mismatch",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "CALL_RETURN_ARITY"
+    },
+    {
+      "case": "return_type_mismatch",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "RETURN_TYPE_MISMATCH"
+    },
+    {
+      "case": "return_arity_mismatch",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "RETURN_ARITY"
+    },
+    {
+      "case": "use_before_definition",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "USE_BEFORE_DEF"
+    },
+    {
+      "case": "duplicate_value_definition",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "DUPLICATE_VALUE"
+    },
+    {
+      "case": "statement_after_return",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "STATEMENT_AFTER_RETURN"
+    },
+    {
+      "case": "missing_return",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "MISSING_RETURN"
+    },
+    {
+      "case": "drop_non_capability",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "NOT_A_CAPABILITY"
+    },
+    {
+      "case": "capability_not_allowed_by_policy",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "CAPABILITY_NOT_ALLOWED"
+    },
+    {
+      "case": "unsupported_operation",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "UNSUPPORTED_OPERATION"
+    },
+    {
+      "case": "unsupported_delegation_policy",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "CAP_UNSUPPORTED_POLICY"
+    },
+    {
+      "case": "module_effect_not_allowed",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "MODULE_EFFECT_NOT_ALLOWED"
+    },
+    {
+      "case": "invalid_capability_reference",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "INVALID_CAPABILITY_REFERENCE"
+    },
+    {
+      "case": "call_not_forward",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "CALL_NOT_FORWARD"
+    },
+    {
+      "case": "invalid_entry_signature",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "INVALID_ENTRY"
+    }
+  ],
+  "fixtures": [
+    {
+      "fixture": "passthrough_emit_baseline",
+      "proto_bytes": 183,
+      "proto_hash": "8f50785734807d53c66405773ccaa64f3ad50e9d424c0dfa0d7db8c48ce74fb1"
+    },
+    {
+      "fixture": "helper_typed_capability_param",
+      "proto_bytes": 263,
+      "proto_hash": "732831cf81a7952d44fc3cffc9cea2521c3b9530b042f10ae16a9411e7b3621b"
+    },
+    {
+      "fixture": "static_derive_narrowing",
+      "proto_bytes": 359,
+      "proto_hash": "0ff131e63aa07fbf39da508ea2115b10268d23448e79c9e7d31cf2ce41d28dd7"
+    },
+    {
+      "fixture": "capability_return_and_quota_lineage",
+      "proto_bytes": 406,
+      "proto_hash": "a6c7f573b8238211ba2182597fcb413cab709f02c3f6cd64d74baa22425fb52b"
+    },
+    {
+      "fixture": "drop_unused_capability",
+      "proto_bytes": 170,
+      "proto_hash": "f88f9a303a25b0683ef8db99b1e800c63ccf7767e69a604e8056834c34beeaea"
+    },
+    {
+      "fixture": "derive_from_param_runtime_checked",
+      "proto_bytes": 361,
+      "proto_hash": "3e3847bc357b2db3eff36302afbbe9277e896a7ef056a3dbde22bc39476f32b7"
+    }
+  ],
+  "codec_checks": [
+    {
+      "check": "bad_magic",
+      "code": "BAD_MAGIC"
+    },
+    {
+      "check": "unsupported_version",
+      "code": "UNSUPPORTED_VERSION"
+    },
+    {
+      "check": "truncated",
+      "code": "TRUNCATED"
+    },
+    {
+      "check": "trailing_bytes",
+      "code": "TRAILING_BYTES"
+    },
+    {
+      "check": "unknown_type_tag",
+      "code": "UNKNOWN_TAG"
+    },
+    {
+      "check": "unknown_effect_bits",
+      "code": "UNKNOWN_EFFECT_BITS"
+    },
+    {
+      "check": "string_limit_exceeded",
+      "code": "LIMIT_EXCEEDED"
+    },
+    {
+      "check": "malformed_utf8",
+      "code": "MALFORMED_UTF8"
+    }
+  ]
+}

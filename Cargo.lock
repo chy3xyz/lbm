@@ -233,6 +233,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "lbm-capval"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "lbm-capability",
+ "lbm-core",
+ "lbm-hash",
+ "lbm-ir",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "lbm-chaos"
 version = "0.1.0"
 dependencies = [
@@ -292,6 +305,7 @@ dependencies = [
  "lbm-canonical",
  "lbm-capability",
  "lbm-capability-broker",
+ "lbm-capval",
  "lbm-chaos",
  "lbm-compat",
  "lbm-core",

@@ -43,6 +43,7 @@ lbm-install-check.workspace = true
 lbm-compat.workspace = true
 lbm-vectors.workspace = true
 lbm-delegation.workspace = true
+lbm-capval.workspace = true
 lbm-proof.workspace = true
 lbm-resource.workspace = true
 ed25519-dalek.workspace = true

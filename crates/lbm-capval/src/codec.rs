@@ -1,0 +1,540 @@
+//! Prototype wire encoding for the 0.2 capability-values draft.
+//!
+//! This is a sketch of the format delta a 0.2 revision would need (a `cap<E>`
+//! type tag, new statement opcodes, a root grant index per handle is *not*
+//! encoded because it is derived at runtime). It uses its own magic
+//! (`LBM02PRT`) and is **not** an LBM 0.1 module: nothing here is accepted by
+//! the 0.1 parser, and the prototype hash is plain SHA-256 over these bytes
+//! with no relationship to 0.1 `module_hash` values.
+//!
+//! Encoding is canonical for a given prototype module: fixed-width
+//! little-endian fields, length-prefixed UTF-8 strings and byte strings, no
+//! padding and no alternative spellings. Decoding rejects trailing bytes.
+
+use std::fmt;
+
+use lbm_core::{EffectSet, Hash256};
+use lbm_hash::sha256;
+use lbm_ir::CapabilityGrant;
+
+use crate::codes::*;
+use crate::ir::{Constant, Function, PrototypeModule, Stmt, Type, ValueId};
+use crate::{MAX_BYTES, MAX_FUNCTIONS, MAX_GRANTS, MAX_STMTS, MAX_STRING, MAX_VALUES};
+
+/// Prototype magic (`LBM02PRT`).
+pub const MAGIC: [u8; 8] = *b"LBM02PRT";
+/// Draft major version.
+pub const MAJOR: u16 = 0;
+/// Draft minor version.
+pub const MINOR: u16 = 2;
+/// Draft patch version.
+pub const PATCH: u16 = 0;
+/// Draft ABI number claimed by the prototype encoding.
+pub const ABI: u16 = 2;
+
+const TYPE_UNIT: u8 = 0;
+const TYPE_BOOL: u8 = 1;
+const TYPE_U64: u8 = 2;
+const TYPE_BYTES: u8 = 3;
+const TYPE_CAP: u8 = 4;
+
+const CONST_UNIT: u8 = 0;
+const CONST_BOOL: u8 = 1;
+const CONST_U64: u8 = 2;
+const CONST_BYTES: u8 = 3;
+
+const STMT_CONST: u8 = 0;
+const STMT_CAP_REF: u8 = 1;
+const STMT_CAP_DERIVE: u8 = 2;
+const STMT_CAP_CALL: u8 = 3;
+const STMT_CALL: u8 = 4;
+const STMT_DROP: u8 = 5;
+const STMT_RETURN: u8 = 6;
+
+/// Prototype decoding failure.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DecodeError {
+    /// Stable code (see [`crate::codes`]).
+    pub code: &'static str,
+    /// Human-readable explanation.
+    pub message: String,
+}
+
+impl DecodeError {
+    fn new(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+}
+
+impl fmt::Display for DecodeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.code, self.message)
+    }
+}
+
+impl std::error::Error for DecodeError {}
+
+/// Encode the 16-byte prototype header.
+pub fn encode_header() -> Vec<u8> {
+    let mut out = Vec::with_capacity(16);
+    out.extend_from_slice(&MAGIC);
+    out.extend_from_slice(&MAJOR.to_le_bytes());
+    out.extend_from_slice(&MINOR.to_le_bytes());
+    out.extend_from_slice(&PATCH.to_le_bytes());
+    out.extend_from_slice(&ABI.to_le_bytes());
+    out
+}
+
+/// SHA-256 of a prototype encoding. Prototype-local only; not a 0.1 hash.
+pub fn proto_hash(bytes: &[u8]) -> Hash256 {
+    sha256(bytes)
+}
+
+/// Deterministically encode one prototype module.
+pub fn encode(module: &PrototypeModule) -> Vec<u8> {
+    let mut out = encode_header();
+    put_u64(&mut out, module.declared_effects.bits());
+    put_u32(&mut out, module.grants.len() as u32);
+    for grant in &module.grants {
+        put_str(&mut out, &grant.capability_id);
+        put_str(&mut out, &grant.resource_id);
+        put_str(&mut out, &grant.operation);
+        put_str(&mut out, &grant.scope);
+        put_u64(&mut out, grant.quota);
+        put_u64(&mut out, grant.expiry);
+        out.push(grant.delegation_policy);
+        put_str(&mut out, &grant.revocation_id);
+    }
+    put_u32(&mut out, module.functions.len() as u32);
+    for function in &module.functions {
+        put_str(&mut out, &function.name);
+        put_u64(&mut out, function.effects.bits());
+        put_u32(&mut out, function.params.len() as u32);
+        for ty in &function.params {
+            put_type(&mut out, *ty);
+        }
+        put_u32(&mut out, function.returns.len() as u32);
+        for ty in &function.returns {
+            put_type(&mut out, *ty);
+        }
+        put_u32(&mut out, function.body.len() as u32);
+        for stmt in &function.body {
+            put_stmt(&mut out, stmt);
+        }
+    }
+    out
+}
+
+fn put_u32(out: &mut Vec<u8>, value: u32) {
+    out.extend_from_slice(&value.to_le_bytes());
+}
+
+fn put_u64(out: &mut Vec<u8>, value: u64) {
+    out.extend_from_slice(&value.to_le_bytes());
+}
+
+fn put_str(out: &mut Vec<u8>, value: &str) {
+    put_u32(out, value.len() as u32);
+    out.extend_from_slice(value.as_bytes());
+}
+
+fn put_type(out: &mut Vec<u8>, ty: Type) {
+    match ty {
+        Type::Unit => out.push(TYPE_UNIT),
+        Type::Bool => out.push(TYPE_BOOL),
+        Type::U64 => out.push(TYPE_U64),
+        Type::Bytes => out.push(TYPE_BYTES),
+        Type::Cap(bound) => {
+            out.push(TYPE_CAP);
+            put_u64(out, bound.bits());
+        }
+    }
+}
+
+fn put_stmt(out: &mut Vec<u8>, stmt: &Stmt) {
+    match stmt {
+        Stmt::Const { dst, value } => {
+            out.push(STMT_CONST);
+            put_u32(out, *dst);
+            match value {
+                Constant::Unit => out.push(CONST_UNIT),
+                Constant::Bool(flag) => {
+                    out.push(CONST_BOOL);
+                    out.push(u8::from(*flag));
+                }
+                Constant::U64(number) => {
+                    out.push(CONST_U64);
+                    put_u64(out, *number);
+                }
+                Constant::Bytes(bytes) => {
+                    out.push(CONST_BYTES);
+                    put_u32(out, bytes.len() as u32);
+                    out.extend_from_slice(bytes);
+                }
+            }
+        }
+        Stmt::CapRef { dst, grant } => {
+            out.push(STMT_CAP_REF);
+            put_u32(out, *dst);
+            put_u32(out, *grant);
+        }
+        Stmt::CapDerive { dst, parent, grant } => {
+            out.push(STMT_CAP_DERIVE);
+            put_u32(out, *dst);
+            put_u32(out, *parent);
+            put_u32(out, *grant);
+        }
+        Stmt::CapCall { dst, cap, arg } => {
+            out.push(STMT_CAP_CALL);
+            put_u32(out, *dst);
+            put_u32(out, *cap);
+            put_u32(out, *arg);
+        }
+        Stmt::Call {
+            dsts,
+            function,
+            args,
+        } => {
+            out.push(STMT_CALL);
+            put_u32(out, dsts.len() as u32);
+            for dst in dsts {
+                put_u32(out, *dst);
+            }
+            put_u32(out, *function);
+            put_u32(out, args.len() as u32);
+            for arg in args {
+                put_u32(out, *arg);
+            }
+        }
+        Stmt::Drop { value } => {
+            out.push(STMT_DROP);
+            put_u32(out, *value);
+        }
+        Stmt::Return { values } => {
+            out.push(STMT_RETURN);
+            put_u32(out, values.len() as u32);
+            for value in values {
+                put_u32(out, *value);
+            }
+        }
+    }
+}
+
+/// Decode one prototype module; trailing bytes and out-of-range fields fail.
+pub fn decode(bytes: &[u8]) -> Result<PrototypeModule, DecodeError> {
+    let mut reader = Reader { bytes, pos: 0 };
+    if reader.take(8)? != MAGIC {
+        return Err(DecodeError::new(
+            BAD_MAGIC,
+            "prototype magic must be LBM02PRT",
+        ));
+    }
+    let major = reader.u16()?;
+    let minor = reader.u16()?;
+    let patch = reader.u16()?;
+    let abi = reader.u16()?;
+    if (major, minor, patch, abi) != (MAJOR, MINOR, PATCH, ABI) {
+        return Err(DecodeError::new(
+            UNSUPPORTED_VERSION,
+            format!("unsupported draft version {major}.{minor}.{patch} abi {abi}"),
+        ));
+    }
+    let declared_effects = reader.effects()?;
+    let grant_count = reader.count(MAX_GRANTS, "grants")?;
+    let mut grants = Vec::with_capacity(grant_count);
+    for _ in 0..grant_count {
+        grants.push(CapabilityGrant {
+            capability_id: reader.string()?,
+            resource_id: reader.string()?,
+            operation: reader.string()?,
+            scope: reader.string()?,
+            quota: reader.u64()?,
+            expiry: reader.u64()?,
+            delegation_policy: reader.u8()?,
+            revocation_id: reader.string()?,
+        });
+    }
+    let function_count = reader.count(MAX_FUNCTIONS, "functions")?;
+    let mut functions = Vec::with_capacity(function_count);
+    for _ in 0..function_count {
+        let name = reader.string()?;
+        let effects = reader.effects()?;
+        let param_count = reader.count(MAX_VALUES, "parameters")?;
+        let mut params = Vec::with_capacity(param_count);
+        for _ in 0..param_count {
+            params.push(reader.ty()?);
+        }
+        let return_count = reader.count(MAX_VALUES, "returns")?;
+        let mut returns = Vec::with_capacity(return_count);
+        for _ in 0..return_count {
+            returns.push(reader.ty()?);
+        }
+        let stmt_count = reader.count(MAX_STMTS, "statements")?;
+        let mut body = Vec::with_capacity(stmt_count);
+        for _ in 0..stmt_count {
+            body.push(reader.stmt()?);
+        }
+        functions.push(Function {
+            name,
+            params,
+            returns,
+            effects,
+            body,
+        });
+    }
+    if reader.pos != bytes.len() {
+        return Err(DecodeError::new(
+            TRAILING_BYTES,
+            format!("{} bytes remain after the module", bytes.len() - reader.pos),
+        ));
+    }
+    Ok(PrototypeModule {
+        grants,
+        declared_effects,
+        functions,
+    })
+}
+
+struct Reader<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Reader<'a> {
+    fn take(&mut self, len: usize) -> Result<&'a [u8], DecodeError> {
+        let end = self
+            .pos
+            .checked_add(len)
+            .ok_or_else(|| DecodeError::new(TRUNCATED, "field length overflow"))?;
+        if end > self.bytes.len() {
+            return Err(DecodeError::new(
+                TRUNCATED,
+                format!(
+                    "need {len} bytes at offset {}, only {} left",
+                    self.pos,
+                    self.bytes.len() - self.pos
+                ),
+            ));
+        }
+        let slice = &self.bytes[self.pos..end];
+        self.pos = end;
+        Ok(slice)
+    }
+
+    fn u8(&mut self) -> Result<u8, DecodeError> {
+        Ok(self.take(1)?[0])
+    }
+
+    fn u16(&mut self) -> Result<u16, DecodeError> {
+        let bytes = self.take(2)?;
+        Ok(u16::from_le_bytes([bytes[0], bytes[1]]))
+    }
+
+    fn u32(&mut self) -> Result<u32, DecodeError> {
+        let bytes = self.take(4)?;
+        Ok(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+    }
+
+    fn u64(&mut self) -> Result<u64, DecodeError> {
+        let bytes = self.take(8)?;
+        let mut array = [0u8; 8];
+        array.copy_from_slice(bytes);
+        Ok(u64::from_le_bytes(array))
+    }
+
+    fn count(&mut self, max: usize, what: &str) -> Result<usize, DecodeError> {
+        let value = self.u32()? as usize;
+        if value > max {
+            return Err(DecodeError::new(
+                LIMIT_EXCEEDED,
+                format!("{what} count {value} exceeds the prototype limit {max}"),
+            ));
+        }
+        Ok(value)
+    }
+
+    fn effects(&mut self) -> Result<EffectSet, DecodeError> {
+        let bits = self.u64()?;
+        EffectSet::from_bits(bits).ok_or_else(|| {
+            DecodeError::new(
+                UNKNOWN_EFFECT_BITS,
+                format!("unknown effect bits 0x{bits:016x}"),
+            )
+        })
+    }
+
+    fn string(&mut self) -> Result<String, DecodeError> {
+        let len = self.u32()? as usize;
+        if len > MAX_STRING {
+            return Err(DecodeError::new(
+                LIMIT_EXCEEDED,
+                format!("string length {len} exceeds the prototype limit {MAX_STRING}"),
+            ));
+        }
+        let bytes = self.take(len)?;
+        String::from_utf8(bytes.to_vec())
+            .map_err(|_| DecodeError::new(MALFORMED_UTF8, "string field is not valid UTF-8"))
+    }
+
+    fn constant(&mut self) -> Result<Constant, DecodeError> {
+        match self.u8()? {
+            CONST_UNIT => Ok(Constant::Unit),
+            CONST_BOOL => match self.u8()? {
+                0 => Ok(Constant::Bool(false)),
+                1 => Ok(Constant::Bool(true)),
+                other => Err(DecodeError::new(
+                    MALFORMED,
+                    format!("boolean literal byte {other} is neither 0 nor 1"),
+                )),
+            },
+            CONST_U64 => Ok(Constant::U64(self.u64()?)),
+            CONST_BYTES => {
+                let len = self.u32()? as usize;
+                if len > MAX_BYTES {
+                    return Err(DecodeError::new(
+                        LIMIT_EXCEEDED,
+                        format!(
+                            "byte literal length {len} exceeds the prototype limit {MAX_BYTES}"
+                        ),
+                    ));
+                }
+                Ok(Constant::Bytes(self.take(len)?.to_vec()))
+            }
+            other => Err(DecodeError::new(
+                UNKNOWN_TAG,
+                format!("unknown constant tag 0x{other:02x}"),
+            )),
+        }
+    }
+
+    fn ty(&mut self) -> Result<Type, DecodeError> {
+        match self.u8()? {
+            TYPE_UNIT => Ok(Type::Unit),
+            TYPE_BOOL => Ok(Type::Bool),
+            TYPE_U64 => Ok(Type::U64),
+            TYPE_BYTES => Ok(Type::Bytes),
+            TYPE_CAP => Ok(Type::Cap(self.effects()?)),
+            other => Err(DecodeError::new(
+                UNKNOWN_TAG,
+                format!("unknown type tag 0x{other:02x}"),
+            )),
+        }
+    }
+
+    fn value_list(&mut self) -> Result<Vec<ValueId>, DecodeError> {
+        let count = self.count(MAX_VALUES, "value list")?;
+        let mut values = Vec::with_capacity(count);
+        for _ in 0..count {
+            values.push(self.u32()?);
+        }
+        Ok(values)
+    }
+
+    fn stmt(&mut self) -> Result<Stmt, DecodeError> {
+        match self.u8()? {
+            STMT_CONST => {
+                let dst = self.u32()?;
+                let value = self.constant()?;
+                Ok(Stmt::Const { dst, value })
+            }
+            STMT_CAP_REF => Ok(Stmt::CapRef {
+                dst: self.u32()?,
+                grant: self.u32()?,
+            }),
+            STMT_CAP_DERIVE => Ok(Stmt::CapDerive {
+                dst: self.u32()?,
+                parent: self.u32()?,
+                grant: self.u32()?,
+            }),
+            STMT_CAP_CALL => Ok(Stmt::CapCall {
+                dst: self.u32()?,
+                cap: self.u32()?,
+                arg: self.u32()?,
+            }),
+            STMT_CALL => {
+                let dsts = self.value_list()?;
+                let function = self.u32()?;
+                let args = self.value_list()?;
+                Ok(Stmt::Call {
+                    dsts,
+                    function,
+                    args,
+                })
+            }
+            STMT_DROP => Ok(Stmt::Drop { value: self.u32()? }),
+            STMT_RETURN => Ok(Stmt::Return {
+                values: self.value_list()?,
+            }),
+            other => Err(DecodeError::new(
+                UNKNOWN_TAG,
+                format!("unknown statement tag 0x{other:02x}"),
+            )),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ir::Constant;
+
+    fn sample() -> PrototypeModule {
+        PrototypeModule {
+            grants: vec![CapabilityGrant {
+                capability_id: "emit".into(),
+                resource_id: "out".into(),
+                operation: "OUTPUT_EMIT".into(),
+                scope: "stdout".into(),
+                quota: 2,
+                expiry: 0,
+                delegation_policy: 1,
+                revocation_id: "rev".into(),
+            }],
+            declared_effects: EffectSet::PURE,
+            functions: vec![Function {
+                name: "run".into(),
+                params: vec![Type::U64],
+                returns: vec![Type::Bytes],
+                effects: EffectSet::PURE,
+                body: vec![
+                    Stmt::Const {
+                        dst: 1,
+                        value: Constant::Bytes(b"ok".to_vec()),
+                    },
+                    Stmt::CapRef { dst: 2, grant: 0 },
+                    Stmt::CapCall {
+                        dst: 3,
+                        cap: 2,
+                        arg: 1,
+                    },
+                    Stmt::Call {
+                        dsts: vec![4],
+                        function: 1,
+                        args: vec![3],
+                    },
+                    Stmt::Drop { value: 2 },
+                    Stmt::Return { values: vec![4] },
+                ],
+            }],
+        }
+    }
+
+    #[test]
+    fn roundtrip_is_deterministic_and_rejects_trailing() {
+        let module = sample();
+        let bytes = encode(&module);
+        assert_eq!(decode(&bytes).expect("decode"), module);
+        assert_eq!(encode(&module), bytes);
+        assert_eq!(
+            proto_hash(&bytes).to_hex().len(),
+            64,
+            "hash prints as 64 hex chars"
+        );
+        let mut trailing = bytes.clone();
+        trailing.push(0);
+        assert_eq!(decode(&trailing).unwrap_err().code, TRAILING_BYTES);
+    }
+}

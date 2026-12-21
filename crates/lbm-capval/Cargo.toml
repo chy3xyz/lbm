@@ -1,0 +1,25 @@
+[package]
+name = "lbm-capval"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Non-normative 0.2 draft prototype: typed, affine capability values with static derivation and runtime quota lineage"
+
+[lib]
+name = "lbm_capval"
+path = "src/lib.rs"
+
+[[bin]]
+name = "lbm-capval"
+path = "src/main.rs"
+
+[dependencies]
+lbm-core.workspace = true
+lbm-capability.workspace = true
+lbm-hash.workspace = true
+lbm-ir.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+hex.workspace = true

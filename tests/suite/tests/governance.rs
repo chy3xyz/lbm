@@ -913,3 +913,110 @@ fn capability_delegation_is_recorded() {
     assert!(read("docs/ROADMAP-production.md").contains("ADR-029"));
     assert!(read(".github/workflows/ci.yml").contains("lbm-delegation"));
 }
+
+#[test]
+fn capability_values_draft_is_recorded() {
+    let read = |relative: &str| {
+        fs::read_to_string(repo_root().join(relative))
+            .unwrap_or_else(|error| panic!("{relative}: {error}"))
+    };
+    let lib = read("crates/lbm-capval/src/lib.rs");
+    for needle in [
+        "#![forbid(unsafe_code)]",
+        "#![deny(missing_docs)]",
+        "DRAFT_VERSION",
+        "DELEGATION_ALLOWED",
+        "MAX_GRANTS",
+    ] {
+        assert!(
+            lib.contains(needle),
+            "lbm-capval/src/lib.rs must cover {needle:?}"
+        );
+    }
+    let codes = read("crates/lbm-capval/src/codes.rs");
+    for needle in [
+        "CAP_USE_AFTER_MOVE",
+        "CAP_ESCAPES_MODULE",
+        "CAP_DERIVE_REQUIRES_DELEGATION",
+        "CAP_DERIVE_WIDENS",
+        "CAP_EFFECT_BOUND",
+        "CALL_NOT_FORWARD",
+    ] {
+        assert!(
+            codes.contains(needle),
+            "lbm-capval/src/codes.rs must cover {needle:?}"
+        );
+    }
+    let verify = read("crates/lbm-capval/src/verify.rs");
+    for needle in ["fn check_derive", "fn check_call", "fn argument_fits"] {
+        assert!(
+            verify.contains(needle),
+            "lbm-capval/src/verify.rs must cover {needle:?}"
+        );
+    }
+    let eval = read("crates/lbm-capval/src/eval.rs");
+    for needle in ["fn charge", "root_grant", "CAPABILITY_EXPIRED"] {
+        assert!(
+            eval.contains(needle),
+            "lbm-capval/src/eval.rs must cover {needle:?}"
+        );
+    }
+    let codec = read("crates/lbm-capval/src/codec.rs");
+    for needle in ["LBM02PRT", "fn encode_header", "UNKNOWN_EFFECT_BITS"] {
+        assert!(
+            codec.contains(needle),
+            "lbm-capval/src/codec.rs must cover {needle:?}"
+        );
+    }
+    let campaign = read("crates/lbm-capval/src/campaign.rs");
+    assert!(campaign.contains("lbm-capval-report/1"));
+    assert!(campaign.contains("run_campaign"));
+    let report = read("tests/capval/report.json");
+    for needle in [
+        "\"schema\": \"lbm-capval-report/1\"",
+        "\"status\": \"prototype-non-normative\"",
+        "\"draft\": \"0.2.0-draft\"",
+        "\"total\": 45",
+        "\"accepted\": 6",
+        "\"rejected\": 32",
+        "\"runtime_rejected\": 7",
+        "\"case\": \"runtime_derive_widening_via_param\"",
+        "\"case\": \"derive_without_delegation_bit\"",
+        "\"proto_hash\"",
+    ] {
+        assert!(
+            report.contains(needle),
+            "tests/capval/report.json must cover {needle:?}"
+        );
+    }
+    let draft = read("docs/specification/CAP-VALUES-0.2-DRAFT.md");
+    for needle in [
+        "non-normative",
+        "0.2.0-draft",
+        "LBM02PRT",
+        "cap<E>",
+        "DELEGATION_ALLOWED",
+        "CAP_DERIVE_WIDENS",
+        "Open questions for a real 0.2",
+        "lbm-capval -- --root . campaign --check",
+    ] {
+        assert!(
+            draft.contains(needle),
+            "CAP-VALUES-0.2-DRAFT.md must cover {needle:?}"
+        );
+    }
+    let adr = read("docs/decisions/ADR-030-capability-values-draft.md");
+    for needle in [
+        "Status: proposed",
+        "non-normative prototype",
+        "does not change the 0.1 module",
+        "lbm-capval",
+        "Promotion requires",
+    ] {
+        assert!(adr.contains(needle), "ADR-030 must cover {needle:?}");
+    }
+    assert!(read("README.md").contains("docs/specification/CAP-VALUES-0.2-DRAFT.md"));
+    assert!(read("CHANGELOG.md").contains("Capability values 0.2 draft prototype"));
+    assert!(read("docs/ROADMAP-production.md").contains("ADR-030"));
+    assert!(read(".github/workflows/ci.yml").contains("lbm-capval"));
+}

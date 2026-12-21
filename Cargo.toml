@@ -39,6 +39,7 @@ members = [
     "crates/lbm-compat",
     "crates/lbm-vectors",
     "crates/lbm-delegation",
+    "crates/lbm-capval",
     "crates/lbm-fuzz",
     "crates/lbm-bench",
     "crates/lbm-cli",
@@ -98,3 +99,4 @@ lbm-install-check = { path = "crates/lbm-install-check", version = "0.1.0" }
 lbm-compat = { path = "crates/lbm-compat", version = "0.1.0" }
 lbm-vectors = { path = "crates/lbm-vectors", version = "0.1.0" }
 lbm-delegation = { path = "crates/lbm-delegation", version = "0.1.0" }
+lbm-capval = { path = "crates/lbm-capval", version = "0.1.0" }
