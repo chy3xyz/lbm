@@ -86,8 +86,8 @@
       "stage": "stage1",
       "title": "10k+ sanitized real agent plans sampled",
       "status": "open",
-      "evidence": "-",
-      "detail": "Corpus is deterministic synthetic cases, not captured traffic.",
+      "evidence": "tests/shadow/report.json",
+      "detail": "evidence present: captured_unique_plans=0 of required 10000; synthetic_unique_plans=34; sanitized=false; malformed_records=0; malformed_plans=0; executions=0; host_calls=0; gate_eligible=false",
       "reference": "docs/guide/production-validation.md#stage-1"
     },
     {
@@ -95,8 +95,8 @@
       "stage": "stage2",
       "title": "7x24 soak with RSS/CPU/latency drift checks",
       "status": "open",
-      "evidence": "-",
-      "detail": "Fault injection is scripted; sustained soak not performed.",
+      "evidence": "tests/soak/report.json",
+      "detail": "evidence present: measured_seconds=8 of required 604800 (declared required_seconds=604800); failures=0; rss_available=true; rss_growth_bytes=1556480 vs limit 33554432; drift=[module_hash_stable=true, verdicts_stable=true, evidence_digest_stable=true]; verifications=66138; executions=66138; gate_eligible=false",
       "reference": "docs/guide/production-validation.md#stage-2"
     },
     {
@@ -118,6 +118,6 @@
       "reference": "docs/RELEASE.md"
     }
   ],
-  "evidence_digest": "f946a6ce8d13c172b0263b222bacf2fefd30020973b2b8dd09e9517b856f25fc",
+  "evidence_digest": "a21a745d31e179d4a217478e217b92e485d65574ad5a7b0d730590f311d8e830",
   "notes": "Pilot gate: local evidence must pass; ADR-020/ADR-023 waivers are accepted and open items are reported. This is not a production-ready claim."
 }

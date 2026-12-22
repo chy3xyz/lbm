@@ -98,6 +98,14 @@ jobs:
         run: cargo run -q -p lbm-delegation -- --root . campaign --check
       - name: Capability values 0.2 draft prototype (campaign must match committed report)
         run: cargo run -q -p lbm-capval -- --root . campaign --check
+      - name: Shadow gateway report validation (synthetic fixture; gate stays open)
+        run: cargo run -q -p lbm-shadow -- check --report tests/shadow/report.json
+      - name: Soak smoke report validation and 7x24 dry-run plan
+        run: |
+          cargo run -q -p lbm-soak -- check --report tests/soak/report.json
+          ./scripts/soak.sh --dry-run --hours 168
+      - name: Live release trust script dry-run (no real release verification)
+        run: ./scripts/live-release-trust.sh --dry-run --tag v0.1.1 --repo chy3xyz/lbm
       - uses: actions/upload-artifact@v4
         with:
           name: sbom

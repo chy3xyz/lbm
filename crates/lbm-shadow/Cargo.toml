@@ -1,0 +1,23 @@
+[package]
+name = "lbm-shadow"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Shadow-mode verification gateway: verifies plans without executing and records rejection metrics"
+
+[[bin]]
+name = "lbm-shadow"
+path = "src/main.rs"
+
+[dependencies]
+lbm-canonical.workspace = true
+lbm-generator.workspace = true
+lbm-ir.workspace = true
+lbm-verifier.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+thiserror.workspace = true

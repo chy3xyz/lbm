@@ -516,6 +516,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "lbm-live-trust"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror",
+]
+
+[[package]]
 name = "lbm-mcp"
 version = "0.1.0"
 dependencies = [
@@ -696,6 +707,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "lbm-shadow"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "lbm-canonical",
+ "lbm-generator",
+ "lbm-ir",
+ "lbm-verifier",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror",
+]
+
+[[package]]
 name = "lbm-slo"
 version = "0.1.0"
 dependencies = [
@@ -708,6 +734,24 @@ dependencies = [
  "lbm-interpreter",
  "lbm-proof",
  "lbm-redteam",
+ "lbm-runtime",
+ "lbm-verifier",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "lbm-soak"
+version = "0.1.0"
+dependencies = [
+ "lbm-canonical",
+ "lbm-capability",
+ "lbm-core",
+ "lbm-evidence",
+ "lbm-generator",
+ "lbm-interpreter",
+ "lbm-registry",
  "lbm-runtime",
  "lbm-verifier",
  "serde",

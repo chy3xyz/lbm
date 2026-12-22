@@ -105,6 +105,13 @@ the reviewer's scope, evidence and exit criteria, and the
 waivers stay open until dated addendums to ADR-020 and ADR-023 link the real
 evidence.
 
+The review engagement package is prepared at
+[EXTERNAL-REVIEW-PACKAGE.md](../security/EXTERNAL-REVIEW-PACKAGE.md): TCB
+scope, trust boundaries, threat map, artifact and command list, finding
+handling, invitation and finding templates and a timebox. It is ready to send,
+but no reviewer has been engaged and no review has been performed; ADR-020
+therefore remains a waiver.
+
 ### Stage 1 — Real corpus + differential oracle
 
 Hand-written fixtures are too small to validate production behavior.
@@ -148,6 +155,19 @@ from actual sanitized agent traffic, and the red-team plans are synthetic
 models of injection intents rather than captured attacks. Real-traffic sampling
 remains required before claiming production validation.
 
+The production traffic instrument is `lbm-shadow`
+([SHADOW-GATEWAY.md](SHADOW-GATEWAY.md)): it feeds JSONL `ProgramPlan` records
+through the same deny-all parse → lower → canonicalize → verify path without
+executing anything (`executions` and `host_calls` are structurally zero) and
+emits `lbm-shadow-report/1`. The committed `tests/shadow/corpus.jsonl` and
+`report.json` are a deterministic synthetic fixture (40 records, 34 unique
+plans, 16 accepted, 18 rejected, `gate_eligible: false`) and do **not** close
+Stage 1. `lbm-release-gate` promotes `stage1-real-traffic` to `Pass` only when
+`tests/shadow/report.json` is schema-valid with `sanitized: true`,
+`captured_unique_plans >= 10000`, zero malformed records/plans, zero
+executions/host calls and `gate_eligible: true`; sanitization is an
+operator-run step and `sanitized` is a recorded declaration, not a proof.
+
 ### Stage 2 — Soak and chaos
 
 * **7×24 soak** on the reference host: watch RSS, CPU, latency distribution,
@@ -171,6 +191,17 @@ and boundaries: [CHAOS-CAMPAIGN.md](../security/CHAOS-CAMPAIGN.md).
 
 This does **not** close Stage 2: the 7×24 soak, OS-level faults (process kill,
 disk full, network partition) and real-clock load behavior are still required.
+
+The soak instrument is `lbm-soak` ([SOAK.md](SOAK.md), `scripts/soak.sh`): a
+continuous verify/execute/registry workload with RSS, latency, cache, registry
+and drift sampling that emits `lbm-soak-report/1`. The committed
+`tests/soak/report.json` is an 8-second smoke run (`gate_eligible: false`) and
+is **not** gate evidence. `lbm-release-gate` promotes `stage2-soak` to `Pass`
+only when `tests/soak/report.json` is schema-valid with `gate_eligible: true`,
+`measured_seconds >= 604800`, empty `failures`, RSS available with growth
+within the limit, all drift flags true and non-zero verifications/executions.
+A real 7×24 run (`./scripts/soak.sh --release --hours 168 --out tests/soak`)
+is still required.
 
 ### Stage 3 — Graded production rollout
 
@@ -205,6 +236,23 @@ proof turnaround P99, and capability escapes aggregated from the chaos and
 red-team campaigns. This is **not shadow-mode traffic** and **does not close
 Stage 3**: shadow mode, canary, GA kill switch and real-traffic SLO enforcement
 still require production load.
+
+Two production instruments now support this stage. `lbm-shadow` supplies the
+shadow-mode verification metrics without executing candidates once fed a
+sanitized captured corpus. `lbm-live-trust`
+([LIVE-RELEASE-TRUST.md](LIVE-RELEASE-TRUST.md),
+`scripts/live-release-trust.sh`) verifies `SHA256SUMS`, runs `cosign
+verify-blob` with the release workflow identity regexp and GitHub OIDC issuer,
+and runs `gh attestation verify` for every signed artifact of a real tagged
+release, emitting `lbm-live-release-trust/1`; no report is committed because no
+tagged release has been verified with `cosign`, so
+`stage3-live-release-trust` remains Open and promotes only at `gate_eligible`
+with `all_verified`, `checksums_verified`, `sbom_present`, at least three
+archive artifacts plus SBOM and checksums artifacts, every artifact verified,
+empty failures and a valid tag/commit/timestamp. The rollout itself (shadow →
+canary → GA, kill switch, SLO attainment) remains open with no committed
+record producer or gate reader yet; the operating procedure is
+[PILOT-ROLLOUT.md](../operations/PILOT-ROLLOUT.md).
 
 ### Stage 4 — Data flywheel
 
@@ -245,6 +293,18 @@ waivers (ADR-020, ADR-023) and four open items are reported explicitly.
 The gate fails closed on missing or tampered reports, so it is the check to run
 before tagging a release or reporting readiness. It is an evidence-consistency
 decision, not a campaign runner and not a safety guarantee.
+
+Three optional evidence artifacts now back open checks:
+`tests/shadow/report.json` (`stage1-real-traffic`),
+`tests/soak/report.json` (`stage2-soak`) and
+`tests/live-release-trust/report.json` (`stage3-live-release-trust`). Missing
+evidence stays `Open`, malformed or schema-mismatched evidence is `Fail`,
+below-threshold or failed-verification evidence stays `Open`, and only
+recomputed thresholds promote to `Pass`; `stage3-rollout` has no producer yet
+and remains `Open`. Today's committed shadow and soak reports are
+synthetic/short smoke evidence below threshold, so `pilot` is `ready` and
+`production` stays `blocked`. See
+[RELEASE-GATE.md](../security/RELEASE-GATE.md#optional-evidence-promotion).
 
 ## 3. What this unlocks for marketing
 

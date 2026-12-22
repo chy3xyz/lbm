@@ -50,16 +50,48 @@ checkout:
 | `stage3-slo` | `tests/slo/report.json` | every enforced SLO passes |
 | `governance-evidence` | `tests/suite/tests/governance.rs` | all six campaign-record tests present |
 
-Non-local items are recorded but do not claim local proof:
+Non-local items are recorded but do not claim local proof. Three of them
+promote from optional committed evidence as described in the next section:
 
 | Check | Status | Reference |
 |-------|--------|-----------|
 | `stage0-external-review` | waived | [ADR-020](../decisions/ADR-020-external-review-waiver.md) |
 | `stage0-72h-fuzz` | waived | [ADR-023](../decisions/ADR-023-fuzz-campaign-gate-waiver.md) |
-| `stage1-real-traffic` | open | [production-validation.md §Stage 1](../guide/production-validation.md#stage-1) |
-| `stage2-soak` | open | [production-validation.md §Stage 2](../guide/production-validation.md#stage-2) |
-| `stage3-rollout` | open | [production-validation.md §Stage 3](../guide/production-validation.md#stage-3) |
-| `stage3-live-release-trust` | open | [RELEASE.md](../RELEASE.md) |
+| `stage1-real-traffic` | open (promotes from `tests/shadow/report.json`) | [production-validation.md §Stage 1](../guide/production-validation.md#stage-1) |
+| `stage2-soak` | open (promotes from `tests/soak/report.json`) | [production-validation.md §Stage 2](../guide/production-validation.md#stage-2) |
+| `stage3-rollout` | open (no record producer yet) | [production-validation.md §Stage 3](../guide/production-validation.md#stage-3) |
+| `stage3-live-release-trust` | open (promotes from `tests/live-release-trust/report.json`) | [RELEASE.md](../RELEASE.md) |
+
+## Optional evidence promotion
+
+Three checks read an optional committed artifact and promote from `Open` to
+`Pass` only when it is present, well formed and meets every threshold. Each
+rule recomputes the condition from raw fields, so editing a report to claim
+`gate_eligible: true` or `all_verified: true` without the underlying counts
+cannot pass.
+
+| Check | Artifact | Schema | Promotes to `Pass` only when |
+|-------|----------|--------|------------------------------|
+| `stage1-real-traffic` | `tests/shadow/report.json` | `lbm-shadow-report/1` | mode `shadow-verification`, `sanitized`, `captured_unique_plans >= 10000`, zero malformed records/plans, zero executions/host calls, `gate_eligible` |
+| `stage2-soak` | `tests/soak/report.json` | `lbm-soak-report/1` | `gate_eligible`, `measured_seconds >= 604800`, `required_seconds >= 604800`, empty `failures`, `rss_available`, RSS growth within the limit, all three drift flags true, non-zero verifications/executions |
+| `stage3-live-release-trust` | `tests/live-release-trust/report.json` | `lbm-live-release-trust/1` | `gate_eligible`, `all_verified`, `checksums_verified`, `sbom_present`, empty `failures`, tag starting `v`, 40-hex commit, `verified_at_unix > 0`, `archive_count >= 3` matching at least three archive artifacts plus SBOM and checksums artifacts, every artifact `cosign_ok` and `attestation_ok` |
+
+Status semantics for these files:
+
+* **absent** — check is `Open`, evidence `-`, original rationale retained;
+* **unparseable JSON, wrong schema, missing/wrong-typed required field or invalid enum** — check is `Fail` (tamper detection that blocks even `pilot`);
+* **well formed but below threshold or failed verification** — check is `Open` with the artifact path and actual values in `detail`;
+* **all conditions met** — check is `Pass`.
+
+The committed evidence today is a synthetic 34-unique-plan shadow report and an
+8-second soak smoke report, both `gate_eligible: false`; no live
+release-trust report exists. All three checks therefore remain `Open`.
+`stage3-rollout` still has no evidence producer or reader and remains `Open`;
+[PILOT-ROLLOUT.md](../operations/PILOT-ROLLOUT.md) defines the records an
+operator should retain until that contract is added. Producers and runbooks:
+[SHADOW-GATEWAY.md](../guide/SHADOW-GATEWAY.md), [SOAK.md](../guide/SOAK.md),
+[LIVE-RELEASE-TRUST.md](../guide/LIVE-RELEASE-TRUST.md) and
+[ADR-031](../decisions/ADR-031-production-evidence-tooling.md).
 
 ## Decision rules
 

@@ -1,0 +1,19 @@
+[package]
+name = "lbm-live-trust"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Live release trust evidence: cosign verify-blob and gh attestation verify capture for a real tagged release"
+
+[[bin]]
+name = "lbm-live-trust"
+path = "src/main.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+thiserror.workspace = true

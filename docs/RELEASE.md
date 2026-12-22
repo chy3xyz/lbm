@@ -74,6 +74,29 @@ gh attestation verify lbm-v0.1.1-x86_64-unknown-linux-gnu.tar.gz --repo <owner>/
 python3 -m json.tool sbom.cdx.json | head
 ```
 
+### Capturing live release-trust evidence
+
+`scripts/live-release-trust.sh` automates steps 2 and 3 for every signed asset
+of a published release and writes a machine-readable
+`lbm-live-release-trust/1` report for the release gate:
+
+```sh
+./scripts/live-release-trust.sh \
+  --tag vX.Y.Z \
+  --commit "$(git rev-parse vX.Y.Z^{commit})" \
+  --repo <owner>/<repo> \
+  --out tests/live-release-trust
+```
+
+It requires `cosign` and an authenticated `gh`; `--dry-run` prints the
+commands without touching the network. The script downloads the release assets
+with `gh release download`, then `lbm-live-trust record` checks `SHA256SUMS`,
+runs `cosign verify-blob` (workflow identity regexp + GitHub OIDC issuer) and
+`gh attestation verify` for every archive, `sbom.cdx.json` and `SHA256SUMS`,
+and exits non-zero unless every artifact verifies. The report is evidence
+capture of the official tools' verdicts, not an independent cryptographic
+implementation; see [LIVE-RELEASE-TRUST.md](guide/LIVE-RELEASE-TRUST.md).
+
 ## Rollback and advisory handling
 
 * A broken or vulnerable release is **not** silently replaced: publish a new
@@ -95,3 +118,6 @@ python3 -m json.tool sbom.cdx.json | head
   first end-to-end GitHub run.
 * `ROADMAP-production.md` exit criteria still require a clean 72-hour
   coverage-guided fuzz campaign and the external review (P0-7).
+* No tagged release has been verified with `cosign`/`gh` in this snapshot;
+  `tests/live-release-trust/report.json` does not exist and `lbm-live-trust`
+  has only been exercised against fake tools in tests.

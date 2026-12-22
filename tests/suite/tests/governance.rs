@@ -1128,3 +1128,304 @@ fn capability_values_draft_is_recorded() {
     assert!(read("docs/ROADMAP-production.md").contains("ADR-030"));
     assert!(read(".github/workflows/ci.yml").contains("lbm-capval"));
 }
+
+#[test]
+fn production_evidence_tooling_is_recorded() {
+    let read = |relative: &str| {
+        fs::read_to_string(repo_root().join(relative))
+            .unwrap_or_else(|error| panic!("{relative}: {error}"))
+    };
+
+    let shadow = read("crates/lbm-shadow/src/lib.rs");
+    for needle in [
+        "#![forbid(unsafe_code)]",
+        "#![deny(missing_docs)]",
+        "lbm-shadow-report/1",
+        "shadow-verification",
+        "MIN_CAPTURED_PLANS",
+        "pub fn evaluate_corpus",
+        "pub fn gate_eligible",
+        "pub fn check_report_text",
+    ] {
+        assert!(
+            shadow.contains(needle),
+            "lbm-shadow/src/lib.rs must cover {needle:?}"
+        );
+    }
+    let shadow_main = read("crates/lbm-shadow/src/main.rs");
+    for needle in ["run --corpus", "check --report"] {
+        assert!(
+            shadow_main.contains(needle),
+            "lbm-shadow/src/main.rs must cover {needle:?}"
+        );
+    }
+    let shadow_report = read("tests/shadow/report.json");
+    for needle in [
+        "\"schema\": \"lbm-shadow-report/1\"",
+        "\"mode\": \"shadow-verification\"",
+        "\"provenance\": \"synthetic\"",
+        "\"records_total\": 40",
+        "\"duplicate_plans\": 6",
+        "\"unique_plans\": 34",
+        "\"captured_unique_plans\": 0",
+        "\"accepted\": 16",
+        "\"rejected\": 18",
+        "\"malformed_plans\": 0",
+        "\"executions\": 0",
+        "\"host_calls\": 0",
+        "\"sanitized\": false",
+        "\"gate_eligible\": false",
+    ] {
+        assert!(
+            shadow_report.contains(needle),
+            "tests/shadow/report.json must cover {needle:?}"
+        );
+    }
+    assert!(read("tests/shadow/corpus.jsonl").lines().count() >= 40);
+
+    let soak = read("crates/lbm-soak/src/lib.rs");
+    for needle in [
+        "#![forbid(unsafe_code)]",
+        "#![deny(missing_docs)]",
+        "lbm-soak-report/1",
+        "REQUIRED_SOAK_SECONDS: u64 = 7 * 24 * 60 * 60",
+        "DEFAULT_MAX_RSS_GROWTH_BYTES",
+        "pub fn run_soak",
+        "pub fn sample_rss_bytes",
+        "pub fn compute_gate_eligible",
+        "pub fn validate_report",
+    ] {
+        assert!(
+            soak.contains(needle),
+            "lbm-soak/src/lib.rs must cover {needle:?}"
+        );
+    }
+    let soak_report = read("tests/soak/report.json");
+    for needle in [
+        "\"schema\": \"lbm-soak-report/1\"",
+        "\"measured_seconds\": 8",
+        "\"required_seconds\": 604800",
+        "\"registry_reload_ok\": true",
+        "\"rss_available\": true",
+        "\"failures\": []",
+        "\"gate_eligible\": false",
+    ] {
+        assert!(
+            soak_report.contains(needle),
+            "tests/soak/report.json must cover {needle:?}"
+        );
+    }
+    let soak_script = read("scripts/soak.sh");
+    for needle in ["--hours", "--dry-run", "lbm-soak", "604800"] {
+        assert!(
+            soak_script.contains(needle),
+            "scripts/soak.sh must cover {needle:?}"
+        );
+    }
+
+    let live = read("crates/lbm-live-trust/src/lib.rs");
+    for needle in [
+        "#![forbid(unsafe_code)]",
+        "#![deny(missing_docs)]",
+        "lbm-live-release-trust/1",
+        "GITHUB_OIDC_ISSUER",
+        "MIN_GATE_ARCHIVES: usize = 3",
+        "cosign",
+        "attestation",
+        "pub fn record_release",
+        "pub fn compute_all_verified",
+        "pub fn compute_gate_eligible",
+        "pub fn validate_report",
+    ] {
+        assert!(
+            live.contains(needle),
+            "lbm-live-trust/src/lib.rs must cover {needle:?}"
+        );
+    }
+    let live_script = read("scripts/live-release-trust.sh");
+    for needle in [
+        "gh release download",
+        "lbm-live-trust",
+        "--dry-run",
+        "verify-blob",
+    ] {
+        assert!(
+            live_script.contains(needle),
+            "scripts/live-release-trust.sh must cover {needle:?}"
+        );
+    }
+    assert!(
+        !repo_root()
+            .join("tests/live-release-trust/report.json")
+            .exists(),
+        "no live release-trust report may be committed without a real verified release"
+    );
+
+    let gate = read("crates/lbm-release-gate/src/lib.rs");
+    for needle in [
+        "tests/shadow/report.json",
+        "tests/soak/report.json",
+        "tests/live-release-trust/report.json",
+        "SHADOW_REPORT_SCHEMA",
+        "SOAK_REPORT_SCHEMA",
+        "LIVE_TRUST_REPORT_SCHEMA",
+        "SHADOW_MIN_CAPTURED_PLANS",
+        "SOAK_MIN_SECONDS",
+        "LIVE_TRUST_MIN_ARCHIVES",
+        "fn optional_evidence_check",
+    ] {
+        assert!(
+            gate.contains(needle),
+            "lbm-release-gate/src/lib.rs must cover {needle:?}"
+        );
+    }
+    let gate_report = read("tests/release-gate/report.json");
+    for needle in [
+        "\"schema\": \"lbm-release-gate/1\"",
+        "\"mode\": \"pilot\"",
+        "\"verdict\": \"ready\"",
+        "\"pass\": 6",
+        "\"fail\": 0",
+        "\"waived\": 2",
+        "\"open\": 4",
+        "\"id\": \"stage1-real-traffic\"",
+        "\"id\": \"stage2-soak\"",
+        "\"id\": \"stage3-live-release-trust\"",
+        "\"status\": \"open\"",
+    ] {
+        assert!(
+            gate_report.contains(needle),
+            "tests/release-gate/report.json must cover {needle:?}"
+        );
+    }
+
+    for (path, needles) in [
+        (
+            "docs/guide/SHADOW-GATEWAY.md",
+            vec![
+                "lbm-shadow-report/1",
+                "gate_eligible",
+                "captured_unique_plans",
+                "stage1-real-traffic",
+                "No execution, ever.",
+            ],
+        ),
+        (
+            "docs/guide/SOAK.md",
+            vec![
+                "lbm-soak-report/1",
+                "604800",
+                "gate_eligible",
+                "stage2-soak",
+                "scripts/soak.sh",
+            ],
+        ),
+        (
+            "docs/guide/LIVE-RELEASE-TRUST.md",
+            vec![
+                "lbm-live-release-trust/1",
+                "cosign verify-blob",
+                "gh attestation verify",
+                "stage3-live-release-trust",
+                "scripts/live-release-trust.sh",
+            ],
+        ),
+        (
+            "docs/security/EXTERNAL-REVIEW-PACKAGE.md",
+            vec![
+                "no independent review has been",
+                "stage0-external-review",
+                "ADR-020",
+                "Finding",
+                "scope",
+            ],
+        ),
+        (
+            "docs/operations/PILOT-ROLLOUT.md",
+            vec![
+                "shadow → canary → GA",
+                "kill switch",
+                "stage3-rollout",
+                "ADR-020",
+                "sanitiz",
+            ],
+        ),
+        (
+            "docs/decisions/ADR-031-production-evidence-tooling.md",
+            vec![
+                "lbm-shadow",
+                "lbm-soak",
+                "lbm-live-trust",
+                "lbm-live-release-trust/1",
+                "stage3-rollout",
+                "does not change the 0.1 module format",
+            ],
+        ),
+    ] {
+        let text = read(path);
+        for needle in needles {
+            assert!(text.contains(needle), "{path} must cover {needle:?}");
+        }
+    }
+
+    let readme = read("README.md");
+    for needle in [
+        "docs/guide/SHADOW-GATEWAY.md",
+        "docs/guide/SOAK.md",
+        "docs/guide/LIVE-RELEASE-TRUST.md",
+        "docs/security/EXTERNAL-REVIEW-PACKAGE.md",
+        "docs/operations/PILOT-ROLLOUT.md",
+        "ADR-031",
+        "lbm-shadow",
+        "lbm-soak",
+        "lbm-live-trust",
+    ] {
+        assert!(readme.contains(needle), "README.md must cover {needle:?}");
+    }
+    let changelog = read("CHANGELOG.md");
+    assert!(changelog.contains("Production-validation evidence tooling (ADR-031)"));
+    assert!(changelog.contains("408 total"));
+    let roadmap = read("docs/ROADMAP-production.md");
+    assert!(roadmap.contains("ADR-031"));
+    assert!(roadmap.contains("Production validation evidence tooling (ADR-031)"));
+    assert!(roadmap.contains("408 passing"));
+    let gate_doc = read("docs/security/RELEASE-GATE.md");
+    for needle in [
+        "Optional evidence promotion",
+        "tests/shadow/report.json",
+        "tests/soak/report.json",
+        "tests/live-release-trust/report.json",
+        "604800",
+        "10000",
+    ] {
+        assert!(
+            gate_doc.contains(needle),
+            "docs/security/RELEASE-GATE.md must cover {needle:?}"
+        );
+    }
+    let validation = read("docs/guide/production-validation.md");
+    for needle in [
+        "SHADOW-GATEWAY.md",
+        "SOAK.md",
+        "LIVE-RELEASE-TRUST.md",
+        "PILOT-ROLLOUT.md",
+        "EXTERNAL-REVIEW-PACKAGE.md",
+    ] {
+        assert!(
+            validation.contains(needle),
+            "production-validation.md must cover {needle:?}"
+        );
+    }
+    let release = read("docs/RELEASE.md");
+    assert!(release.contains("scripts/live-release-trust.sh"));
+    assert!(release.contains("LIVE-RELEASE-TRUST.md"));
+    let ci = read(".github/workflows/ci.yml");
+    for needle in [
+        "lbm-shadow",
+        "lbm-soak",
+        "scripts/soak.sh --dry-run",
+        "scripts/live-release-trust.sh --dry-run",
+    ] {
+        assert!(ci.contains(needle), "ci.yml must cover {needle:?}");
+    }
+}

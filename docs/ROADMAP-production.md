@@ -1,6 +1,6 @@
 # LBM production readiness roadmap
 
-Status: living plan · Snapshot: 2026-12-18
+Status: living plan · Snapshot: 2026-12-22
 
 This document turns the "MVP → production" gap analysis into an ordered,
 verifiable work plan. The MVP is a single-process reference implementation with
@@ -21,12 +21,12 @@ Effort figures are rough engineer-days (one engineer familiar with the code).
 | Area | State at snapshot |
 |------|-------------------|
 | Acceptance criteria | 26 rows in `LBM-0.1.md` §6: 23 MVP rows plus lifecycle (24, ADR-008), registry durability (25, ADR-009) and deterministic deadlines (26, ADR-010); security gate recorded in ADR-011 |
-| Tests | 326 passing, 0 failed (`cargo test --workspace`), green on stable and on MSRV Rust 1.85.0 |
+| Tests | 408 passing, 0 failed (`cargo test --workspace`), green on stable and on MSRV Rust 1.85.0 |
 | Quality gate | `./scripts/check.sh`: fmt, `clippy -D warnings`, workspace tests, 20k deterministic fuzz inputs; CI also runs rustdoc (`docs`) and benchmark regression (`bench`) jobs |
 | Pinned fixtures | 5 fixtures unchanged; pinned hashes in README |
 | Dependencies | `sha2` 0.10 (+ 0.11.0 pinned in `Cargo.lock` for the `ed25519-dalek` 3 chain), `serde`/`serde_json`, `thiserror`, `hex`, `ed25519-dalek` 3.0.0 (`curve25519-dalek` 5.1.0); no `unsafe` anywhere; `cargo audit` and `cargo deny check` clean |
 | CI | `check` matrix Linux/macOS/Windows × {stable, 1.85.0}; `docs` (`RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`); `bench` (`scripts/bench.sh 10.0`); `fuzz` (100k campaign); `fuzz-targets` (cargo-fuzz, 5 targets); `security` (cargo-audit, cargo-deny, SBOM); tag-driven `release` workflow (keyless Sigstore signatures + provenance attestations, SBOM attached) |
-| Governance | `docs/SEMVER.md`, `CHANGELOG.md`, `#![deny(missing_docs)]` on every library crate, `tests/suite/tests/governance.rs` (ADR-019); signed policy bundles + operations runbooks (ADR-021); Stage 0 gate tooling (`docs/security/SECURITY-REVIEW-CHECKLIST.md`, `docs/security/FUZZ-CAMPAIGN.md`, `scripts/fuzz-campaign.sh`) prepared but neither gate run; `lbm-release-gate` aggregates all Stage 0–3 evidence into one `lbm-release-gate/1` pilot/production go/no-go decision (`docs/security/RELEASE-GATE.md`), pilot currently `ready`, production `blocked`; `lbm-flywheel` closes the local Stage 4 loop (rejected plans → fuzz seeds + `docs/TRANSPARENCY.md`); `lbm-install-check` exercises exit criterion 6 offline on one platform (stage → unpack → smoke-test the release binary, `docs/guide/INSTALL-VERIFICATION.md`), multi-platform half runs in the release workflow; `lbm-delegation` delivers the P2-4 host-side delegation protocol (ADR-029, `docs/guide/DELEGATION.md`) |
+| Governance | `docs/SEMVER.md`, `CHANGELOG.md`, `#![deny(missing_docs)]` on every library crate, `tests/suite/tests/governance.rs` (ADR-019); signed policy bundles + operations runbooks (ADR-021); Stage 0 gate tooling (`docs/security/SECURITY-REVIEW-CHECKLIST.md`, `docs/security/FUZZ-CAMPAIGN.md`, `scripts/fuzz-campaign.sh`) prepared but neither gate run; `lbm-release-gate` aggregates all Stage 0–3 evidence into one `lbm-release-gate/1` pilot/production go/no-go decision (`docs/security/RELEASE-GATE.md`), pilot currently `ready`, production `blocked`; `lbm-flywheel` closes the local Stage 4 loop (rejected plans → fuzz seeds + `docs/TRANSPARENCY.md`); `lbm-install-check` exercises exit criterion 6 offline on one platform (stage → unpack → smoke-test the release binary, `docs/guide/INSTALL-VERIFICATION.md`), multi-platform half runs in the release workflow; `lbm-delegation` delivers the P2-4 host-side delegation protocol (ADR-029, `docs/guide/DELEGATION.md`); `lbm-shadow`, `lbm-soak` and `lbm-live-trust` supply the Stage 1/2/3 production evidence artifacts whose gate checks promote only at threshold (ADR-031), with `scripts/soak.sh`, `scripts/live-release-trust.sh`, a ready-to-send external-review package and a pilot rollout playbook |
 
 ## P0 — required before handling real permissions or data
 
@@ -62,6 +62,25 @@ Effort figures are rough engineer-days (one engineer familiar with the code).
 | P2-5 | Interop and standardisation | Conformance suite + golden vectors for third-party implementations, stable specification beyond Architecture Draft | 10–15 | **Deferred** (ADR-022); golden vectors delivered (ADR-028): `lbm-vectors` generates, drift-checks and replays `tests/vectors/vectors.json` (parse/plan/verify/execute) for third-party conformance (`docs/guide/GOLDEN-VECTORS.md`) — external standardisation still outside repository control |
 | P2-6 | Forward compatibility and migration | Unknown TLV tags are rejected in 0.1; future minor versions need optional-tag skipping, module feature negotiation, migration tooling | 5–8 | **Deferred** (ADR-022); analysis tooling added (ADR-027): `lbm-compat` classifies unknown sections/TLVs, negotiates compatibility and checks migration feasibility (`docs/guide/COMPAT.md`) — still requires a format revision to close |
 | P2-7 | MCP agent interface | Model Context Protocol server so AI agents can call build/verify/run/prove without shelling out to text CLI | 2–4 | **Done** (ADR-026): `lbm-mcp` stdio JSON-RPC server exposing four tools as a thin CLI adapter returning verbatim `lbm-cli/1` envelopes; `LBM_BIN` pinning, host-controlled policy, no new dependencies, no authority change; 15 protocol and round-trip tests |
+
+### Production validation evidence tooling (ADR-031)
+
+The machinery for the four open production-gate items is delivered without
+changing any 0.1 format: `lbm-shadow` verifies `ProgramPlan` JSONL in shadow
+mode without executing (`lbm-shadow-report/1`), `lbm-soak` runs a sustained
+verify/execute/registry workload with RSS/latency/registry/drift sampling
+(`lbm-soak-report/1`), and `lbm-live-trust` captures `cosign verify-blob` plus
+`gh attestation verify` for a real tagged release
+(`lbm-live-release-trust/1`). `lbm-release-gate` promotes `stage1-real-traffic`,
+`stage2-soak` and `stage3-live-release-trust` only when the optional evidence
+exists, is well formed and meets recomputed thresholds; malformed evidence
+fails closed. The committed shadow fixture (synthetic, 34 unique plans) and
+8-second soak smoke report stay below threshold (`gate_eligible: false`), no
+live release-trust report is committed, and `stage3-rollout` has no record
+producer or gate reader yet. The external-review package
+(`docs/security/EXTERNAL-REVIEW-PACKAGE.md`) and pilot rollout playbook
+(`docs/operations/PILOT-ROLLOUT.md`) are ready for human/organizational
+execution; ADR-020 and ADR-023 remain waivers until real evidence exists.
 
 ### 0.2 capability values — exploratory prototype (non-normative)
 
@@ -101,7 +120,7 @@ recorded in the repository:
 3. Fuzz campaign with coverage guidance runs for at least 72 hours clean;
    `cargo audit`/`cargo deny` are clean; SBOM is published with the release.
 
-## Production status at snapshot (2026-12-18)
+## Production status at snapshot (2026-12-22)
 
 | Criterion | Status |
 |-----------|--------|
@@ -112,7 +131,10 @@ recorded in the repository:
 The workspace is therefore **pilot-ready under written waivers, not
 unconditionally production-ready**. Exit criterion 2 and the 72-hour duration
 of criterion 3 remain outstanding until the external review and long-running
-campaign are completed and recorded.
+campaign are completed and recorded. The ADR-031 evidence tooling and
+review/pilot documents are in place, but no real traffic, 7×24 soak, rollout
+record or live release-trust report exists in the repository, so the production
+verdict remains `blocked`.
 4. Crash/concurrency tests demonstrate no registry corruption; expiry and
    revocation are covered end to end in tests and documented in `EFFECT-0.1.md`.
 5. CI is green on Linux, macOS and Windows, on stable Rust and the declared

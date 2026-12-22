@@ -1,0 +1,30 @@
+{
+  "schema": "lbm-soak-report/1",
+  "target_seconds": 8,
+  "measured_seconds": 8,
+  "required_seconds": 604800,
+  "iterations": 66138,
+  "verifications": 66138,
+  "executions": 66138,
+  "cache_hits": 66135,
+  "cache_misses": 3,
+  "registry_objects": 3,
+  "registry_bytes": 8203,
+  "registry_reload_ok": true,
+  "rss_available": true,
+  "rss_start_bytes": 1605632,
+  "rss_end_bytes": 3162112,
+  "rss_peak_bytes": 3162112,
+  "rss_growth_bytes": 1556480,
+  "rss_growth_limit_bytes": 33554432,
+  "latency_p50_us": 102,
+  "latency_p99_us": 143,
+  "latency_max_us": 12168,
+  "drift": {
+    "module_hash_stable": true,
+    "verdicts_stable": true,
+    "evidence_digest_stable": true
+  },
+  "failures": [],
+  "gate_eligible": false
+}

@@ -10,6 +10,28 @@ with every entry.
 
 ### Added
 
+- **Production-validation evidence tooling (ADR-031).** Three additive crates
+  make real-traffic, soak and live release evidence machine-checkable without
+  changing the 0.1 module format, verifier, runtime or pinned hashes:
+  `lbm-shadow` (deny-all plan gateway that never executes, `lbm-shadow-report/1`),
+  `lbm-soak` (`scripts/soak.sh`, continuous verify/execute/registry workload
+  with RSS/latency/cache/registry/drift sampling, `lbm-soak-report/1`) and
+  `lbm-live-trust` (`scripts/live-release-trust.sh`, checksum verification plus
+  `cosign verify-blob` and `gh attestation verify` capture for every signed
+  artifact of a real tagged release, `lbm-live-release-trust/1`).
+  `lbm-release-gate` reads optional `tests/shadow/report.json`,
+  `tests/soak/report.json` and `tests/live-release-trust/report.json`: absent
+  stays `Open`, malformed or schema-mismatched is `Fail`, well formed below
+  threshold stays `Open`, and only recomputed thresholds promote a check to
+  `Pass` (forged `gate_eligible` / `all_verified` flags are ignored).
+  Committed evidence is a synthetic 34-unique-plan shadow run
+  (`gate_eligible: false`) and an 8-second soak smoke run
+  (`gate_eligible: false`); no live release-trust report is committed.
+  Added `docs/guide/SHADOW-GATEWAY.md`, `docs/guide/SOAK.md`,
+  `docs/guide/LIVE-RELEASE-TRUST.md`,
+  `docs/security/EXTERNAL-REVIEW-PACKAGE.md`,
+  `docs/operations/PILOT-ROLLOUT.md`; the workspace test count grew to 408 total. The production
+  gate remains `blocked` and `stage3-rollout` remains `Open`.
 - **0.2 capability-values prototype: cross-module components.** `lbm-capval`
   adds hash-pinned module imports and exports, statement tag `9`
   (`call.import`), a component linker and component execution: imports pin

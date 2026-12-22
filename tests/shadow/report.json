@@ -1,0 +1,33 @@
+{
+  "schema": "lbm-shadow-report/1",
+  "mode": "shadow-verification",
+  "provenance": "synthetic",
+  "records_total": 40,
+  "malformed_records": 0,
+  "duplicate_plans": 6,
+  "unique_plans": 34,
+  "captured_unique_plans": 0,
+  "synthetic_unique_plans": 34,
+  "accepted": 16,
+  "rejected": 18,
+  "malformed_plans": 0,
+  "sanitized": false,
+  "labeled": 34,
+  "false_positives": 0,
+  "false_negatives": 0,
+  "executions": 0,
+  "host_calls": 0,
+  "rejection_codes": {
+    "CAPABILITY_NOT_ALLOWED": 14,
+    "EFFECT_NOT_ALLOWED": 12,
+    "RESOURCE_LIMIT_EXCEEDED": 4,
+    "UNDECLARED_EFFECT": 2
+  },
+  "latency": {
+    "samples": 34,
+    "p50_us": 173,
+    "p99_us": 594,
+    "max_us": 594
+  },
+  "gate_eligible": false
+}

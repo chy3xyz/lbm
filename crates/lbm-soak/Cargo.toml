@@ -1,0 +1,26 @@
+[package]
+name = "lbm-soak"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Sustained soak harness: real LBM 0.1 pipeline workload, RSS/latency/registry/drift sampling and lbm-soak-report/1 evidence"
+
+[[bin]]
+name = "lbm-soak"
+path = "src/main.rs"
+
+[dependencies]
+lbm-canonical.workspace = true
+lbm-capability.workspace = true
+lbm-core.workspace = true
+lbm-evidence.workspace = true
+lbm-generator.workspace = true
+lbm-interpreter.workspace = true
+lbm-registry.workspace = true
+lbm-runtime.workspace = true
+lbm-verifier.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

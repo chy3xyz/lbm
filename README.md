@@ -4,7 +4,7 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Rust 1.85+](https://img.shields.io/badge/rustc-1.85%2B-orange.svg)](https://www.rust-lang.org/)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
-[![Tests](https://img.shields.io/badge/tests-333%20passing-success)](#testing)
+[![Tests](https://img.shields.io/badge/tests-408%20passing-success)](#testing)
 
 ![LBM 30-second demo: build, verify, run and prove an arithmetic module](docs/assets/demo.gif)
 
@@ -57,7 +57,13 @@ ship AI-produced programs inside a real trust boundary.
   permission.
 * 🤖 **Agent-ready** — an MCP server exposes `build/verify/run/prove` to AI
   agents over stdio (ADR-026).
-* 🧪 **Batteries included** — 333 tests, five cargo-fuzz targets, CI on
+* 🛡️ **Production evidence pipeline** — `lbm-shadow` verifies untrusted agent
+  plans without executing, `lbm-soak` measures 7×24 RSS/latency/registry drift
+  and `lbm-live-trust` captures `cosign verify-blob` + `gh attestation verify`
+  for a tagged release; the release gate promotes a check only from valid
+  evidence at threshold, and an external-review package plus pilot rollout
+  playbook are ready (ADR-031).
+* 🧪 **Batteries included** — 408 tests, five cargo-fuzz targets, CI on
   Linux/macOS/Windows × stable/1.85, audit/deny/SBOM gates.
 * ⚡ **Cheap to verify** — parse, verify and execute a module in single-digit
   µs; see the [honest performance vs productivity comparison](docs/guide/performance-productivity.md).
@@ -74,7 +80,7 @@ AI-generated programs — plus the 0.1.1 bounded-loop and acyclic internal-call
 extensions and the post-0.1 exchange, proof, registry, WASM and fuzzing
 subsystems.
 
-The repository is a single Rust workspace (30 library/tool crates plus an
+The repository is a single Rust workspace (33 library/tool crates plus an
 integration-test suite, and the separate cargo-fuzz crate under `fuzz/`). Every guarantee below
 is backed by code and tests, and every deviation from the draft specification
 is recorded in `docs/decisions/`. New here? Start with the
@@ -295,6 +301,9 @@ separate cargo-fuzz crate under `fuzz/` (excluded from the workspace).
 | `lbm-vectors` | P2-5 golden conformance vectors: generates, drift-checks and replays `tests/vectors/vectors.json` (parse/plan/verify/execute) for third-party implementations (`docs/guide/GOLDEN-VECTORS.md`, ADR-028) |
 | `lbm-delegation` | P2-4 capability delegation chains: signed, attenuating host-side tokens with `TrustStore`-anchored roots, per-hop delegatee key pinning, `DELEGATION_ALLOWED` policy bit, revocation/window/binding checks, CLI and a 22-case campaign (`docs/guide/DELEGATION.md`, ADR-029) |
 | `lbm-capval` | non-normative 0.2 draft prototype: `cap<E>` capability values, affine ownership, `if`/bounded-loop control flow, hash-pinned cross-module components (imports/exports, transitive linking, shared lineage-root pools), static derivation with runtime fallback, prototype encodings (`LBM02PRT` modules, `LBM02LNK` components) and 60-case module plus 21-case component campaigns (`docs/specification/CAP-VALUES-0.2-DRAFT.md`, ADR-030) |
+| `lbm-shadow` | shadow verification gateway: runs untrusted `ProgramPlan` JSONL through the deny-all gateway path without executing (zero host calls), records acceptance/rejection, label errors, rejection-code histogram, latency percentiles and a computed `gate_eligible` flag for a sanitized captured corpus (`tests/shadow/report.json`, `docs/guide/SHADOW-GATEWAY.md`, ADR-031) |
+| `lbm-soak` | sustained soak harness: continuous verify/execute/registry workload with RSS, latency, cache and drift sampling; `gate_eligible` only at 604,800 measured seconds with clean drift and RSS growth inside the limit (`scripts/soak.sh`, `docs/guide/SOAK.md`, ADR-031) |
+| `lbm-live-trust` | live release trust evidence: checksum verification plus `cosign verify-blob` and `gh attestation verify` for every signed artifact of a real tagged release, emitting `lbm-live-release-trust/1` (`scripts/live-release-trust.sh`, `docs/guide/LIVE-RELEASE-TRUST.md`, ADR-031) |
 | `lbm-fuzz` | deterministic fuzzing library + `lbm-fuzz` binary for module, capsule and registry byte boundaries, plus the `fuzz_*` entry points and corpus generator used by the cargo-fuzz targets in `fuzz/` |
 | `lbm-sdk` | facade re-exports (including SCP, `SignedPolicy`, registry, proof/certificates, verification cache, execution events and WASM types) and convenience helpers |
 | `lbm-bench` | dependency-free release-mode timing harness (`lbm-bench` binary): 12 metrics, `--json`, baseline comparison/update, `--min-ms` (see `docs/operations/PERFORMANCE.md`) |
@@ -510,6 +519,9 @@ dependency to `lbm-verifier`, `lbm-ir` or `lbm-interpreter`.
 | `docs/guide/use-cases.md` | task-oriented tour: 8 real scenarios (author, security owner, policy admin, audit, supply chain, operator, CI/SDK, AI agent) with commands and visible results |
 | `docs/guide/performance-productivity.md` | honest performance vs productivity analysis: measured micro-benchmarks, comparison with general-purpose languages, and graded marketing claims with pilot-readiness caveats |
 | `docs/guide/production-validation.md` | killer scenario (AI-agent commit-zone gateway) and a five-stage, gated path to production validation with concrete SLOs |
+| `docs/guide/SHADOW-GATEWAY.md` | shadow verification gateway: input records, never-execute boundary, sanitization runbook, `lbm-shadow-report/1` schema and `stage1-real-traffic` promotion rule |
+| `docs/guide/SOAK.md` | sustained soak harness: real workload, RSS/latency/registry/drift sampling, `lbm-soak-report/1` schema, 7×24 runbook and `stage2-soak` rule |
+| `docs/guide/LIVE-RELEASE-TRUST.md` | live release trust evidence: `cosign verify-blob` + `gh attestation verify` capture for a real tagged release, report schema and `stage3-live-release-trust` rule |
 | `docs/guide/commit-zone-demo.md` | reproducible agent commit-zone demo: injected note → rejected plan → verify/prove → broker audit → signed evidence |
 | `docs/guide/differential-oracle.md` | Stage 1 oracle: generated plan corpus, native/interpreter/WASM cross-checks and canonical/hash/verdict invariants |
 | `docs/security/RED-TEAM-CORPUS.md` | deterministic prompt-injection plan corpus: ten attack families, deny-all gateway rejection, benign control and triage |
@@ -518,6 +530,8 @@ dependency to `lbm-verifier`, `lbm-ir` or `lbm-interpreter`.
 | `docs/guide/slo-baseline.md` | Stage 3 local baseline: verification P99, evidence completeness and tamper rejection, proof turnaround, capability escapes |
 | `docs/security/RELEASE-GATE.md` | single go/no-go decision over all Stage 0–3 evidence: pilot vs production mode, ADR waivers, open items and tamper detection |
 | `docs/security/FLYWHEEL.md` | Stage 4 data flywheel: rejected plans become fuzz seeds, manifest and replay checks |
+| `docs/security/EXTERNAL-REVIEW-PACKAGE.md` | ready-to-send third-party review package: TCB scope, threat map, artifacts, finding handling and engagement checklist (review not yet performed, ADR-020) |
+| `docs/operations/PILOT-ROLLOUT.md` | controlled pilot playbook: shadow → canary → GA phases, sanitization, SLOs, kill switch, evidence retention and exit checklist |
 | `docs/TRANSPARENCY.md` | generated evidence snapshot: campaigns, waivers, open work and the local data-flywheel loop |
 | `docs/guide/INSTALL-VERIFICATION.md` | offline install verification of the unpacked release binary (exit criterion 6) |
 | `docs/guide/COMPAT.md` | P2-6 forward-compatibility analysis: unknown tags, negotiation and migration checks |
@@ -586,6 +600,7 @@ dependency to `lbm-verifier`, `lbm-ir` or `lbm-interpreter`.
 | `docs/decisions/ADR-028-golden-vectors.md` | P2-5 in-repository golden conformance vectors, drift and replay |
 | `docs/decisions/ADR-029-capability-delegation.md` | P2-4 additive host-side signed, attenuating delegation chains |
 | `docs/decisions/ADR-030-capability-values-draft.md` | proposed 0.2 draft prototype for capability values and hash-pinned components (non-normative, 0.1 unchanged) |
+| `docs/decisions/ADR-031-production-evidence-tooling.md` | production-validation evidence tooling: shadow gateway, soak harness, live release-trust capture, gate promotion rules and review/pilot documents |
 | `docs/operations/KEY-MANAGEMENT.md` | trust-store rotation/overlap, revocation and host signing key procedure |
 
 ## Examples and checks
@@ -633,7 +648,7 @@ pure-Rust structural checks.
 
 ## Testing
 
-`cargo test --workspace` runs 333 tests: crate unit/integration tests (including
+`cargo test --workspace` runs 408 tests: crate unit/integration tests (including
 15 MCP protocol/round-trip tests) plus thirty-five integration suites in
 `tests/suite/tests/`:
 
@@ -700,7 +715,11 @@ direct-binary modes, policy flags for capability plans, capability lifecycle
 `--now` / `--revoke`, `policy hash/sign/inspect/verify` and `--policy-bundle`
 authentication, JSON envelopes and version/help output), plus unit tests in `lbm-hash`,
 `lbm-memory`, `lbm-opcode`, `lbm-resource`, `lbm-capability` (including
-`invoke_within` default delegation) and `lbm-sdk`.
+`invoke_within` default delegation) and `lbm-sdk`; `lbm-shadow` (28 tests:
+corpus counting/labels, CLI `run`/`check` and tamper rejection), `lbm-soak` (19
+tests: percentile and eligibility rules, report validation and a short live
+soak) and `lbm-live-trust` (23 tests: 13 cross-platform unit/integration
+checks and 10 unix-only fake-tool end-to-end cases).
 
 Pinned example hashes (canonical bytes are byte-identical across processes
 and unchanged by the 0.1.1 extension):
@@ -756,7 +775,11 @@ no 0.1 format change, including a hash-pinned cross-module component
 prototype) are also delivered; language bindings (P2-3), external
 standardisation and a P2-6 format revision remain deferred by ADR-022. The
 workspace is therefore pilot-ready under written waivers, not unconditionally
-production-ready.
+production-ready. The production-evidence pipeline (`lbm-shadow`, `lbm-soak`,
+`lbm-live-trust`), the external-review package and the pilot rollout playbook
+(ADR-031) are delivered; the committed shadow and soak reports are synthetic /
+short smoke runs below the gate thresholds and no live release-trust report
+exists, so `production` remains `blocked` and `stage3-rollout` remains `Open`.
 
 Versioning at a glance: crate version `0.1.0`, module format `0.1.0`, ABI `1`,
 specification revision `0.1.1` (the bounded-loop and call extensions are an
