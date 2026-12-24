@@ -138,22 +138,22 @@
     {
       "fixture": "component_import_passthrough",
       "proto_bytes": 450,
-      "proto_hash": "d9e5ec6f362421baea2dd498928f204d6918dcffa0d029feb6b1a1786f13cbc0"
+      "proto_hash": "4f11d64240f9ef89ad77d53de8270e101613cff8949e222643e9349a11431734"
     },
     {
       "fixture": "component_forwarded_cap_derived",
       "proto_bytes": 572,
-      "proto_hash": "e5da8fd45c2900bfc91fd2b94c92320eec42da6c582bc1030e2ccbab5b13672f"
+      "proto_hash": "13bc3f3f954579df45980389525b3db6e88ccc60205d89a03409b8cd2258c884"
     },
     {
       "fixture": "component_diamond_shared_pool",
       "proto_bytes": 731,
-      "proto_hash": "b3d73034f14fcbf4c9a5fe0a88c08b5a434876fe7c7de7ea5e79de44e3047970"
+      "proto_hash": "3589103dfc3347f40898576b3a3e8acca7a2e1a349947e87715afc92e25b7383"
     },
     {
       "fixture": "component_provider_issued_capability",
       "proto_bytes": 468,
-      "proto_hash": "c1575067d72179045c26a5aa04ebc3270db040088fe6a5bc3020f1ed47b0e789"
+      "proto_hash": "199fcf254f2c5bfb4ae70d1e3b0f38f6aeb46db702b054bdf41981be17dbddb8"
     }
   ],
   "codec_checks": [

@@ -4,10 +4,14 @@
 //! `if`/`else` (whose branches may end in an early `Return`) and bounded
 //! `loop` blocks. Capability ownership across a join is affine: a value moved
 //! on either branch is consumed after the join, and a value defined inside a
-//! branch or loop body does not escape that block. Loops are required to be
-//! capability-invariant: values live on loop entry may only be borrowed
-//! inside the body, never moved. There are no phi values or loop-carried
-//! capability results.
+//! branch or loop body does not escape that block. A loop with no carried
+//! values is capability-invariant: values live on loop entry may only be
+//! borrowed inside the body, never moved. A loop may instead declare
+//! `(init, binding, result)` carried bindings: `capability` state is moved
+//! into the loop, rebound at the top of every iteration, handed on to the
+//! next iteration (or the loop result) by `Stmt::Continue`, so a loop can
+//! thread affine capability values through iterations without phi nodes.
+//! Other entry capabilities stay frozen and borrow-only.
 //!
 //! Modules declare an import table of `(pinned module hash, exported function
 //! name)` pairs and an export list over their own functions. An imported call
@@ -180,16 +184,51 @@ pub enum Stmt {
         else_body: Vec<Stmt>,
     },
     /// Bounded loop: execute `body` exactly `count` times (`count` may be
-    /// zero). Capabilities live on loop entry are frozen for the body: they
-    /// may be borrowed by `cap.call` but not moved. Values defined inside
-    /// the body are local to each iteration. `Return` is forbidden inside
-    /// the body.
+    /// zero).
+    ///
+    /// With no [`Carry`] entries the loop is capability-invariant:
+    /// capabilities live on loop entry are frozen for the body: they may be
+    /// borrowed by `cap.call` but not moved, and `Continue` is not allowed.
+    ///
+    /// With carried bindings each capability `init` value is moved into the
+    /// loop; at the start of every iteration the current carried state is
+    /// bound to `Carry::binding`. The body must end with exactly one
+    /// [`Stmt::Continue`] as its final top-level statement. After `count`
+    /// iterations the last continued values (or the initial values when
+    /// `count` is zero) are bound to `Carry::result`. Capabilities live on
+    /// loop entry that are not carried stay frozen and borrow-only. Values
+    /// defined inside the body are local to each iteration. `Return` is
+    /// forbidden inside the body.
     Loop {
         /// Static iteration count; must not exceed `MAX_LOOP_ITERATIONS`.
         count: u32,
-        /// Statements executed each iteration.
+        /// Loop-carried bindings, in order; empty for an invariant loop.
+        carries: Vec<Carry>,
+        /// Statements executed each iteration; the final top-level statement
+        /// must be `Continue` when `carries` is non-empty.
         body: Vec<Stmt>,
     },
+    /// Hand the next iteration's carried values on, or on the last iteration
+    /// the loop's result values. Must be the final top-level statement of the
+    /// body of a `Loop` that declares [`Carry`] bindings; capability values
+    /// passed here are moved out of the current iteration.
+    Continue {
+        /// One value per carried binding, in the loop's carry order.
+        values: Vec<ValueId>,
+    },
+}
+
+/// One loop-carried binding of a [`Stmt::Loop`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Carry {
+    /// Value defined before the loop providing the initial carried state.
+    /// A capability initialiser is moved into the loop.
+    pub init: ValueId,
+    /// Fresh value id bound at the top of every iteration to the current
+    /// carried state. For capability types the iteration owns this handle.
+    pub binding: ValueId,
+    /// Fresh value id receiving the final carried state after the loop.
+    pub result: ValueId,
 }
 
 /// Function signature and structured body.

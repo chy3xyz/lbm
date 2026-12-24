@@ -7,24 +7,27 @@ runtime or any pinned hash. ADR-030 records the motivation, findings and
 promotion criteria.
 
 Prototype identifiers: draft `0.2.0-draft`, module magic `LBM02PRT`, component
-magic `LBM02LNK`, prototype ABI `3`.
+magic `LBM02LNK`, prototype ABI `4`.
 
 ## 1. Scope of the prototype
 
 In scope: in-module capability values that can be passed across functions,
 returned, dropped, borrowed for host calls, statically derived into narrower
 capabilities, and carried through structured `if`/`else` and bounded `loop`
-blocks under the ownership rules of Section 3.1; plus **cross-module
+blocks under the ownership rules of Section 3.1; **loop-carried values**, where
+a bounded `loop` declares `(init, binding, result)` bindings and each iteration
+hands the next iteration's state on with a trailing `continue`, so capability
+state can be threaded through iterations without phi nodes; plus **cross-module
 components**, where a module imports exported functions of modules pinned by
 content hash, passes capability values across the boundary, derives from a
 capability it received, and returns capabilities it issued, all under one
 linked verification and one root-pooled quota ledger.
 
-Out of scope: branch/loop result values (phi joins), loop-carried capability
-state, `while`/data-dependent loops, `return` inside loop bodies, runtime-created
-delegation tokens, package/version resolution beyond pinned prototype hashes,
-dynamic loading or ABI negotiation, memory or serialization interop for
-capability values, and any change to 0.1.
+Out of scope: branch result values (phi joins) and loop result values that are
+not declared as carried bindings, `while`/data-dependent loops, early `return`/
+`break` inside loop bodies, runtime-created delegation tokens, package/version
+resolution beyond pinned prototype hashes, dynamic loading or ABI negotiation,
+memory or serialization interop for capability values, and any change to 0.1.
 
 ## 2. Program model
 
@@ -62,7 +65,9 @@ Statements:
 | `drop value` | consume a capability value |
 | `return values...` | return from the function; terminal |
 | `if cond { then } else { else }` | run one branch; `cond` must be `bool` |
-| `loop count { body }` | run `body` exactly `count` times (`0..=1024`) |
+| `loop count { body }` | capability-invariant loop: run `body` exactly `count` times (`0..=1024`) |
+| `loop count carrying (init => binding -> result, ...) { body; continue values... }` | carried loop: move `init` values into the loop, rebind them to `binding` each iteration, and bind the final continued values to `result` |
+| `continue values...` | hand the next iteration's carried values on (or the loop result on the last iteration); only as the final top-level statement of a carried loop body |
 
 ## 3. Types and ownership
 
@@ -105,7 +110,28 @@ Bodies are structured blocks; there is no phi or goto.
   `CAP_MOVED_IN_LOOP`. Capabilities created inside the body are ordinary
   affine values local to each iteration; they may be moved within that
   iteration. Nested loops apply the same rule (values created in an outer
-  loop body are frozen for an inner loop).
+  loop body are frozen for an inner loop), except for capabilities a loop
+  explicitly carries.
+* **Loop-carried values.** A `loop` may declare carried bindings
+  `(init, binding, result)`; when it does, its body must end with exactly one
+  top-level `continue` (`CONTINUE_REQUIRED`; a `continue` anywhere else, or in
+  a loop without carried bindings, is `CONTINUE_MISPLACED`). A capability
+  `init` is moved into the loop, so it is consumed on the outer path and cannot
+  be borrowed or moved by the body. At the top of every iteration the current
+  carried values are bound to the `binding` ids, which are fresh values owned
+  by that iteration; the final `continue` in the body determines the next
+  iteration's values (its values must match the carried types in order, with
+  capability covariance, or `CONTINUE_ARITY` / `TYPE_MISMATCH` /
+  `CAP_EFFECT_BOUND`). Passing a capability to `continue` moves it out of the
+  iteration; a frozen entry capability cannot be passed (`CAP_MOVED_IN_LOOP`)
+  and a value already moved cannot be passed (`CAP_USE_AFTER_MOVE`). After
+  `count` iterations the last continued values, or the initial values when
+  `count` is zero, are bound to `result` and are visible after the loop; a
+  carried capability that is not continued is dropped with its iteration.
+  Carried data values are copied, not consumed. Carrying a capability created
+  inside an enclosing loop body is allowed; the enclosing loop's own rules
+  still apply to everything else. A loop that declares no carried bindings
+  keeps the invariant rule above.
 * **No early loop exit.** `Return` inside a loop body is rejected with
   `RETURN_IN_LOOP`; a loop always completes its static iteration count. A
   `Return` inside an `if` that is itself inside a loop is therefore also
@@ -266,8 +292,11 @@ Verifier (`stage=verify`):
 | `STATEMENT_AFTER_RETURN` | statements follow `Return` on a path |
 | `CONDITION_TYPE` | `if` condition is not a `bool` |
 | `VALUE_OUT_OF_SCOPE` | value defined in an inner block used after that block |
-| `CAP_MOVED_IN_LOOP` | capability live on loop entry moved inside the body |
+| `CAP_MOVED_IN_LOOP` | capability live on loop entry moved inside the body or passed to `continue` |
 | `RETURN_IN_LOOP` | `Return` appears inside a loop body |
+| `CONTINUE_REQUIRED` | a loop declares carried bindings but its body does not end in a top-level `continue` |
+| `CONTINUE_MISPLACED` | `continue` appears outside the final top-level slot of a carried loop body |
+| `CONTINUE_ARITY` | `continue` passes a different number of values than the loop declares carried bindings |
 
 Linker (`stage=link`, reported before verifier diagnostics):
 
@@ -291,7 +320,7 @@ rejected. This encoding is **not** an LBM 0.1 module and has no relationship
 to 0.1 `module_hash`.
 
 Module header (16 bytes): magic `LBM02PRT` (8), major `u16` = 0, minor `u16` =
-2, patch `u16` = 0, abi `u16` = 3.
+2, patch `u16` = 0, abi `u16` = 4.
 
 Module body, in order:
 
@@ -314,9 +343,11 @@ Statement tags: `0` const (`dst: u32`, literal tag: `0` unit, `1` bool + `0|1`,
 `2` cap.derive (`dst`, `parent`, `grant`); `3` cap.call (`dst`, `cap`, `arg`);
 `4` call (`dst_count` + ids, `function`, `arg_count` + ids); `5` drop
 (`value`); `6` return (`count` + ids); `7` if (`cond`, then block, else
-block); `8` loop (`count`, body block); `9` call.import (`dst_count` + ids,
-`import`, `arg_count` + ids). A block is `stmt_count: u32` followed by that
-many statements; blocks nest up to the depth limit, enforced by the decoder.
+block); `8` loop (`count`, `carry_count` + per carry `(init, binding,
+result)` each `u32`, body block); `9` call.import (`dst_count` + ids,
+`import`, `arg_count` + ids); `10` continue (`count` + ids). A block is
+`stmt_count: u32` followed by that many statements; blocks nest up to the
+depth limit, enforced by the decoder.
 
 Component container: 16-byte header with magic `LBM02LNK` and the same
 version/ABI fields, then `root_hash: [u8; 32]`, `module_count: u32`, and per
@@ -330,7 +361,8 @@ rejected. The component hash is SHA-256 over the encoded component
 
 Limits: 64 grants, 64 imports, 64 functions/exports, 16 modules per component,
 256 values per list/function, 256 statements per block, 8 nested block levels,
-loop count at most 1024, 1024-byte strings, 4096-byte literals. Decoder codes:
+loop count at most 1024, at most 256 carried bindings per loop, 1024-byte
+strings, 4096-byte literals. Decoder codes:
 `BAD_MAGIC`, `UNSUPPORTED_VERSION`, `TRUNCATED`, `TRAILING_BYTES`,
 `UNKNOWN_TAG`, `UNKNOWN_EFFECT_BITS`, `LIMIT_EXCEEDED`, `MALFORMED_UTF8`,
 `MALFORMED`. `proto_hash` is SHA-256 over the encoded module bytes
@@ -342,9 +374,10 @@ The committed reports are produced by `lbm-capval campaign` and checked for
 drift by `--check`:
 
 * **Module campaign** (`tests/capval/report.json`, schema
-  `lbm-capval-report/1`): 60 cases (11 accepted, 9 runtime-rejected, 40
-  verify-rejected), 11 pinned accepted fixtures and 11 corrupted module
-  encodings (including import-count and nested-flow limits).
+  `lbm-capval-report/1`): 73 cases (14 accepted, 10 runtime-rejected, 49
+  verify-rejected), 14 pinned accepted fixtures and 12 corrupted module
+  encodings (including import-count, loop-count, carry-count and nested-flow
+  limits).
 * **Component campaign** (`tests/capval/components.json`, schema
   `lbm-capval-components/1`): 21 cases (4 accepted, 5 runtime-rejected, 12
   rejected: 9 module-verification and 3 link-stage), 4 pinned accepted
@@ -352,18 +385,21 @@ drift by `--check`:
   truncation, trailing bytes, unknown root hash, empty component, module-count
   limit, nested module magic).
 
-The 21-case component campaign and the 60-case report are both regenerated by
-the same command, so the full 60-case report and the component report cannot
+The 21-case component campaign and the 73-case report are both regenerated by
+the same command, so the full 73-case report and the component report cannot
 drift independently.
 
 ## 10. Open questions for a real 0.2
 
 * **Control flow beyond the restricted prototype.** The prototype ships
-  explicit rules for `if`/`else` joins and capability-invariant bounded
-  loops (Section 3.1). Still open: branch/loop result values (phi joins),
-  loop-carried capability state, early `Return` or `break` from loops,
-  `while`/data-dependent loops, and whether loop invariance should be
-  replaced by a region or borrow discipline.
+  explicit rules for `if`/`else` joins, capability-invariant bounded loops and
+  carried loop bindings with a trailing `continue` (Section 3.1). Still open:
+  branch/loop result values for undeclared values (general phi joins), early
+  `Return` or `break` from loops, `while`/data-dependent loops, and whether
+  loop invariance should be replaced by a region or borrow discipline.
+  Loop-carried state here is one binding per value in a fixed tuple, not a
+  general SSA phi node; whether carried capabilities should also be allowed
+  to change their static effect bound across iterations is open.
 * **Derivation from parameters.** Keep runtime-checked narrowing, or restrict
   `derive` to statically known references for an all-static story. The
   prototype implements runtime checking so the trade-off can be measured.
@@ -390,6 +426,6 @@ drift independently.
 
 ```sh
 cargo run -q -p lbm-capval -- --root . campaign --check   # drift gate on both committed reports
-cargo run -q -p lbm-capval -- --root . campaign --json    # full 60-case report + 21-case component report
+cargo run -q -p lbm-capval -- --root . campaign --json    # full 73-case report + 21-case component report
 cargo run -q -p lbm-capval -- --root . demo               # flagship accepted module and component
 ```

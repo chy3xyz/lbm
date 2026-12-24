@@ -1,10 +1,10 @@
 //! Deterministic campaign for the 0.2 capability-values prototype.
 //!
-//! The campaign builds 60 small prototype modules: 11 that verify and execute,
-//! 9 that verify but fail closed at run time (lifecycle, quotas, runtime
-//! derivation guards, loop quota exhaustion), and 40 that the verifier rejects.
+//! The campaign builds 73 small prototype modules: 14 that verify and execute,
+//! 10 that verify but fail closed at run time (lifecycle, quotas, runtime
+//! derivation guards, loop quota exhaustion), and 49 that the verifier rejects.
 //! It also pins the prototype encoding of the accepted modules and exercises
-//! 10 corrupted encodings. `tests/capval/report.json` is the committed snapshot
+//! 12 corrupted encodings. `tests/capval/report.json` is the committed snapshot
 //! checked by the suite and CI.
 
 use lbm_core::EffectSet;
@@ -15,11 +15,11 @@ use serde::{Deserialize, Serialize};
 use crate::codec::{decode, encode, encode_header};
 use crate::codes::*;
 use crate::eval::{RecordingHost, execute};
-use crate::ir::{Constant, Function, PrototypeModule, Stmt, Type, ValueId};
+use crate::ir::{Carry, Constant, Function, PrototypeModule, Stmt, Type, ValueId};
 use crate::verify::{Policy, verify};
 use crate::{
     DELEGATION_ALLOWED, DRAFT_VERSION, MAX_BLOCK_DEPTH, MAX_IMPORTS, MAX_LOOP_ITERATIONS,
-    MAX_STRING,
+    MAX_STRING, MAX_VALUES,
 };
 
 /// Schema identifier of the committed campaign report.
@@ -226,7 +226,33 @@ fn if_stmt(cond: ValueId, then_body: Vec<Stmt>, else_body: Vec<Stmt>) -> Stmt {
 }
 
 fn loop_stmt(count: u32, body: Vec<Stmt>) -> Stmt {
-    Stmt::Loop { count, body }
+    Stmt::Loop {
+        count,
+        carries: Vec::new(),
+        body,
+    }
+}
+
+fn carry(init: ValueId, binding: ValueId, result: ValueId) -> Carry {
+    Carry {
+        init,
+        binding,
+        result,
+    }
+}
+
+fn carried_loop(count: u32, carries: Vec<Carry>, body: Vec<Stmt>) -> Stmt {
+    Stmt::Loop {
+        count,
+        carries,
+        body,
+    }
+}
+
+fn cont(values: &[ValueId]) -> Stmt {
+    Stmt::Continue {
+        values: values.to_vec(),
+    }
 }
 
 fn run(body: Vec<Stmt>) -> Function {
@@ -1047,6 +1073,214 @@ fn case_loop_bound_exceeds_limit() -> PrototypeModule {
     )
 }
 
+fn case_loop_carried_derive_each_iteration() -> PrototypeModule {
+    module(
+        vec![
+            read_grant("data/", 4, 0, DELEGATION_ALLOWED),
+            read_grant("data/a", 2, 0, DELEGATION_ALLOWED),
+        ],
+        EffectSet::FS_READ,
+        vec![
+            run_with(
+                EffectSet::FS_READ,
+                vec![
+                    cref(1, 0),
+                    carried_loop(3, vec![carry(1, 2, 3)], vec![derive(4, 2, 1), cont(&[4])]),
+                    cbytes(5, b"narrow"),
+                    call(&[6], 1, &[3, 5]),
+                    ret(&[6]),
+                ],
+            ),
+            read_one(),
+        ],
+    )
+}
+
+fn case_loop_carried_bytes_borrow_each_iteration() -> PrototypeModule {
+    module(
+        vec![emit_grant(0, 0, 0, "")],
+        EffectSet::PURE,
+        vec![run(vec![
+            cref(1, 0),
+            cbytes(2, b"tick"),
+            carried_loop(3, vec![carry(2, 3, 4)], vec![ccall(5, 1, 3), cont(&[3])]),
+            cbytes(6, b"ok"),
+            ret(&[6]),
+        ])],
+    )
+}
+
+fn case_loop_carried_zero_iterations() -> PrototypeModule {
+    module(
+        Vec::new(),
+        EffectSet::PURE,
+        vec![run(vec![
+            cu64(1, 7),
+            carried_loop(0, vec![carry(1, 2, 3)], vec![cont(&[2])]),
+            cbytes(4, b"zero"),
+            ret(&[4]),
+        ])],
+    )
+}
+
+fn case_runtime_loop_carried_quota() -> PrototypeModule {
+    module(
+        vec![emit_grant(1, 0, 0, "")],
+        EffectSet::PURE,
+        vec![run(vec![
+            cref(1, 0),
+            carried_loop(
+                2,
+                vec![carry(1, 2, 3)],
+                vec![cbytes(4, b"x"), ccall(5, 2, 4), cont(&[2])],
+            ),
+            cbytes(6, b"ok"),
+            ret(&[6]),
+        ])],
+    )
+}
+
+fn case_continue_outside_loop() -> PrototypeModule {
+    module(
+        Vec::new(),
+        EffectSet::PURE,
+        vec![run(vec![cbytes(1, b"x"), cont(&[1]), ret(&[1])])],
+    )
+}
+
+fn case_continue_missing() -> PrototypeModule {
+    module(
+        Vec::new(),
+        EffectSet::PURE,
+        vec![run(vec![
+            cu64(1, 0),
+            carried_loop(2, vec![carry(1, 2, 3)], vec![cu64(4, 1)]),
+            cbytes(5, b"ok"),
+            ret(&[5]),
+        ])],
+    )
+}
+
+fn case_continue_in_branch() -> PrototypeModule {
+    module(
+        Vec::new(),
+        EffectSet::PURE,
+        vec![run(vec![
+            cu64(1, 0),
+            cbool(2, true),
+            carried_loop(
+                1,
+                vec![carry(1, 3, 4)],
+                vec![if_stmt(2, vec![cont(&[3])], Vec::new()), cont(&[3])],
+            ),
+            cbytes(5, b"ok"),
+            ret(&[5]),
+        ])],
+    )
+}
+
+fn case_continue_arity() -> PrototypeModule {
+    module(
+        Vec::new(),
+        EffectSet::PURE,
+        vec![run(vec![
+            cu64(1, 0),
+            carried_loop(2, vec![carry(1, 2, 3)], vec![cont(&[2, 2])]),
+            cbytes(4, b"ok"),
+            ret(&[4]),
+        ])],
+    )
+}
+
+fn case_continue_type_mismatch() -> PrototypeModule {
+    module(
+        Vec::new(),
+        EffectSet::PURE,
+        vec![run(vec![
+            cu64(1, 0),
+            carried_loop(2, vec![carry(1, 2, 3)], vec![cbytes(4, b"x"), cont(&[4])]),
+            cbytes(5, b"ok"),
+            ret(&[5]),
+        ])],
+    )
+}
+
+fn case_loop_carried_use_after_move() -> PrototypeModule {
+    module(
+        vec![
+            read_grant("data/", 4, 0, DELEGATION_ALLOWED),
+            read_grant("data/a", 2, 0, DELEGATION_ALLOWED),
+        ],
+        EffectSet::FS_READ,
+        vec![run_with(
+            EffectSet::FS_READ,
+            vec![
+                cref(1, 0),
+                carried_loop(2, vec![carry(1, 2, 3)], vec![derive(4, 2, 1), cont(&[2])]),
+                cbytes(5, b"ok"),
+                ret(&[5]),
+            ],
+        )],
+    )
+}
+
+fn case_loop_carried_init_undefined() -> PrototypeModule {
+    module(
+        Vec::new(),
+        EffectSet::PURE,
+        vec![run(vec![
+            carried_loop(1, vec![carry(9, 2, 3)], vec![cont(&[2])]),
+            cbytes(4, b"ok"),
+            ret(&[4]),
+        ])],
+    )
+}
+
+fn case_continue_moves_frozen_capability() -> PrototypeModule {
+    module(
+        vec![read_grant("data/", 4, 0, 0), read_grant("data/a", 2, 0, 0)],
+        EffectSet::FS_READ,
+        vec![run_with(
+            EffectSet::FS_READ,
+            vec![
+                cref(1, 0),
+                cref(2, 1),
+                carried_loop(2, vec![carry(1, 3, 4)], vec![cont(&[2])]),
+                cbytes(5, b"ok"),
+                ret(&[5]),
+            ],
+        )],
+    )
+}
+
+fn case_loop_carried_binding_reuses_init() -> PrototypeModule {
+    module(
+        Vec::new(),
+        EffectSet::PURE,
+        vec![run(vec![
+            cbytes(1, b"x"),
+            carried_loop(1, vec![carry(1, 1, 2)], vec![cont(&[1])]),
+            cbytes(3, b"ok"),
+            ret(&[3]),
+        ])],
+    )
+}
+
+fn case_loop_carries_exceed_limit() -> PrototypeModule {
+    let carries = (0..=MAX_VALUES as u32)
+        .map(|index| Carry {
+            init: 0,
+            binding: index + 1,
+            result: index + 1,
+        })
+        .collect();
+    module(
+        Vec::new(),
+        EffectSet::PURE,
+        vec![run(vec![carried_loop(0, carries, Vec::new())])],
+    )
+}
+
 fn nested_if_module(levels: usize) -> PrototypeModule {
     let mut stmt = Stmt::If {
         cond: 1,
@@ -1202,6 +1436,8 @@ fn codec_checks(valid: &[u8]) -> Vec<CodecCheck> {
         "loop_count_limit_exceeded",
         &too_many_iterations,
     );
+    let too_many_carries = encode(&case_loop_carries_exceed_limit());
+    push_codec_check(&mut checks, "carry_count_limit_exceeded", &too_many_carries);
     let too_deep = encode(&case_nesting_exceeds_limit());
     push_codec_check(&mut checks, "nesting_limit_exceeded", &too_deep);
 
@@ -1314,6 +1550,33 @@ pub fn run_campaign() -> Report {
         &mut RecordingHost::new(),
         7,
     );
+    push_run_case(
+        &mut cases,
+        &mut accepted_modules,
+        "loop_carried_derive_each_iteration",
+        case_loop_carried_derive_each_iteration(),
+        &policy_for(&["FILE_READ"]),
+        &mut RecordingHost::new(),
+        7,
+    );
+    push_run_case(
+        &mut cases,
+        &mut accepted_modules,
+        "loop_carried_bytes_borrow_each_iteration",
+        case_loop_carried_bytes_borrow_each_iteration(),
+        &policy_for(&["OUTPUT_EMIT"]),
+        &mut RecordingHost::new(),
+        7,
+    );
+    push_run_case(
+        &mut cases,
+        &mut accepted_modules,
+        "loop_carried_zero_iterations",
+        case_loop_carried_zero_iterations(),
+        &policy_for(&[]),
+        &mut RecordingHost::new(),
+        7,
+    );
 
     // Verified modules that fail closed at run time.
     let mut expired_host = RecordingHost::new().with_now(Some(100));
@@ -1394,6 +1657,16 @@ pub fn run_campaign() -> Report {
         case_runtime_loop_root_quota(),
         &policy_for(&["OUTPUT_EMIT"]),
         &mut loop_quota_host,
+        7,
+    );
+    let mut carried_quota_host = RecordingHost::new();
+    push_run_case(
+        &mut cases,
+        &mut accepted_modules,
+        "runtime_loop_carried_quota_exhausted",
+        case_runtime_loop_carried_quota(),
+        &policy_for(&["OUTPUT_EMIT"]),
+        &mut carried_quota_host,
         7,
     );
     let mut branch_expired_host = RecordingHost::new().with_now(Some(100));
@@ -1673,6 +1946,60 @@ pub fn run_campaign() -> Report {
         &mut cases,
         "loop_bound_exceeds_limit",
         case_loop_bound_exceeds_limit(),
+        &policy_for(&[]),
+    );
+    push_verify_case(
+        &mut cases,
+        "continue_outside_loop",
+        case_continue_outside_loop(),
+        &policy_for(&[]),
+    );
+    push_verify_case(
+        &mut cases,
+        "continue_missing",
+        case_continue_missing(),
+        &policy_for(&[]),
+    );
+    push_verify_case(
+        &mut cases,
+        "continue_in_branch",
+        case_continue_in_branch(),
+        &policy_for(&[]),
+    );
+    push_verify_case(
+        &mut cases,
+        "continue_arity",
+        case_continue_arity(),
+        &policy_for(&[]),
+    );
+    push_verify_case(
+        &mut cases,
+        "continue_type_mismatch",
+        case_continue_type_mismatch(),
+        &policy_for(&[]),
+    );
+    push_verify_case(
+        &mut cases,
+        "loop_carried_use_after_move",
+        case_loop_carried_use_after_move(),
+        &policy_for(&read),
+    );
+    push_verify_case(
+        &mut cases,
+        "loop_carried_init_undefined",
+        case_loop_carried_init_undefined(),
+        &policy_for(&[]),
+    );
+    push_verify_case(
+        &mut cases,
+        "continue_moves_frozen_capability",
+        case_continue_moves_frozen_capability(),
+        &policy_for(&read),
+    );
+    push_verify_case(
+        &mut cases,
+        "loop_carried_binding_reuses_init",
+        case_loop_carried_binding_reuses_init(),
         &policy_for(&[]),
     );
     push_verify_case(

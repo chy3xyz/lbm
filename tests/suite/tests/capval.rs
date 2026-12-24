@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use lbm_capval::campaign::{REPORT_SCHEMA, REPORT_STATUS, demo_modules, run_campaign};
 use lbm_capval::codec::{decode, encode, encode_header, proto_hash};
 use lbm_capval::eval::{RecordingHost, execute};
-use lbm_capval::ir::{Constant, Function, PrototypeModule, Stmt, Type};
+use lbm_capval::ir::{Carry, Constant, Function, PrototypeModule, Stmt, Type};
 use lbm_capval::verify::{Policy, verify};
 use lbm_capval::{DELEGATION_ALLOWED, DRAFT_VERSION};
 use lbm_core::EffectSet;
@@ -245,12 +245,12 @@ fn campaign_matches_committed_report() {
     assert_eq!(fresh.schema, REPORT_SCHEMA);
     assert_eq!(fresh.status, REPORT_STATUS);
     assert_eq!(fresh.draft, DRAFT_VERSION);
-    assert_eq!(fresh.total, 60);
-    assert_eq!(fresh.accepted, 11);
-    assert_eq!(fresh.rejected, 40);
-    assert_eq!(fresh.runtime_rejected, 9);
-    assert_eq!(fresh.codec_roundtrip, 11);
-    assert_eq!(fresh.codec_rejected, 11);
+    assert_eq!(fresh.total, 73);
+    assert_eq!(fresh.accepted, 14);
+    assert_eq!(fresh.rejected, 49);
+    assert_eq!(fresh.runtime_rejected, 10);
+    assert_eq!(fresh.codec_roundtrip, 14);
+    assert_eq!(fresh.codec_rejected, 12);
     let case = |name: &str| {
         fresh
             .cases
@@ -308,6 +308,39 @@ fn campaign_matches_committed_report() {
         "CAPABILITY_DENIED"
     );
     assert_eq!(case("runtime_if_branch_expired").code, "CAPABILITY_EXPIRED");
+    for name in [
+        "loop_carried_derive_each_iteration",
+        "loop_carried_bytes_borrow_each_iteration",
+        "loop_carried_zero_iterations",
+    ] {
+        assert_eq!(case(name).outcome, "accept", "carried-loop case {name}");
+    }
+    assert_eq!(
+        case("runtime_loop_carried_quota_exhausted").outcome,
+        "runtime-reject"
+    );
+    assert_eq!(
+        case("runtime_loop_carried_quota_exhausted").code,
+        "CAPABILITY_DENIED"
+    );
+    assert_eq!(case("continue_outside_loop").code, "CONTINUE_MISPLACED");
+    assert_eq!(case("continue_missing").code, "CONTINUE_REQUIRED");
+    assert_eq!(case("continue_in_branch").code, "CONTINUE_MISPLACED");
+    assert_eq!(case("continue_arity").code, "CONTINUE_ARITY");
+    assert_eq!(case("continue_type_mismatch").code, "TYPE_MISMATCH");
+    assert_eq!(
+        case("loop_carried_use_after_move").code,
+        "CAP_USE_AFTER_MOVE"
+    );
+    assert_eq!(case("loop_carried_init_undefined").code, "USE_BEFORE_DEF");
+    assert_eq!(
+        case("continue_moves_frozen_capability").code,
+        "CAP_MOVED_IN_LOOP"
+    );
+    assert_eq!(
+        case("loop_carried_binding_reuses_init").code,
+        "DUPLICATE_VALUE"
+    );
     assert_eq!(case("if_condition_not_bool").code, "CONDITION_TYPE");
     assert_eq!(
         case("branch_local_value_escapes").code,
@@ -327,7 +360,10 @@ fn campaign_matches_committed_report() {
     assert_eq!(case("nesting_exceeds_limit").code, "LIMIT_EXCEEDED");
 
     for check in &fresh.codec_checks {
-        if check.check == "loop_count_limit_exceeded" || check.check == "nesting_limit_exceeded" {
+        if check.check == "loop_count_limit_exceeded"
+            || check.check == "carry_count_limit_exceeded"
+            || check.check == "nesting_limit_exceeded"
+        {
             assert_eq!(check.code, "LIMIT_EXCEEDED", "codec check {}", check.check);
         }
     }
@@ -337,14 +373,14 @@ fn campaign_matches_committed_report() {
             .iter()
             .filter(|check| check.code == "LIMIT_EXCEEDED")
             .count(),
-        4,
-        "import-count, string, loop-count and nesting limit checks"
+        5,
+        "string, import-count, loop-count, carry-count and nesting limit checks"
     );
 
     for check in &fresh.codec_checks {
         assert_ne!(check.code, "UNEXPECTED_OK", "codec check {}", check.check);
     }
-    assert_eq!(fresh.fixtures.len(), 11);
+    assert_eq!(fresh.fixtures.len(), 14);
     for fixture in &fresh.fixtures {
         assert_eq!(fixture.proto_hash.len(), 64);
     }
@@ -673,7 +709,7 @@ fn codec_roundtrip_and_corruption() {
     let hash = proto_hash(&bytes).to_hex();
     assert_eq!(hash.len(), 64);
     assert_eq!(
-        hash, "2b3ef6ee94d28a376fe5383a50f83473d07a01e77acb0a01c6bbcc38e22da808",
+        hash, "cfcae5901b70803ef68bb4d9862fabc4e26b3779be825d9557992f3ac34345e7",
         "flagship fixture hash is pinned"
     );
 
@@ -720,7 +756,33 @@ fn if_stmt(cond: u32, then_body: Vec<Stmt>, else_body: Vec<Stmt>) -> Stmt {
 }
 
 fn loop_stmt(count: u32, body: Vec<Stmt>) -> Stmt {
-    Stmt::Loop { count, body }
+    Stmt::Loop {
+        count,
+        carries: Vec::new(),
+        body,
+    }
+}
+
+fn carry(init: u32, binding: u32, result: u32) -> Carry {
+    Carry {
+        init,
+        binding,
+        result,
+    }
+}
+
+fn carried_loop(count: u32, carries: Vec<Carry>, body: Vec<Stmt>) -> Stmt {
+    Stmt::Loop {
+        count,
+        carries,
+        body,
+    }
+}
+
+fn cont(values: &[u32]) -> Stmt {
+    Stmt::Continue {
+        values: values.to_vec(),
+    }
 }
 
 fn run_fn(body: Vec<Stmt>) -> Function {
@@ -730,6 +792,16 @@ fn run_fn(body: Vec<Stmt>) -> Function {
         returns: vec![Type::Bytes],
         effects: EffectSet::PURE,
         body,
+    }
+}
+
+fn proto_read(grants: Vec<CapabilityGrant>, functions: Vec<Function>) -> PrototypeModule {
+    PrototypeModule {
+        imports: Vec::new(),
+        exports: Vec::new(),
+        grants,
+        declared_effects: EffectSet::FS_READ,
+        functions,
     }
 }
 
@@ -969,4 +1041,245 @@ fn structured_control_flow_ownership_and_budget() {
         execute(&budget, &mut host, 0).expect_err("budget").code,
         "STEP_LIMIT"
     );
+}
+
+#[test]
+fn loop_carried_values_thread_ownership_across_iterations() {
+    let emit_policy = policy(&["OUTPUT_EMIT"]);
+    let read_policy = policy(&["FILE_READ"]);
+    let empty_policy = policy(&[]);
+
+    // Carried bytes: the binding is visible at the top of every iteration,
+    // the frozen entry capability is only borrowed and the result binding
+    // exists after the loop.
+    let carried_bytes = proto(
+        vec![emit_grant(0, 0, 0, "")],
+        vec![run_fn(vec![
+            Stmt::CapRef { dst: 1, grant: 0 },
+            cbytes(2, b"tick"),
+            carried_loop(
+                3,
+                vec![carry(2, 3, 4)],
+                vec![
+                    Stmt::CapCall {
+                        dst: 5,
+                        cap: 1,
+                        arg: 3,
+                    },
+                    cont(&[3]),
+                ],
+            ),
+            cbytes(6, b"ok"),
+            Stmt::Return { values: vec![6] },
+        ])],
+    );
+    assert!(verify(&carried_bytes, &emit_policy).is_empty());
+    let mut host = RecordingHost::new();
+    let outcome = execute(&carried_bytes, &mut host, 0).expect("execute");
+    assert_eq!(outcome.returned, b"ok");
+    assert_eq!(outcome.emitted, vec![b"tick".to_vec(); 3]);
+
+    // Zero iterations: the carried result is the initial value, and the
+    // capability moved into the loop leaves with that result.
+    let zero_iterations = proto(
+        vec![emit_grant(0, 0, 0, "")],
+        vec![run_fn(vec![
+            Stmt::CapRef { dst: 1, grant: 0 },
+            carried_loop(0, vec![carry(1, 2, 3)], vec![cont(&[2])]),
+            cbytes(4, b"after"),
+            Stmt::CapCall {
+                dst: 5,
+                cap: 3,
+                arg: 4,
+            },
+            Stmt::Return { values: vec![5] },
+        ])],
+    );
+    assert!(verify(&zero_iterations, &emit_policy).is_empty());
+    let mut host = RecordingHost::new();
+    let outcome = execute(&zero_iterations, &mut host, 0).expect("execute");
+    assert_eq!(outcome.emitted, vec![b"after".to_vec()]);
+    assert_eq!(host.calls().len(), 1);
+
+    // A carried capability is owned iteration by iteration: derive a child,
+    // call through it, then continue with the child. The last child is the
+    // loop result and every call charges the original lineage root pool.
+    let carried_cap = proto_read(
+        vec![
+            read_grant("data/", 4, 0, DELEGATION_ALLOWED),
+            read_grant("data/a", 2, 0, DELEGATION_ALLOWED),
+        ],
+        vec![Function {
+            name: "run".into(),
+            params: vec![Type::U64],
+            returns: vec![Type::Bytes],
+            effects: EffectSet::FS_READ,
+            body: vec![
+                Stmt::CapRef { dst: 1, grant: 0 },
+                cbytes(6, b"q"),
+                carried_loop(
+                    2,
+                    vec![carry(1, 2, 3)],
+                    vec![
+                        Stmt::CapDerive {
+                            dst: 4,
+                            parent: 2,
+                            grant: 1,
+                        },
+                        Stmt::CapCall {
+                            dst: 5,
+                            cap: 4,
+                            arg: 6,
+                        },
+                        cont(&[4]),
+                    ],
+                ),
+                cbytes(7, b"ok"),
+                Stmt::Return { values: vec![7] },
+            ],
+        }],
+    );
+    let carried_diags = verify(&carried_cap, &read_policy);
+    assert!(carried_diags.is_empty(), "{carried_diags:?}");
+    let mut host = RecordingHost::new();
+    let outcome = execute(&carried_cap, &mut host, 0).expect("execute");
+    assert_eq!(outcome.returned, b"ok");
+    assert_eq!(host.calls().len(), 2);
+    assert!(
+        host.calls()
+            .iter()
+            .all(|call| call.operation == "FILE_READ")
+    );
+    assert_eq!(outcome.root_used.get(&0), Some(&2));
+
+    // A carried capability cannot be used after the iteration moved it.
+    let reuse = proto_read(
+        vec![
+            read_grant("data/", 4, 0, DELEGATION_ALLOWED),
+            read_grant("data/a", 2, 0, DELEGATION_ALLOWED),
+        ],
+        vec![Function {
+            name: "run".into(),
+            params: vec![Type::U64],
+            returns: vec![Type::Bytes],
+            effects: EffectSet::FS_READ,
+            body: vec![
+                Stmt::CapRef { dst: 1, grant: 0 },
+                carried_loop(
+                    2,
+                    vec![carry(1, 2, 3)],
+                    vec![
+                        Stmt::CapDerive {
+                            dst: 4,
+                            parent: 2,
+                            grant: 1,
+                        },
+                        cont(&[2]),
+                    ],
+                ),
+                cbytes(5, b"ok"),
+                Stmt::Return { values: vec![5] },
+            ],
+        }],
+    );
+    assert_eq!(codes(&reuse, &read_policy), vec!["CAP_USE_AFTER_MOVE"]);
+
+    // `continue` can only move values owned by the iteration; a frozen entry
+    // capability cannot be smuggled out through the loop result.
+    let smuggle = proto_read(
+        vec![read_grant("data/", 4, 0, 0), read_grant("data/a", 2, 0, 0)],
+        vec![Function {
+            name: "run".into(),
+            params: vec![Type::U64],
+            returns: vec![Type::Bytes],
+            effects: EffectSet::FS_READ,
+            body: vec![
+                Stmt::CapRef { dst: 1, grant: 0 },
+                Stmt::CapRef { dst: 2, grant: 1 },
+                carried_loop(2, vec![carry(1, 3, 4)], vec![cont(&[2])]),
+                cbytes(5, b"ok"),
+                Stmt::Return { values: vec![5] },
+            ],
+        }],
+    );
+    assert_eq!(codes(&smuggle, &read_policy), vec!["CAP_MOVED_IN_LOOP"]);
+
+    // `continue` placement, presence, arity and carried value types.
+    let outside = proto(
+        Vec::new(),
+        vec![run_fn(vec![
+            cbytes(1, b"x"),
+            cont(&[1]),
+            Stmt::Return { values: vec![1] },
+        ])],
+    );
+    assert_eq!(codes(&outside, &empty_policy), vec!["CONTINUE_MISPLACED"]);
+
+    let missing = proto(
+        Vec::new(),
+        vec![run_fn(vec![
+            Stmt::Const {
+                dst: 1,
+                value: Constant::U64(0),
+            },
+            carried_loop(
+                2,
+                vec![carry(1, 2, 3)],
+                vec![Stmt::Const {
+                    dst: 4,
+                    value: Constant::U64(1),
+                }],
+            ),
+            cbytes(5, b"ok"),
+            Stmt::Return { values: vec![5] },
+        ])],
+    );
+    assert_eq!(codes(&missing, &empty_policy), vec!["CONTINUE_REQUIRED"]);
+
+    let in_branch = proto(
+        Vec::new(),
+        vec![run_fn(vec![
+            Stmt::Const {
+                dst: 1,
+                value: Constant::U64(0),
+            },
+            cbool(2, true),
+            carried_loop(
+                1,
+                vec![carry(1, 3, 4)],
+                vec![if_stmt(2, vec![cont(&[3])], Vec::new()), cont(&[3])],
+            ),
+            cbytes(5, b"ok"),
+            Stmt::Return { values: vec![5] },
+        ])],
+    );
+    assert_eq!(codes(&in_branch, &empty_policy), vec!["CONTINUE_MISPLACED"]);
+
+    let arity = proto(
+        Vec::new(),
+        vec![run_fn(vec![
+            Stmt::Const {
+                dst: 1,
+                value: Constant::U64(0),
+            },
+            carried_loop(2, vec![carry(1, 2, 3)], vec![cont(&[2, 2])]),
+            cbytes(4, b"ok"),
+            Stmt::Return { values: vec![4] },
+        ])],
+    );
+    assert_eq!(codes(&arity, &empty_policy), vec!["CONTINUE_ARITY"]);
+
+    let wrong_type = proto(
+        Vec::new(),
+        vec![run_fn(vec![
+            Stmt::Const {
+                dst: 1,
+                value: Constant::U64(0),
+            },
+            carried_loop(2, vec![carry(1, 2, 3)], vec![cbytes(4, b"x"), cont(&[4])]),
+            cbytes(5, b"ok"),
+            Stmt::Return { values: vec![5] },
+        ])],
+    );
+    assert_eq!(codes(&wrong_type, &empty_policy), vec!["TYPE_MISMATCH"]);
 }

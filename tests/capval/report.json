@@ -2,12 +2,12 @@
   "schema": "lbm-capval-report/1",
   "status": "prototype-non-normative",
   "draft": "0.2.0-draft",
-  "total": 60,
-  "accepted": 11,
-  "rejected": 40,
-  "runtime_rejected": 9,
-  "codec_roundtrip": 11,
-  "codec_rejected": 11,
+  "total": 73,
+  "accepted": 14,
+  "rejected": 49,
+  "runtime_rejected": 10,
+  "codec_roundtrip": 14,
+  "codec_rejected": 12,
   "cases": [
     {
       "case": "passthrough_emit_baseline",
@@ -76,6 +76,24 @@
       "code": "OK"
     },
     {
+      "case": "loop_carried_derive_each_iteration",
+      "outcome": "accept",
+      "stage": "run",
+      "code": "OK"
+    },
+    {
+      "case": "loop_carried_bytes_borrow_each_iteration",
+      "outcome": "accept",
+      "stage": "run",
+      "code": "OK"
+    },
+    {
+      "case": "loop_carried_zero_iterations",
+      "outcome": "accept",
+      "stage": "run",
+      "code": "OK"
+    },
+    {
       "case": "runtime_expired_grant",
       "outcome": "runtime-reject",
       "stage": "run",
@@ -119,6 +137,12 @@
     },
     {
       "case": "runtime_loop_root_quota_exhausted",
+      "outcome": "runtime-reject",
+      "stage": "run",
+      "code": "CAPABILITY_DENIED"
+    },
+    {
+      "case": "runtime_loop_carried_quota_exhausted",
       "outcome": "runtime-reject",
       "stage": "run",
       "code": "CAPABILITY_DENIED"
@@ -364,6 +388,60 @@
       "code": "LIMIT_EXCEEDED"
     },
     {
+      "case": "continue_outside_loop",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "CONTINUE_MISPLACED"
+    },
+    {
+      "case": "continue_missing",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "CONTINUE_REQUIRED"
+    },
+    {
+      "case": "continue_in_branch",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "CONTINUE_MISPLACED"
+    },
+    {
+      "case": "continue_arity",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "CONTINUE_ARITY"
+    },
+    {
+      "case": "continue_type_mismatch",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "TYPE_MISMATCH"
+    },
+    {
+      "case": "loop_carried_use_after_move",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "CAP_USE_AFTER_MOVE"
+    },
+    {
+      "case": "loop_carried_init_undefined",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "USE_BEFORE_DEF"
+    },
+    {
+      "case": "continue_moves_frozen_capability",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "CAP_MOVED_IN_LOOP"
+    },
+    {
+      "case": "loop_carried_binding_reuses_init",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "DUPLICATE_VALUE"
+    },
+    {
       "case": "nesting_exceeds_limit",
       "outcome": "reject",
       "stage": "verify",
@@ -374,57 +452,72 @@
     {
       "fixture": "passthrough_emit_baseline",
       "proto_bytes": 191,
-      "proto_hash": "f4d64c7e777b323e5f7789a0ffc9895ea1f6a7e15e5642c35159c9a0871ddc60"
+      "proto_hash": "558df44dee5a055780803aa6e020744b98cb96b0f704b21bd395dca4d2481760"
     },
     {
       "fixture": "helper_typed_capability_param",
       "proto_bytes": 271,
-      "proto_hash": "4f67384a7bea7f8497302bf5f5b7a7673ab5595d69a633a08a4fdef7213eba1d"
+      "proto_hash": "8532c014307dcf5b3a4ebdad75ffa7e5c6dd386483640e3dfa9346953f647cbf"
     },
     {
       "fixture": "static_derive_narrowing",
       "proto_bytes": 367,
-      "proto_hash": "052fc313629779cd5f18b66f26bb0efdc547075f59a8c9003c74e9bc9de8088c"
+      "proto_hash": "3e5ba5364bea7a7d9c9138da08681af6242a920907f64f28050b3fc770b68b66"
     },
     {
       "fixture": "capability_return_and_quota_lineage",
       "proto_bytes": 414,
-      "proto_hash": "2b3ef6ee94d28a376fe5383a50f83473d07a01e77acb0a01c6bbcc38e22da808"
+      "proto_hash": "cfcae5901b70803ef68bb4d9862fabc4e26b3779be825d9557992f3ac34345e7"
     },
     {
       "fixture": "drop_unused_capability",
       "proto_bytes": 178,
-      "proto_hash": "4ae0198e620aacd659d65c6ccd65feb6a92bf25213f150181e0b60aaf5033f4e"
+      "proto_hash": "3d390e54b329895e3f1a261edf3f7d49395c31f37997daf07bf244cb83887f6e"
     },
     {
       "fixture": "derive_from_param_runtime_checked",
       "proto_bytes": 369,
-      "proto_hash": "ac3a4baecf501dd83bcb1bfa8dea3492331f4d2ecdfa654ebedc0896dbd5aaab"
+      "proto_hash": "3bc85e103e8f54f5fdf0b0ba1e1d71fee998203a95b9c963fc82fd3ee04095df"
     },
     {
       "fixture": "if_emit_selected",
       "proto_bytes": 247,
-      "proto_hash": "b0c4792a75eb6e99a6b3b89c42a9bd59a17e4924db2077148d2fa9ca20a5c961"
+      "proto_hash": "81aadef84bc22de2df24e2d55c19032587fd8449102d2e724e23196513eeb42f"
     },
     {
       "fixture": "if_join_moved_branch",
       "proto_bytes": 220,
-      "proto_hash": "4abc85069328d3f9e75558ffd27d555b21390d53e9588890146c124752e38505"
+      "proto_hash": "66e93d5a4727c0ae0f0ec70816cec9192f773618f237e7056313bacf397d27ab"
     },
     {
       "fixture": "if_early_return",
       "proto_bytes": 208,
-      "proto_hash": "03d186f934153bed64afb618092bbfd2dd1fd56a40c8f509dd047c93c43cf97c"
+      "proto_hash": "f78bc8504b5ee0a188fa2c4c6b0070649f92a8d9ebdebdd74241ec5db76fd028"
     },
     {
       "fixture": "loop_emit_borrowed",
-      "proto_bytes": 207,
-      "proto_hash": "3bbb3e03db0262cf435f6dce1392b42854e2c76a4be382a3b3edb3ae68bdbcb2"
+      "proto_bytes": 211,
+      "proto_hash": "8aa113cbb0436aa9a9156e961f670666d26edc65d8222a5c7a7c7c7dad4043b2"
     },
     {
       "fixture": "loop_ref_per_iteration",
-      "proto_bytes": 204,
-      "proto_hash": "7bbb8157ebe0eb8c638d9eabbc52220dbc3a849f7445e9713647726bcb598018"
+      "proto_bytes": 208,
+      "proto_hash": "9d0763d85a01821909a40045e2d55ad8b34b9720fbcac2cba8e66b0dff7aad3c"
+    },
+    {
+      "fixture": "loop_carried_derive_each_iteration",
+      "proto_bytes": 399,
+      "proto_hash": "1b466c491dd856a7e1efb2429623003481307f9efc2ed925ee4e0d8a38461c4c"
+    },
+    {
+      "fixture": "loop_carried_bytes_borrow_each_iteration",
+      "proto_bytes": 232,
+      "proto_hash": "e8ab7e7705c569512d4f5f72ae4bd1b9f70e2c0312c3eb08f0979cd6f2951926"
+    },
+    {
+      "fixture": "loop_carried_zero_iterations",
+      "proto_bytes": 140,
+      "proto_hash": "c4d32c08a196249eb74c47a0804c77da6445022e21cd07fb41a97fe15ca6b5fe"
     }
   ],
   "codec_checks": [
@@ -466,6 +559,10 @@
     },
     {
       "check": "loop_count_limit_exceeded",
+      "code": "LIMIT_EXCEEDED"
+    },
+    {
+      "check": "carry_count_limit_exceeded",
       "code": "LIMIT_EXCEEDED"
     },
     {

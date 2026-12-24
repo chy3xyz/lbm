@@ -20,7 +20,7 @@ use lbm_hash::sha256;
 use lbm_ir::CapabilityGrant;
 
 use crate::codes::*;
-use crate::ir::{Constant, Function, Import, PrototypeModule, Stmt, Type, ValueId};
+use crate::ir::{Carry, Constant, Function, Import, PrototypeModule, Stmt, Type, ValueId};
 use crate::link::{LinkedComponent, resolve_modules};
 use crate::{
     MAX_BLOCK_DEPTH, MAX_BYTES, MAX_COMPONENT_MODULES, MAX_FUNCTIONS, MAX_GRANTS, MAX_IMPORTS,
@@ -37,9 +37,9 @@ pub const MAJOR: u16 = 0;
 pub const MINOR: u16 = 2;
 /// Draft patch version.
 pub const PATCH: u16 = 0;
-/// Draft ABI number claimed by the prototype encoding (imports and component
-/// linking).
-pub const ABI: u16 = 3;
+/// Draft ABI number claimed by the prototype encoding (imports, component
+/// linking and loop-carried values).
+pub const ABI: u16 = 4;
 
 const TYPE_UNIT: u8 = 0;
 const TYPE_BOOL: u8 = 1;
@@ -62,6 +62,7 @@ const STMT_RETURN: u8 = 6;
 const STMT_IF: u8 = 7;
 const STMT_LOOP: u8 = 8;
 const STMT_CALL_IMPORT: u8 = 9;
+const STMT_CONTINUE: u8 = 10;
 
 /// Prototype decoding failure.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -271,10 +272,27 @@ fn put_stmt(out: &mut Vec<u8>, stmt: &Stmt) {
             put_block(out, then_body);
             put_block(out, else_body);
         }
-        Stmt::Loop { count, body } => {
+        Stmt::Loop {
+            count,
+            carries,
+            body,
+        } => {
             out.push(STMT_LOOP);
             put_u32(out, *count);
+            put_u32(out, carries.len() as u32);
+            for carry in carries {
+                put_u32(out, carry.init);
+                put_u32(out, carry.binding);
+                put_u32(out, carry.result);
+            }
             put_block(out, body);
+        }
+        Stmt::Continue { values } => {
+            out.push(STMT_CONTINUE);
+            put_u32(out, values.len() as u32);
+            for value in values {
+                put_u32(out, *value);
+            }
         }
     }
 }
@@ -674,6 +692,26 @@ impl<'a> Reader<'a> {
                         ),
                     ));
                 }
+                let carry_count = self.u32()?;
+                if carry_count as usize > MAX_VALUES {
+                    return Err(DecodeError::new(
+                        LIMIT_EXCEEDED,
+                        format!(
+                            "loop carries {carry_count} values; the prototype limit is {MAX_VALUES}"
+                        ),
+                    ));
+                }
+                let mut carries = Vec::with_capacity(carry_count as usize);
+                for _ in 0..carry_count {
+                    let init = self.u32()?;
+                    let binding = self.u32()?;
+                    let result = self.u32()?;
+                    carries.push(Carry {
+                        init,
+                        binding,
+                        result,
+                    });
+                }
                 if depth >= MAX_BLOCK_DEPTH {
                     return Err(DecodeError::new(
                         LIMIT_EXCEEDED,
@@ -683,7 +721,27 @@ impl<'a> Reader<'a> {
                     ));
                 }
                 let body = self.stmts(depth + 1)?;
-                Ok(Stmt::Loop { count, body })
+                Ok(Stmt::Loop {
+                    count,
+                    carries,
+                    body,
+                })
+            }
+            STMT_CONTINUE => {
+                let len = self.u32()?;
+                if len as usize > MAX_VALUES {
+                    return Err(DecodeError::new(
+                        LIMIT_EXCEEDED,
+                        format!(
+                            "continue passes {len} values; the prototype limit is {MAX_VALUES}"
+                        ),
+                    ));
+                }
+                let mut values = Vec::with_capacity(len as usize);
+                for _ in 0..len {
+                    values.push(self.u32()?);
+                }
+                Ok(Stmt::Continue { values })
             }
             other => Err(DecodeError::new(
                 UNKNOWN_TAG,

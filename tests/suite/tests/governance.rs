@@ -947,6 +947,9 @@ fn capability_values_draft_is_recorded() {
         "VALUE_OUT_OF_SCOPE",
         "CAP_MOVED_IN_LOOP",
         "RETURN_IN_LOOP",
+        "CONTINUE_REQUIRED",
+        "CONTINUE_MISPLACED",
+        "CONTINUE_ARITY",
         "STEP_LIMIT",
         "DUPLICATE_FUNCTION",
         "INVALID_EXPORT",
@@ -973,6 +976,7 @@ fn capability_values_draft_is_recorded() {
         "fn argument_fits",
         "fn check_if",
         "fn check_loop",
+        "fn check_continue",
         "fn move_cap",
     ] {
         assert!(
@@ -1004,6 +1008,8 @@ fn capability_values_draft_is_recorded() {
         "execute_component",
         "ComponentOutcome",
         "ImportCall",
+        "Stmt::Continue",
+        "CONTINUE_REQUIRED",
         "fn call_function",
     ] {
         assert!(
@@ -1022,6 +1028,7 @@ fn capability_values_draft_is_recorded() {
         "STMT_IF",
         "STMT_LOOP",
         "STMT_CALL_IMPORT",
+        "STMT_CONTINUE",
         "fn stmts",
     ] {
         assert!(
@@ -1041,17 +1048,20 @@ fn capability_values_draft_is_recorded() {
         "\"schema\": \"lbm-capval-report/1\"",
         "\"status\": \"prototype-non-normative\"",
         "\"draft\": \"0.2.0-draft\"",
-        "\"total\": 60",
-        "\"accepted\": 11",
-        "\"rejected\": 40",
-        "\"runtime_rejected\": 9",
+        "\"total\": 73",
+        "\"accepted\": 14",
+        "\"rejected\": 49",
+        "\"runtime_rejected\": 10",
         "\"case\": \"runtime_derive_widening_via_param\"",
+        "\"case\": \"loop_carried_derive_each_iteration\"",
+        "\"case\": \"continue_arity\"",
         "\"case\": \"derive_without_delegation_bit\"",
         "\"case\": \"runtime_loop_root_quota_exhausted\"",
         "\"case\": \"loop_moves_outer_capability\"",
         "\"case\": \"if_condition_not_bool\"",
         "\"check\": \"nesting_limit_exceeded\"",
         "\"check\": \"import_limit_exceeded\"",
+        "\"check\": \"carry_count_limit_exceeded\"",
         "\"proto_hash\"",
     ] {
         assert!(
@@ -1096,7 +1106,11 @@ fn capability_values_draft_is_recorded() {
         "RETURN_IN_LOOP",
         "VALUE_OUT_OF_SCOPE",
         "STEP_LIMIT",
-        "60-case report",
+        "Loop-carried values",
+        "CONTINUE_REQUIRED",
+        "CONTINUE_MISPLACED",
+        "CONTINUE_ARITY",
+        "73-case report",
         "21-case component campaign",
         "call.import",
         "IMPORT_MODULE_MISSING",
@@ -1118,6 +1132,8 @@ fn capability_values_draft_is_recorded() {
         "Promotion requires",
         "IMPORT_CYCLE",
         "21-case component",
+        "73-case",
+        "CONTINUE_MISPLACED",
     ] {
         assert!(adr.contains(needle), "ADR-030 must cover {needle:?}");
     }
@@ -1384,11 +1400,11 @@ fn production_evidence_tooling_is_recorded() {
     }
     let changelog = read("CHANGELOG.md");
     assert!(changelog.contains("Production-validation evidence tooling (ADR-031)"));
-    assert!(changelog.contains("418 total"));
+    assert!(changelog.contains("419 total"));
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("ADR-031"));
     assert!(roadmap.contains("Production validation evidence tooling (ADR-031)"));
-    assert!(roadmap.contains("418 passing"));
+    assert!(roadmap.contains("419 passing"));
     let gate_doc = read("docs/security/RELEASE-GATE.md");
     for needle in [
         "Optional evidence promotion",
@@ -1526,11 +1542,11 @@ fn trust_hardening_batch_is_recorded() {
 
     let readme = read("README.md");
     assert!(readme.contains("ADR-032"));
-    assert!(readme.contains("418 tests"));
+    assert!(readme.contains("419 tests"));
     let changelog = read("CHANGELOG.md");
     assert!(changelog.contains("0.1.1 trust-hardening batch (ADR-032)"));
-    assert!(changelog.contains("418 total"));
+    assert!(changelog.contains("419 total"));
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("0.1.1 trust-hardening batch (ADR-032)"));
-    assert!(roadmap.contains("418 passing"));
+    assert!(roadmap.contains("419 passing"));
 }

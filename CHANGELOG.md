@@ -10,6 +10,24 @@ with every entry.
 
 ### Added
 
+- **Loop-carried bindings in the 0.2 capability-values prototype (ADR-030).**
+  `lbm-capval` now supports bounded loops that carry state between iterations
+  without phi nodes: `Stmt::Loop` declares `(init, binding, result)` tuples,
+  capability initialisers are moved into the loop, each iteration owns its
+  `binding` and a final top-level `Stmt::Continue` hands the next iteration's
+  values on (or the loop result on the last iteration; after `count` zero the
+  result is the initial value). New diagnostics `CONTINUE_REQUIRED`,
+  `CONTINUE_MISPLACED` and `CONTINUE_ARITY` plus carried effect-bound / move
+  checks; the interpreter drops capabilities that are not continued and still
+  charges the lineage-root pool on every host call through a carried handle.
+  Prototype ABI bumps to `4` (statement tag `10` = `continue`, loop carries as
+  `(init, binding, result)` triples); the module campaign grows to 73 cases
+  (14 accepted, 10 runtime-rejected, 49 verify-rejected), 14 pinned fixtures
+  and 12 corrupted encodings, and `tests/capval/report.json` /
+  `components.json` are regenerated, bringing the workspace test count to 419 total.
+  The 0.1 module format, verifier, runtime and pinned hashes are
+  unchanged; general phi joins, early loop exit, `while` loops, dynamic
+  delegation and package resolution remain out of scope.
 - **0.1.1 trust-hardening batch (ADR-032).** `lbm-release-gate` makes the
   waived `stage0-72h-fuzz` and `stage0-external-review` checks
   evidence-driven: `tests/fuzz-campaign/report.json` (`lbm-fuzz-campaign/1`,

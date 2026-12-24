@@ -482,7 +482,7 @@ fn cross_module_capability_flow_and_shared_root_pool() {
     );
     assert_eq!(
         proto_hash(&bytes).to_hex(),
-        "b3d73034f14fcbf4c9a5fe0a88c08b5a434876fe7c7de7ea5e79de44e3047970",
+        "3589103dfc3347f40898576b3a3e8acca7a2e1a349947e87715afc92e25b7383",
         "flagship component hash is pinned"
     );
     assert_eq!(bytes.len(), 731);

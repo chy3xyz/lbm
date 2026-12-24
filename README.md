@@ -4,7 +4,7 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Rust 1.85+](https://img.shields.io/badge/rustc-1.85%2B-orange.svg)](https://www.rust-lang.org/)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
-[![Tests](https://img.shields.io/badge/tests-418%20passing-success)](#testing)
+[![Tests](https://img.shields.io/badge/tests-419%20passing-success)](#testing)
 
 ![LBM 30-second demo: build, verify, run and prove an arithmetic module](docs/assets/demo.gif)
 
@@ -42,10 +42,10 @@ ship AI-produced programs inside a real trust boundary.
   hand a narrower grant to agents without changing the module format (ADR-029).
 * 🧬 **0.2 draft prototype** — `lbm-capval` explores first-class, affine
   capability values (`cap<E>`) passed across functions and hash-pinned module
-  boundaries: structured `if`/bounded-loop control flow, a component linker
-  (imports/exports, transitive verification, shared lineage-root quotas) and
-  static derivation with fail-closed runtime fallback; non-normative, 0.1
-  unchanged (ADR-030).
+  boundaries: structured `if`/bounded-loop control flow including loop-carried
+  capability bindings, a component linker (imports/exports, transitive
+  verification, shared lineage-root quotas) and static derivation with
+  fail-closed runtime fallback; non-normative, 0.1 unchanged (ADR-030).
 * 🔒 **Verify before you run** — only `VerifiedModule` values are executable;
   the runtime re-hashes bytes and re-checks the policy on every execution.
 * 🎯 **Capability-based security** — deny-all by default; grants carry scope,
@@ -63,7 +63,7 @@ ship AI-produced programs inside a real trust boundary.
   for a tagged release; the release gate promotes a check only from valid
   evidence at threshold, and an external-review package plus pilot rollout
   playbook are ready (ADR-031).
-* 🧪 **Batteries included** — 418 tests, five cargo-fuzz targets, CI on
+* 🧪 **Batteries included** — 419 tests, five cargo-fuzz targets, CI on
   Linux/macOS/Windows × stable/1.85, audit/deny/SBOM gates.
 * ⚡ **Cheap to verify** — parse, verify and execute a module in single-digit
   µs; see the [honest performance vs productivity comparison](docs/guide/performance-productivity.md).
@@ -300,7 +300,7 @@ separate cargo-fuzz crate under `fuzz/` (excluded from the workspace).
 | `lbm-compat` | P2-6 forward-compatibility tooling: unknown section/TLV classification, feature negotiation and migration checks without a 0.1 format change (`docs/guide/COMPAT.md`, ADR-027) |
 | `lbm-vectors` | P2-5 golden conformance vectors: generates, drift-checks and replays `tests/vectors/vectors.json` (parse/plan/verify/execute) for third-party implementations (`docs/guide/GOLDEN-VECTORS.md`, ADR-028) |
 | `lbm-delegation` | P2-4 capability delegation chains: signed, attenuating host-side tokens with `TrustStore`-anchored roots, per-hop delegatee key pinning, `DELEGATION_ALLOWED` policy bit, revocation/window/binding checks, CLI and a 22-case campaign (`docs/guide/DELEGATION.md`, ADR-029) |
-| `lbm-capval` | non-normative 0.2 draft prototype: `cap<E>` capability values, affine ownership, `if`/bounded-loop control flow, hash-pinned cross-module components (imports/exports, transitive linking, shared lineage-root pools), static derivation with runtime fallback, prototype encodings (`LBM02PRT` modules, `LBM02LNK` components) and 60-case module plus 21-case component campaigns (`docs/specification/CAP-VALUES-0.2-DRAFT.md`, ADR-030) |
+| `lbm-capval` | non-normative 0.2 draft prototype: `cap<E>` capability values, affine ownership, `if`/bounded-loop control flow with loop-carried bindings and `continue`, hash-pinned cross-module components (imports/exports, transitive linking, shared lineage-root pools), static derivation with runtime fallback, prototype encodings (`LBM02PRT` modules, `LBM02LNK` components, ABI 4) and 73-case module plus 21-case component campaigns (`docs/specification/CAP-VALUES-0.2-DRAFT.md`, ADR-030) |
 | `lbm-shadow` | shadow verification gateway: runs untrusted `ProgramPlan` JSONL through the deny-all gateway path without executing (zero host calls), records acceptance/rejection, label errors, rejection-code histogram, latency percentiles and a computed `gate_eligible` flag for a sanitized captured corpus (`tests/shadow/report.json`, `docs/guide/SHADOW-GATEWAY.md`, ADR-031) |
 | `lbm-soak` | sustained soak harness: continuous verify/execute/registry workload with RSS, latency, cache and drift sampling; `gate_eligible` only at 604,800 measured seconds with clean drift and RSS growth inside the limit (`scripts/soak.sh`, `docs/guide/SOAK.md`, ADR-031) |
 | `lbm-live-trust` | live release trust evidence: checksum verification plus `cosign verify-blob` and `gh attestation verify` for every signed artifact of a real tagged release, emitting `lbm-live-release-trust/1` (`scripts/live-release-trust.sh`, `docs/guide/LIVE-RELEASE-TRUST.md`, ADR-031) |
@@ -649,7 +649,7 @@ pure-Rust structural checks.
 
 ## Testing
 
-`cargo test --workspace` runs 418 tests: crate unit/integration tests (including
+`cargo test --workspace` runs 419 tests: crate unit/integration tests (including
 15 MCP protocol/round-trip tests) plus thirty-five integration suites in
 `tests/suite/tests/`:
 
@@ -701,7 +701,7 @@ pure-Rust structural checks.
 * `compat.rs` — P2-6 unknown-tag classification, negotiation and framing rejection
 * `vectors.rs` — golden vectors drift, replay, tamper rejection and digest stability
 * `delegation.rs` — P2-4 delegation chains: campaign report, attenuation, policy bits, trust anchoring, revocation/windows and module binding
-* `capval.rs` — 0.2 draft prototype: campaign snapshot, affine ownership/escapes, effect bounds, static/runtime derivation rules, lifecycle/quotas, control-flow ownership/step budget and prototype codec
+* `capval.rs` — 0.2 draft prototype: campaign snapshot, affine ownership/escapes, effect bounds, static/runtime derivation rules, lifecycle/quotas, control-flow ownership including loop-carried bindings/step budget and prototype codec
 * `capval_component.rs` — 0.2 draft prototype: component campaign snapshot, hash-pinned imports/exports, cross-module capability flow and shared root pools, link/verify/runtime rejection paths and component codec
 
 Crate-level suites: `lbm-proof` (9 tests: static proofs, bounded proofs,

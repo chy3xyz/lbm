@@ -80,6 +80,15 @@ pub const CAP_MOVED_IN_LOOP: &str = "CAP_MOVED_IN_LOOP";
 /// Diagnosed when a `Return` appears inside a loop body; a loop must complete
 /// its static iteration count.
 pub const RETURN_IN_LOOP: &str = "RETURN_IN_LOOP";
+/// Diagnosed when a `loop` declares carried bindings but its body does not
+/// end in `continue`.
+pub const CONTINUE_REQUIRED: &str = "CONTINUE_REQUIRED";
+/// Diagnosed when `continue` appears anywhere other than as the final
+/// top-level statement of a loop body that declares carried bindings.
+pub const CONTINUE_MISPLACED: &str = "CONTINUE_MISPLACED";
+/// Diagnosed when `continue` passes a different number of values than the
+/// loop declares carried bindings.
+pub const CONTINUE_ARITY: &str = "CONTINUE_ARITY";
 
 /// Diagnosed when two functions of one module share the same name.
 pub const DUPLICATE_FUNCTION: &str = "DUPLICATE_FUNCTION";

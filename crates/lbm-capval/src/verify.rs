@@ -15,10 +15,18 @@
 //! * At an `if` join a capability is moved afterwards if it was moved on
 //!   either continuing branch; a branch that ended in `Return` is excluded
 //!   from the join.
-//! * Loops are capability-invariant: capabilities live on loop entry are
-//!   frozen inside the body and may only be borrowed by `cap.call`
-//!   (`CAP_MOVED_IN_LOOP`). `Return` is rejected inside loop bodies
-//!   (`RETURN_IN_LOOP`).
+//! * Loops without carried values are capability-invariant: capabilities live
+//!   on loop entry are frozen inside the body and may only be borrowed by
+//!   `cap.call` (`CAP_MOVED_IN_LOOP`). `Return` is rejected inside loop
+//!   bodies (`RETURN_IN_LOOP`).
+//! * A loop may declare carried bindings `(init, binding, result)`.
+//!   Capability initialisers are moved into the loop; each iteration owns the
+//!   capability bound to `binding`, and the body must end with a top-level
+//!   `Continue` whose values match the carried types (`CONTINUE_REQUIRED`,
+//!   `CONTINUE_MISPLACED`, `CONTINUE_ARITY`, `CAP_EFFECT_BOUND`). The final
+//!   continued values (or the initial values when the count is zero) become
+//!   the `result` bindings. Entry capabilities that are not carried remain
+//!   frozen in the body, and `Continue` may not move them out.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -27,7 +35,7 @@ use lbm_core::EffectSet;
 use lbm_ir::CapabilityGrant;
 
 use crate::codes::*;
-use crate::ir::{Function, ImportSig, PrototypeModule, Stmt, Type, ValueId};
+use crate::ir::{Carry, Function, ImportSig, PrototypeModule, Stmt, Type, ValueId};
 use crate::{
     DELEGATION_ALLOWED, MAX_BLOCK_DEPTH, MAX_FUNCTIONS, MAX_GRANTS, MAX_IMPORTS,
     MAX_LOOP_ITERATIONS, MAX_STMTS, MAX_VALUES,
@@ -553,8 +561,19 @@ impl<'a> FunctionCheck<'a> {
             } => {
                 self.check_if(*cond, then_body, else_body, flow, diags);
             }
-            Stmt::Loop { count, body } => {
-                self.check_loop(*count, body, flow, diags);
+            Stmt::Loop {
+                count,
+                carries,
+                body,
+            } => {
+                self.check_loop(*count, carries, body, flow, diags);
+            }
+            Stmt::Continue { .. } => {
+                self.push(
+                    diags,
+                    CONTINUE_MISPLACED,
+                    "continue is only allowed as the final top-level statement of a loop body that declares carried values",
+                );
             }
         }
     }
@@ -616,6 +635,7 @@ impl<'a> FunctionCheck<'a> {
     fn check_loop(
         &mut self,
         count: u32,
+        carries: &[Carry],
         body: &[Stmt],
         flow: &mut Flow,
         diags: &mut Vec<Diagnostic>,
@@ -635,17 +655,166 @@ impl<'a> FunctionCheck<'a> {
             );
             return;
         }
+        if carries.len() > MAX_VALUES {
+            self.push(
+                diags,
+                LIMIT_EXCEEDED,
+                format!(
+                    "loop carries {} values; the prototype limit is {MAX_VALUES}",
+                    carries.len()
+                ),
+            );
+        }
+        // Resolve the carried state from the enclosing scope, claim the fresh
+        // binding and result ids, and move capability initialisers into the
+        // loop. `move_cap` runs before this loop's own frozen set is pushed,
+        // so carrying a capability created inside an enclosing loop body is
+        // allowed while moving a frozen enclosing capability is not.
+        let mut carry_types: Vec<Type> = Vec::with_capacity(carries.len());
+        let mut declared: Vec<(ValueId, ValueId, Type)> = Vec::new();
+        let mut claimed: BTreeSet<ValueId> = BTreeSet::new();
+        for carry in carries {
+            let ty = match self.lookup_live(carry.init, flow, diags) {
+                Some(ty) => ty,
+                None => Type::Unit,
+            };
+            let bindings_fresh =
+                self.fresh(carry.binding, diags) && self.fresh(carry.result, diags);
+            let distinct = carry.binding != carry.result
+                && claimed.insert(carry.binding)
+                && claimed.insert(carry.result);
+            if !distinct {
+                self.push(
+                    diags,
+                    DUPLICATE_VALUE,
+                    format!(
+                        "loop carry binding v{} and result v{} must be distinct fresh values",
+                        carry.binding, carry.result
+                    ),
+                );
+            }
+            if ty.is_cap() {
+                self.move_cap(flow, carry.init, diags);
+            }
+            carry_types.push(ty);
+            if bindings_fresh && distinct {
+                declared.push((carry.binding, carry.result, ty));
+            }
+        }
         self.block_depth += 1;
         self.loop_depth += 1;
+        // Entry capabilities stay frozen; carry bindings are added afterwards
+        // and are owned by each iteration, so they are not frozen.
         self.frozen.push(flow.visible.clone());
         let mut body_flow = flow.clone();
-        self.check_branch(body, &mut body_flow, diags);
+        for (binding, _, ty) in &declared {
+            self.define(&mut body_flow, *binding, *ty);
+        }
+        if carries.is_empty() {
+            self.check_branch(body, &mut body_flow, diags);
+        } else if let Some((last, rest)) = body.split_last() {
+            if let Stmt::Continue { values } = last {
+                // The statements before the final `continue` are the same
+                // lexical scope as `continue` itself, so their definitions
+                // stay visible while the carried values are checked.
+                if body.len() > MAX_STMTS {
+                    self.push(
+                        diags,
+                        LIMIT_EXCEEDED,
+                        format!(
+                            "block has {} statements; the prototype limit is {MAX_STMTS}",
+                            body.len()
+                        ),
+                    );
+                }
+                let outer_visible = body_flow.visible.clone();
+                self.check_block(rest, &mut body_flow, diags);
+                self.check_continue(values, &carry_types, &mut body_flow, diags);
+                body_flow.visible = outer_visible;
+            } else {
+                self.push(
+                    diags,
+                    CONTINUE_REQUIRED,
+                    format!(
+                        "loop declares {} carried value(s) but its body does not end in continue",
+                        carries.len()
+                    ),
+                );
+                self.check_branch(body, &mut body_flow, diags);
+            }
+        } else {
+            self.push(
+                diags,
+                CONTINUE_REQUIRED,
+                format!(
+                    "loop declares {} carried value(s) but its body is empty",
+                    carries.len()
+                ),
+            );
+        }
         self.frozen.pop();
         self.loop_depth -= 1;
         self.block_depth -= 1;
-        // The outer path continues unchanged: entry capabilities stay live
-        // (only borrows were allowed), body locals are out of scope and a
-        // body Return was already rejected as RETURN_IN_LOOP.
+        // The outer path continues: moved initialisers stay consumed, entry
+        // capabilities that were not carried stay live (only borrows were
+        // allowed), body locals are out of scope and a body Return was already
+        // rejected as RETURN_IN_LOOP. The loop result bindings are defined.
+        for (_, result, ty) in &declared {
+            self.define(flow, *result, *ty);
+        }
+    }
+
+    fn check_continue(
+        &mut self,
+        values: &[ValueId],
+        carry_types: &[Type],
+        flow: &mut Flow,
+        diags: &mut Vec<Diagnostic>,
+    ) {
+        if values.len() != carry_types.len() {
+            self.push(
+                diags,
+                CONTINUE_ARITY,
+                format!(
+                    "continue passes {} value(s) but the loop carries {}",
+                    values.len(),
+                    carry_types.len()
+                ),
+            );
+        }
+        for (index, value) in values.iter().enumerate() {
+            let Some(ty) = self.lookup_live(*value, flow, diags) else {
+                continue;
+            };
+            if let Some(expected) = carry_types.get(index).copied() {
+                if !argument_fits(ty, expected) {
+                    if ty.is_cap() && expected.is_cap() {
+                        self.push(
+                            diags,
+                            CAP_EFFECT_BOUND,
+                            format!(
+                                "carried capability v{value} exceeds the loop's carried effect bound"
+                            ),
+                        );
+                    } else {
+                        self.push(
+                            diags,
+                            TYPE_MISMATCH,
+                            format!(
+                                "continue value v{value} has type {} but carried slot #{index} expects {}",
+                                ty.name(),
+                                expected.name()
+                            ),
+                        );
+                    }
+                }
+            }
+            if ty.is_cap() {
+                // Passing a capability to `continue` moves it out of this
+                // iteration; a frozen entry capability cannot be moved.
+                self.move_cap(flow, *value, diags);
+            }
+        }
     }
 
     fn check_derive(

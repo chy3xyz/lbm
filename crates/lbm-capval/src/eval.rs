@@ -35,7 +35,9 @@ use lbm_ir::CapabilityGrant;
 use crate::codes::*;
 use crate::ir::{Constant, PrototypeModule, Stmt, ValueId};
 use crate::link::LinkedComponent;
-use crate::{DELEGATION_ALLOWED, MAX_BLOCK_DEPTH, MAX_LOOP_ITERATIONS, MAX_STEPS, MAX_STMTS};
+use crate::{
+    DELEGATION_ALLOWED, MAX_BLOCK_DEPTH, MAX_LOOP_ITERATIONS, MAX_STEPS, MAX_STMTS, MAX_VALUES,
+};
 
 /// Maximum interpreter call depth (the verifier already forbids recursion).
 pub const MAX_CALL_DEPTH: u32 = 8;
@@ -444,7 +446,11 @@ impl<H: ProtoHost> Interpreter<'_, H> {
                         return Ok(Some(values));
                     }
                 }
-                Stmt::Loop { count, body } => {
+                Stmt::Loop {
+                    count,
+                    carries,
+                    body,
+                } => {
                     if *count > MAX_LOOP_ITERATIONS {
                         return Err(RunError::new(
                             LIMIT_EXCEEDED,
@@ -453,14 +459,83 @@ impl<H: ProtoHost> Interpreter<'_, H> {
                             ),
                         ));
                     }
-                    for _ in 0..*count {
-                        if self.exec_block(body, env, depth + 1)?.is_some() {
+                    if carries.len() > MAX_VALUES {
+                        return Err(RunError::new(
+                            LIMIT_EXCEEDED,
+                            format!(
+                                "loop carries {} values; the prototype limit is {MAX_VALUES}",
+                                carries.len()
+                            ),
+                        ));
+                    }
+                    // Move the initial carried state into the loop. Data
+                    // values copy; capability values leave the outer scope.
+                    let mut carried: Vec<RtValue> = Vec::with_capacity(carries.len());
+                    for carry in carries {
+                        carried.push(take_value(env, carry.init)?);
+                    }
+                    if carries.is_empty() {
+                        for _ in 0..*count {
+                            if self.exec_block(body, env, depth + 1)?.is_some() {
+                                return Err(RunError::new(
+                                    RETURN_IN_LOOP,
+                                    "Return executed inside a loop body",
+                                ));
+                            }
+                        }
+                    } else {
+                        let Some((last, rest)) = body.split_last() else {
                             return Err(RunError::new(
-                                RETURN_IN_LOOP,
-                                "Return executed inside a loop body",
+                                CONTINUE_REQUIRED,
+                                "loop declares carried values but its body is empty",
                             ));
+                        };
+                        let Stmt::Continue { values } = last else {
+                            return Err(RunError::new(
+                                CONTINUE_REQUIRED,
+                                "loop body does not end in continue",
+                            ));
+                        };
+                        for _ in 0..*count {
+                            for (carry, value) in carries.iter().zip(carried.drain(..)) {
+                                env.insert(carry.binding, value);
+                            }
+                            if self.exec_block(rest, env, depth + 1)?.is_some() {
+                                return Err(RunError::new(
+                                    RETURN_IN_LOOP,
+                                    "Return executed inside a loop body",
+                                ));
+                            }
+                            if values.len() != carries.len() {
+                                return Err(RunError::new(
+                                    CONTINUE_ARITY,
+                                    format!(
+                                        "continue passes {} values but the loop carries {}",
+                                        values.len(),
+                                        carries.len()
+                                    ),
+                                ));
+                            }
+                            for value in values {
+                                carried.push(take_value(env, *value)?);
+                            }
+                            // Carried capabilities not handed on are dropped
+                            // with the iteration; the next iteration owns only
+                            // what `continue` passed.
+                            for carry in carries {
+                                env.remove(&carry.binding);
+                            }
+                        }
+                        for (carry, value) in carries.iter().zip(carried.drain(..)) {
+                            env.insert(carry.result, value);
                         }
                     }
+                }
+                Stmt::Continue { .. } => {
+                    return Err(RunError::new(
+                        CONTINUE_MISPLACED,
+                        "continue is only allowed at the end of a loop body with carried values",
+                    ));
                 }
                 other => self.step(other, env)?,
             }
@@ -674,7 +749,7 @@ impl<H: ProtoHost> Interpreter<'_, H> {
                     "Return reached statement dispatch",
                 ));
             }
-            Stmt::If { .. } | Stmt::Loop { .. } => {
+            Stmt::If { .. } | Stmt::Loop { .. } | Stmt::Continue { .. } => {
                 // Handled by `exec_block`; control flow never reaches leaf dispatch.
                 return Err(RunError::new(
                     INVALID_RUNTIME_STATE,
