@@ -38,8 +38,8 @@ pub const MINOR: u16 = 2;
 /// Draft patch version.
 pub const PATCH: u16 = 0;
 /// Draft ABI number claimed by the prototype encoding (imports, component
-/// linking, loop-carried values and branch result bindings).
-pub const ABI: u16 = 5;
+/// linking, loop-carried values, branch result bindings and early loop exit).
+pub const ABI: u16 = 6;
 
 const TYPE_UNIT: u8 = 0;
 const TYPE_BOOL: u8 = 1;
@@ -64,6 +64,7 @@ const STMT_LOOP: u8 = 8;
 const STMT_CALL_IMPORT: u8 = 9;
 const STMT_CONTINUE: u8 = 10;
 const STMT_YIELD: u8 = 11;
+const STMT_BREAK: u8 = 12;
 
 /// Prototype decoding failure.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -299,6 +300,10 @@ fn put_stmt(out: &mut Vec<u8>, stmt: &Stmt) {
         }
         Stmt::Yield { values } => {
             out.push(STMT_YIELD);
+            put_value_list(out, values);
+        }
+        Stmt::Break { values } => {
+            out.push(STMT_BREAK);
             put_value_list(out, values);
         }
     }
@@ -753,6 +758,9 @@ impl<'a> Reader<'a> {
                 Ok(Stmt::Continue { values })
             }
             STMT_YIELD => Ok(Stmt::Yield {
+                values: self.value_list()?,
+            }),
+            STMT_BREAK => Ok(Stmt::Break {
                 values: self.value_list()?,
             }),
             other => Err(DecodeError::new(

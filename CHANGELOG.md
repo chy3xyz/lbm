@@ -10,6 +10,26 @@ with every entry.
 
 ### Added
 
+- **Early loop exit with `break` in the 0.2 capability-values prototype
+  (ADR-030).** `lbm-capval` loops can now exit early with `break values...`:
+  in a carried loop the break values match the carried slots (same covariance,
+  effect-bound and move rules as `continue`) and become the loop `result`
+  bindings, while an invariant loop's `break` takes no values. A `break` must
+  terminate its block (outside a loop `BREAK_MISPLACED`, statements after it
+  `STATEMENT_AFTER_BREAK`, wrong arity `BREAK_ARITY`); passing a capability
+  moves it out of the iteration and a frozen loop-entry capability is rejected
+  (`CAP_MOVED_IN_LOOP`). A branch ending in `break` diverges from an `if` join
+  like a returning branch, and carrying a boolean lets a bounded loop express
+  data-dependent early exit while the static count remains the bound. A
+  carried loop body may now end in a top-level `continue` or `break`. Prototype
+  ABI bumps to `6` (statement tag `12` = `break`); the module campaign grows to
+  96 cases (20 accepted, 11 runtime-rejected, 65 verify-rejected), 20 pinned
+  fixtures and 14 corrupted encodings (including the break-count limit), and
+  `tests/capval/report.json` / `components.json` are regenerated, bringing the
+  workspace test count to 421 total. The 0.1 module format, verifier, runtime
+  and pinned hashes are unchanged; early `Return` from loops, general `while`
+  conditions, carried capability bounds changing across iterations, dynamic
+  delegation and package resolution remain out of scope.
 - **Branch result bindings and nested carried loops in the 0.2 capability-values
   prototype (ADR-030).** `lbm-capval` now supports `if` statements with fresh
   result bindings: each continuing branch ends in a trailing `yield`, a

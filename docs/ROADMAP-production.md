@@ -21,7 +21,7 @@ Effort figures are rough engineer-days (one engineer familiar with the code).
 | Area | State at snapshot |
 |------|-------------------|
 | Acceptance criteria | 26 rows in `LBM-0.1.md` §6: 23 MVP rows plus lifecycle (24, ADR-008), registry durability (25, ADR-009) and deterministic deadlines (26, ADR-010); security gate recorded in ADR-011 |
-| Tests | 420 passing, 0 failed (`cargo test --workspace`), green on stable and on MSRV Rust 1.85.0 |
+| Tests | 421 passing, 0 failed (`cargo test --workspace`), green on stable and on MSRV Rust 1.85.0 |
 | Quality gate | `./scripts/check.sh`: fmt, `clippy -D warnings`, workspace tests, 20k deterministic fuzz inputs; CI also runs rustdoc (`docs`) and benchmark regression (`bench`) jobs |
 | Pinned fixtures | 5 fixtures unchanged; pinned hashes in README |
 | Dependencies | `sha2` 0.10 (+ 0.11.0 pinned in `Cargo.lock` for the `ed25519-dalek` 3 chain), `serde`/`serde_json`, `thiserror`, `hex`, `ed25519-dalek` 3.0.0 (`curve25519-dalek` 5.1.0); no `unsafe` anywhere; `cargo audit` and `cargo deny check` clean |
@@ -105,17 +105,19 @@ is committed by this batch.
 proposed and not accepted): typed `cap<E>` values, affine ownership, structured
 `if`/`else` with optional branch result bindings (`yield`, plain types join
 exactly and capability bounds join to their union), capability-invariant
-bounded loops and loop-carried bindings with a trailing `continue` (explicit
-`(init, binding, result)` tuples, nested carries allowed, not general phi
-joins), static derivation with fail-closed runtime fallback, root-pooled
+bounded loops, loop-carried bindings with a trailing `continue` and early
+loop exit with `break` (explicit `(init, binding, result)` tuples, nested
+carries allowed, not general phi joins), static derivation with fail-closed
+runtime fallback, root-pooled
 quotas, hash-pinned components (imports pin `(proto_hash, exported function)`,
 the linker verifies every reachable module and capability handles keep their
 defining module and root pool across boundaries) and prototype encodings
-(`docs/specification/CAP-VALUES-0.2-DRAFT.md`; 86-case module campaign and
+(`docs/specification/CAP-VALUES-0.2-DRAFT.md`; 96-case module campaign and
 21-case component campaign with committed reports). The 0.1 module format,
 verifier, runtime and pinned hashes are unchanged; loop result joins beyond
-carried bindings, early loop exit, in-runtime dynamic delegation, package
-resolution beyond hash pins and P2-3 bindings remain out of scope.
+carried bindings, early `Return` from loops, general `while` conditions,
+in-runtime dynamic delegation, package resolution beyond hash pins and P2-3
+bindings remain out of scope.
 
 ## Milestones
 

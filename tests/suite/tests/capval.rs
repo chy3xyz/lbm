@@ -245,12 +245,12 @@ fn campaign_matches_committed_report() {
     assert_eq!(fresh.schema, REPORT_SCHEMA);
     assert_eq!(fresh.status, REPORT_STATUS);
     assert_eq!(fresh.draft, DRAFT_VERSION);
-    assert_eq!(fresh.total, 86);
-    assert_eq!(fresh.accepted, 18);
-    assert_eq!(fresh.rejected, 57);
+    assert_eq!(fresh.total, 96);
+    assert_eq!(fresh.accepted, 20);
+    assert_eq!(fresh.rejected, 65);
     assert_eq!(fresh.runtime_rejected, 11);
-    assert_eq!(fresh.codec_roundtrip, 18);
-    assert_eq!(fresh.codec_rejected, 13);
+    assert_eq!(fresh.codec_roundtrip, 20);
+    assert_eq!(fresh.codec_rejected, 14);
     let case = |name: &str| {
         fresh
             .cases
@@ -347,6 +347,17 @@ fn campaign_matches_committed_report() {
     assert_eq!(case("if_yield_duplicate_result").code, "DUPLICATE_VALUE");
     assert_eq!(case("if_results_exceed_limit").code, "LIMIT_EXCEEDED");
     assert_eq!(case("continue_outside_loop").code, "CONTINUE_MISPLACED");
+    assert_eq!(case("break_outside_loop").code, "BREAK_MISPLACED");
+    assert_eq!(case("break_in_plain_loop_with_values").code, "BREAK_ARITY");
+    assert_eq!(case("break_arity").code, "BREAK_ARITY");
+    assert_eq!(case("break_type_mismatch").code, "TYPE_MISMATCH");
+    assert_eq!(case("break_effect_bound").code, "CAP_EFFECT_BOUND");
+    assert_eq!(
+        case("break_moves_frozen_capability").code,
+        "CAP_MOVED_IN_LOOP"
+    );
+    assert_eq!(case("break_use_after_move").code, "CAP_USE_AFTER_MOVE");
+    assert_eq!(case("statement_after_break").code, "STATEMENT_AFTER_BREAK");
     assert_eq!(case("continue_missing").code, "CONTINUE_REQUIRED");
     assert_eq!(case("continue_in_branch").code, "CONTINUE_MISPLACED");
     assert_eq!(case("continue_arity").code, "CONTINUE_ARITY");
@@ -386,6 +397,7 @@ fn campaign_matches_committed_report() {
         if check.check == "loop_count_limit_exceeded"
             || check.check == "carry_count_limit_exceeded"
             || check.check == "if_result_count_limit_exceeded"
+            || check.check == "break_count_limit_exceeded"
             || check.check == "nesting_limit_exceeded"
         {
             assert_eq!(check.code, "LIMIT_EXCEEDED", "codec check {}", check.check);
@@ -397,14 +409,14 @@ fn campaign_matches_committed_report() {
             .iter()
             .filter(|check| check.code == "LIMIT_EXCEEDED")
             .count(),
-        6,
-        "string, import-count, loop-count, carry-count, if-result-count and nesting limit checks"
+        7,
+        "string, import-count, loop-count, carry-count, if-result-count, break-count and nesting limit checks"
     );
 
     for check in &fresh.codec_checks {
         assert_ne!(check.code, "UNEXPECTED_OK", "codec check {}", check.check);
     }
-    assert_eq!(fresh.fixtures.len(), 18);
+    assert_eq!(fresh.fixtures.len(), 20);
     for fixture in &fresh.fixtures {
         assert_eq!(fixture.proto_hash.len(), 64);
     }
@@ -733,7 +745,7 @@ fn codec_roundtrip_and_corruption() {
     let hash = proto_hash(&bytes).to_hex();
     assert_eq!(hash.len(), 64);
     assert_eq!(
-        hash, "553aaa9e37d0e9aef18bd03581405228098b87a99371a1c6045d2f3bddd75292",
+        hash, "4485be25671d79fa3294200514611cdd9e82b8eb4018d3c8cbd9ea385fdb0bfe",
         "flagship fixture hash is pinned"
     );
 
@@ -821,6 +833,12 @@ fn cont(values: &[u32]) -> Stmt {
 
 fn yield_vals(values: &[u32]) -> Stmt {
     Stmt::Yield {
+        values: values.to_vec(),
+    }
+}
+
+fn brk(values: &[u32]) -> Stmt {
+    Stmt::Break {
         values: values.to_vec(),
     }
 }
@@ -1485,4 +1503,153 @@ fn if_results_join_values_and_nested_carried_capabilities() {
             .all(|call| call.operation == "FILE_READ")
     );
     assert_eq!(outcome.root_used.get(&0).copied(), Some(5));
+}
+
+#[test]
+fn break_exits_loops_early_with_carried_results() {
+    let emit_policy = policy(&["OUTPUT_EMIT"]);
+
+    // Plain loop: the break exits after the first call, so a quota-1 grant
+    // suffices even though the static loop bound is eight.
+    let plain = proto(
+        vec![emit_grant(1, 0, 0, "")],
+        vec![run_fn(vec![
+            cbool(1, true),
+            Stmt::CapRef { dst: 2, grant: 0 },
+            cbytes(3, b"once"),
+            loop_stmt(
+                8,
+                vec![
+                    Stmt::CapCall {
+                        dst: 4,
+                        cap: 2,
+                        arg: 3,
+                    },
+                    if_stmt(1, vec![brk(&[])], Vec::new()),
+                ],
+            ),
+            cbytes(5, b"ok"),
+            Stmt::Return { values: vec![5] },
+        ])],
+    );
+    assert!(verify(&plain, &emit_policy).is_empty());
+    let mut host = RecordingHost::new();
+    let outcome = execute(&plain, &mut host, 0).expect("execute");
+    assert_eq!(outcome.returned, b"ok");
+    assert_eq!(host.calls().len(), 1);
+    assert_eq!(outcome.root_used.get(&0).copied(), Some(1));
+
+    // Carried loop: the bool state starts false, the first iteration calls
+    // and continues true, the second breaks with the carried capability. The
+    // break value becomes the loop result and is borrowed again after the
+    // loop; both calls share the root pool.
+    let carried = proto(
+        vec![emit_grant(2, 0, 0, "")],
+        vec![run_fn(vec![
+            cbool(1, false),
+            Stmt::CapRef { dst: 2, grant: 0 },
+            cbytes(3, b"tick"),
+            carried_loop(
+                8,
+                vec![carry(1, 4, 5), carry(2, 6, 7)],
+                vec![
+                    if_stmt(4, vec![brk(&[4, 6])], Vec::new()),
+                    Stmt::CapCall {
+                        dst: 8,
+                        cap: 6,
+                        arg: 3,
+                    },
+                    cbool(9, true),
+                    cont(&[9, 6]),
+                ],
+            ),
+            Stmt::CapCall {
+                dst: 10,
+                cap: 7,
+                arg: 3,
+            },
+            Stmt::Return { values: vec![10] },
+        ])],
+    );
+    assert!(verify(&carried, &emit_policy).is_empty());
+    let mut host = RecordingHost::new();
+    let outcome = execute(&carried, &mut host, 0).expect("execute");
+    assert_eq!(host.calls().len(), 2);
+    assert!(host.calls().iter().all(|call| call.argument == b"tick"));
+    assert_eq!(outcome.root_used.get(&0).copied(), Some(2));
+
+    // Zero iterations: the initial carried value becomes the result even
+    // though the body ends in break.
+    let zero = proto(
+        vec![emit_grant(1, 0, 0, "")],
+        vec![run_fn(vec![
+            Stmt::CapRef { dst: 1, grant: 0 },
+            cbytes(2, b"z"),
+            carried_loop(0, vec![carry(1, 3, 4)], vec![brk(&[3])]),
+            Stmt::CapCall {
+                dst: 5,
+                cap: 4,
+                arg: 2,
+            },
+            Stmt::Return { values: vec![5] },
+        ])],
+    );
+    assert!(verify(&zero, &emit_policy).is_empty());
+    let mut host = RecordingHost::new();
+    let outcome = execute(&zero, &mut host, 0).expect("execute");
+    assert_eq!(host.calls().len(), 1);
+    assert_eq!(outcome.root_used.get(&0).copied(), Some(1));
+
+    // A break branch diverges from an `if` with result bindings: the yielding
+    // branch supplies the result, the loop keeps its static count, and the
+    // yielded capability is carried to the next iteration.
+    let mixed = proto(
+        vec![emit_grant(2, 0, 0, "")],
+        vec![run_fn(vec![
+            cbool(1, false),
+            Stmt::CapRef { dst: 2, grant: 0 },
+            carried_loop(
+                2,
+                vec![carry(2, 4, 5)],
+                vec![
+                    if_results(1, vec![6], vec![brk(&[4])], vec![yield_vals(&[4])]),
+                    cont(&[6]),
+                ],
+            ),
+            cbytes(7, b"x"),
+            Stmt::CapCall {
+                dst: 8,
+                cap: 5,
+                arg: 7,
+            },
+            Stmt::Return { values: vec![8] },
+        ])],
+    );
+    assert!(verify(&mixed, &emit_policy).is_empty());
+    let mut host = RecordingHost::new();
+    let outcome = execute(&mixed, &mut host, 0).expect("execute");
+    assert_eq!(host.calls().len(), 1);
+    assert_eq!(outcome.root_used.get(&0).copied(), Some(1));
+
+    // Break values obey the same carried-bound, move and placement rules as
+    // continue, and must terminate their block.
+    let stray = proto(
+        Vec::new(),
+        vec![run_fn(vec![
+            cbytes(1, b"x"),
+            brk(&[1]),
+            Stmt::Return { values: vec![1] },
+        ])],
+    );
+    assert_eq!(codes(&stray, &policy(&[])), vec!["BREAK_MISPLACED"]);
+    let after = proto(
+        Vec::new(),
+        vec![run_fn(vec![
+            cbytes(1, b"x"),
+            loop_stmt(2, vec![brk(&[]), cbytes(2, b"y")]),
+            cbytes(3, b"ok"),
+            Stmt::Return { values: vec![3] },
+        ])],
+    );
+    assert_eq!(codes(&after, &policy(&[])), vec!["STATEMENT_AFTER_BREAK"]);
 }

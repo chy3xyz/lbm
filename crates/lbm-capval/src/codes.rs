@@ -98,6 +98,13 @@ pub const YIELD_MISPLACED: &str = "YIELD_MISPLACED";
 /// Diagnosed when `yield` passes a different number of values than the `if`
 /// declares result bindings.
 pub const YIELD_ARITY: &str = "YIELD_ARITY";
+/// Diagnosed when `break` appears outside a loop body.
+pub const BREAK_MISPLACED: &str = "BREAK_MISPLACED";
+/// Diagnosed when `break` passes a different number of values than the loop
+/// declares carried bindings (invariant loops expect none).
+pub const BREAK_ARITY: &str = "BREAK_ARITY";
+/// Diagnosed when statements follow a `break` in the same block.
+pub const STATEMENT_AFTER_BREAK: &str = "STATEMENT_AFTER_BREAK";
 
 /// Diagnosed when two functions of one module share the same name.
 pub const DUPLICATE_FUNCTION: &str = "DUPLICATE_FUNCTION";

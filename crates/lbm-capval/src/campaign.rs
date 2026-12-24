@@ -1,10 +1,10 @@
 //! Deterministic campaign for the 0.2 capability-values prototype.
 //!
-//! The campaign builds 86 small prototype modules: 18 that verify and execute,
+//! The campaign builds 96 small prototype modules: 20 that verify and execute,
 //! 11 that verify but fail closed at run time (lifecycle, quotas, runtime
 //! derivation guards, loop quota exhaustion and an expired branch-result
-//! capability), and 57 that the verifier rejects. It also pins the prototype
-//! encoding of the accepted modules and exercises 13 corrupted encodings.
+//! capability), and 65 that the verifier rejects. It also pins the prototype
+//! encoding of the accepted modules and exercises 14 corrupted encodings.
 //! `tests/capval/report.json` is the committed snapshot checked by the suite
 //! and CI.
 
@@ -273,6 +273,12 @@ fn cont(values: &[ValueId]) -> Stmt {
 
 fn yield_vals(values: &[ValueId]) -> Stmt {
     Stmt::Yield {
+        values: values.to_vec(),
+    }
+}
+
+fn brk(values: &[ValueId]) -> Stmt {
+    Stmt::Break {
         values: values.to_vec(),
     }
 }
@@ -1547,6 +1553,172 @@ fn case_if_results_exceed_limit() -> PrototypeModule {
     )
 }
 
+fn case_break_plain_loop_early() -> PrototypeModule {
+    module(
+        vec![emit_grant(1, 0, 0, "")],
+        EffectSet::PURE,
+        vec![run(vec![
+            cbool(1, true),
+            cref(2, 0),
+            cbytes(3, b"once"),
+            loop_stmt(
+                8,
+                vec![ccall(4, 2, 3), if_stmt(1, vec![brk(&[])], Vec::new())],
+            ),
+            cbytes(5, b"ok"),
+            ret(&[5]),
+        ])],
+    )
+}
+
+fn case_break_carried_loop_early() -> PrototypeModule {
+    module(
+        vec![emit_grant(2, 0, 0, "")],
+        EffectSet::PURE,
+        vec![run(vec![
+            cbool(1, false),
+            cref(2, 0),
+            cbytes(3, b"tick"),
+            carried_loop(
+                8,
+                vec![carry(1, 4, 5), carry(2, 6, 7)],
+                vec![
+                    if_stmt(4, vec![brk(&[4, 6])], Vec::new()),
+                    ccall(8, 6, 3),
+                    cbool(9, true),
+                    cont(&[9, 6]),
+                ],
+            ),
+            ccall(10, 7, 3),
+            ret(&[10]),
+        ])],
+    )
+}
+
+fn case_break_outside_loop() -> PrototypeModule {
+    module(
+        Vec::new(),
+        EffectSet::PURE,
+        vec![run(vec![cbytes(1, b"x"), brk(&[1]), ret(&[1])])],
+    )
+}
+
+fn case_break_in_plain_loop_with_values() -> PrototypeModule {
+    module(
+        Vec::new(),
+        EffectSet::PURE,
+        vec![run(vec![
+            cbytes(1, b"x"),
+            loop_stmt(2, vec![brk(&[1])]),
+            ret(&[1]),
+        ])],
+    )
+}
+
+fn case_break_arity() -> PrototypeModule {
+    module(
+        Vec::new(),
+        EffectSet::PURE,
+        vec![run(vec![
+            cu64(1, 0),
+            carried_loop(2, vec![carry(1, 2, 3)], vec![brk(&[2, 2])]),
+            cbytes(4, b"ok"),
+            ret(&[4]),
+        ])],
+    )
+}
+
+fn case_break_type_mismatch() -> PrototypeModule {
+    module(
+        Vec::new(),
+        EffectSet::PURE,
+        vec![run(vec![
+            cu64(1, 0),
+            carried_loop(2, vec![carry(1, 2, 3)], vec![cbytes(4, b"x"), brk(&[4])]),
+            cbytes(5, b"ok"),
+            ret(&[5]),
+        ])],
+    )
+}
+
+fn case_break_effect_bound() -> PrototypeModule {
+    module(
+        vec![
+            read_grant("data/", 4, 0, 0),
+            grant("FILE_WRITE", "repo/data", "data/", 2, 0, 0, "rev-fs"),
+        ],
+        EffectSet::FS_READ.union(EffectSet::FS_WRITE),
+        vec![run_with(
+            EffectSet::FS_READ.union(EffectSet::FS_WRITE),
+            vec![
+                cref(1, 0),
+                carried_loop(2, vec![carry(1, 3, 4)], vec![cref(5, 1), brk(&[5])]),
+                cbytes(6, b"ok"),
+                ret(&[6]),
+            ],
+        )],
+    )
+}
+
+fn case_break_moves_frozen_capability() -> PrototypeModule {
+    module(
+        vec![read_grant("data/", 4, 0, 0), read_grant("data/a", 2, 0, 0)],
+        EffectSet::FS_READ,
+        vec![run_with(
+            EffectSet::FS_READ,
+            vec![
+                cref(1, 0),
+                cref(2, 1),
+                carried_loop(2, vec![carry(1, 3, 4)], vec![brk(&[2])]),
+                cbytes(5, b"ok"),
+                ret(&[5]),
+            ],
+        )],
+    )
+}
+
+fn case_break_use_after_move() -> PrototypeModule {
+    module(
+        vec![read_grant("data/", 4, 0, 0)],
+        EffectSet::FS_READ,
+        vec![run_with(
+            EffectSet::FS_READ,
+            vec![
+                cref(1, 0),
+                carried_loop(2, vec![carry(1, 2, 3)], vec![dropv(2), brk(&[2])]),
+                cbytes(4, b"ok"),
+                ret(&[4]),
+            ],
+        )],
+    )
+}
+
+fn case_statement_after_break() -> PrototypeModule {
+    module(
+        Vec::new(),
+        EffectSet::PURE,
+        vec![run(vec![
+            cbytes(1, b"x"),
+            loop_stmt(2, vec![brk(&[]), cbytes(2, b"y")]),
+            cbytes(3, b"ok"),
+            ret(&[3]),
+        ])],
+    )
+}
+
+fn case_break_count_exceeds_limit() -> PrototypeModule {
+    let values: Vec<ValueId> = (0..=MAX_VALUES as u32).collect();
+    module(
+        Vec::new(),
+        EffectSet::PURE,
+        vec![run(vec![
+            loop_stmt(0, vec![Stmt::Break { values }]),
+            cbytes(1, b"ok"),
+            ret(&[1]),
+        ])],
+    )
+}
+
 fn nested_if_module(levels: usize) -> PrototypeModule {
     let mut stmt = Stmt::If {
         cond: 1,
@@ -1712,6 +1884,8 @@ fn codec_checks(valid: &[u8]) -> Vec<CodecCheck> {
         "if_result_count_limit_exceeded",
         &too_many_results,
     );
+    let too_many_breaks = encode(&case_break_count_exceeds_limit());
+    push_codec_check(&mut checks, "break_count_limit_exceeded", &too_many_breaks);
     let too_deep = encode(&case_nesting_exceeds_limit());
     push_codec_check(&mut checks, "nesting_limit_exceeded", &too_deep);
 
@@ -1884,6 +2058,24 @@ pub fn run_campaign() -> Report {
         "loop_nested_carried_capabilities",
         case_loop_nested_carried_capabilities(),
         &policy_for(&["FILE_READ"]),
+        &mut RecordingHost::new(),
+        7,
+    );
+    push_run_case(
+        &mut cases,
+        &mut accepted_modules,
+        "break_plain_loop_early",
+        case_break_plain_loop_early(),
+        &policy_for(&["OUTPUT_EMIT"]),
+        &mut RecordingHost::new(),
+        7,
+    );
+    push_run_case(
+        &mut cases,
+        &mut accepted_modules,
+        "break_carried_loop_early",
+        case_break_carried_loop_early(),
+        &policy_for(&["OUTPUT_EMIT"]),
         &mut RecordingHost::new(),
         7,
     );
@@ -2320,6 +2512,54 @@ pub fn run_campaign() -> Report {
         &mut cases,
         "loop_carried_binding_reuses_init",
         case_loop_carried_binding_reuses_init(),
+        &policy_for(&[]),
+    );
+    push_verify_case(
+        &mut cases,
+        "break_outside_loop",
+        case_break_outside_loop(),
+        &policy_for(&[]),
+    );
+    push_verify_case(
+        &mut cases,
+        "break_in_plain_loop_with_values",
+        case_break_in_plain_loop_with_values(),
+        &policy_for(&[]),
+    );
+    push_verify_case(
+        &mut cases,
+        "break_arity",
+        case_break_arity(),
+        &policy_for(&[]),
+    );
+    push_verify_case(
+        &mut cases,
+        "break_type_mismatch",
+        case_break_type_mismatch(),
+        &policy_for(&[]),
+    );
+    push_verify_case(
+        &mut cases,
+        "break_effect_bound",
+        case_break_effect_bound(),
+        &policy_for(&["FILE_READ", "FILE_WRITE"]),
+    );
+    push_verify_case(
+        &mut cases,
+        "break_moves_frozen_capability",
+        case_break_moves_frozen_capability(),
+        &policy_for(&["FILE_READ"]),
+    );
+    push_verify_case(
+        &mut cases,
+        "break_use_after_move",
+        case_break_use_after_move(),
+        &policy_for(&["FILE_READ"]),
+    );
+    push_verify_case(
+        &mut cases,
+        "statement_after_break",
+        case_statement_after_break(),
         &policy_for(&[]),
     );
     push_verify_case(

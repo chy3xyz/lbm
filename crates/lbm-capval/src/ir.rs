@@ -16,7 +16,9 @@
 //! An `if` may also declare result bindings: each continuing branch ends in
 //! `Stmt::Yield` and the results are bound after the join to the join of the
 //! branch types (capability results join to the union of their effect
-//! bounds).
+//! bounds). A loop body may exit early with `Stmt::Break`: in a carried loop
+//! the break values become the loop's `result` bindings, and in an invariant
+//! loop `break` takes no values.
 //!
 //! Modules declare an import table of `(pinned module hash, exported function
 //! name)` pairs and an export list over their own functions. An imported call
@@ -211,7 +213,9 @@ pub enum Stmt {
     /// bound to `Carry::binding`. The body must end with exactly one
     /// [`Stmt::Continue`] as its final top-level statement. After `count`
     /// iterations the last continued values (or the initial values when
-    /// `count` is zero) are bound to `Carry::result`. Capabilities live on
+    /// `count` is zero) are bound to `Carry::result`; a top-level
+    /// [`Stmt::Break`] (or a branch ending in one) exits the loop early and
+    /// binds the break values to `Carry::result` instead. Capabilities live on
     /// loop entry that are not carried stay frozen and borrow-only. Values
     /// defined inside the body are local to each iteration. `Return` is
     /// forbidden inside the body.
@@ -221,7 +225,7 @@ pub enum Stmt {
         /// Loop-carried bindings, in order; empty for an invariant loop.
         carries: Vec<Carry>,
         /// Statements executed each iteration; the final top-level statement
-        /// must be `Continue` when `carries` is non-empty.
+        /// must be `Continue` or `Break` when `carries` is non-empty.
         body: Vec<Stmt>,
     },
     /// Hand the next iteration's carried values on, or on the last iteration
@@ -230,6 +234,20 @@ pub enum Stmt {
     /// passed here are moved out of the current iteration.
     Continue {
         /// One value per carried binding, in the loop's carry order.
+        values: Vec<ValueId>,
+    },
+    /// Exit the innermost enclosing `Loop` early.
+    ///
+    /// Allowed only inside a loop body and must terminate its block: as the
+    /// final top-level statement of the loop body or of an `if` branch inside
+    /// it. In a carried loop `values` supplies the loop's [`Carry::result`]
+    /// bindings (same arity and carried types as `Continue`); in an invariant
+    /// loop `values` must be empty. Capability values passed here are moved
+    /// out of the current iteration; a capability that was live on loop entry
+    /// and is not carried cannot be passed (`CAP_MOVED_IN_LOOP`).
+    Break {
+        /// One value per carried binding in a carried loop; empty in an
+        /// invariant loop.
         values: Vec<ValueId>,
     },
     /// Finish one branch of an `If` that declares [`Stmt::If::results`].

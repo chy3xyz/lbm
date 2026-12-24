@@ -20,15 +20,16 @@ capability values can be added without losing the static guarantees that make
 0.1 attractive. This ADR records an executable answer: `lbm-capval`, a
 non-normative prototype crate (prototype IR, verifier, component linker,
 interpreter, prototype encoding including structured control flow with branch
-result bindings and loop-carried bindings, hash-pinned component linking,
-86-case module campaign and 21-case component campaign). It does not change the 0.1 module
-format, verifier, runtime, pinned hashes, golden vectors or compat tooling.
+result bindings, loop-carried bindings and early loop exit, hash-pinned
+component linking, 96-case module campaign and 21-case component campaign). It
+does not change the 0.1 module format, verifier, runtime, pinned hashes,
+golden vectors or compat tooling.
 
 ## Decision
 
 1. Prototype, do not adopt. `crates/lbm-capval` is a design sketch under its
    own magics (`LBM02PRT` for modules, `LBM02LNK` for components), draft
-   version `0.2.0-draft` and ABI 5. Nothing in it is accepted by the 0.1
+   version `0.2.0-draft` and ABI 6. Nothing in it is accepted by the 0.1
    parser; its diagnostics and hashes are prototype-local and carry no
    compatibility promise.
 2. The prototype explores **in-module and cross-module capability values**:
@@ -49,10 +50,12 @@ format, verifier, runtime, pinned hashes, golden vectors or compat tooling.
 * `ir`: prototype module with grant table, import table (pinned module hash
   plus exported function name), export list, effect-bounded function
   signatures and structured bodies (`if`/`else` with optional result bindings
-  returned by a trailing `yield`, bounded `loop`, and loop-carried bindings
+  returned by a trailing `yield`, bounded `loop`, loop-carried bindings
   `(init, binding, result)` handed between iterations with a trailing
-  `continue`; parameters occupy ids `0..params.len()`; internal calls only
-  target later function indices, so there is no recursion).
+  `continue`, and early loop exit with `break` (which supplies the carried
+  result bindings in a carried loop); parameters occupy ids `0..params.len()`;
+  internal calls only target later function indices, so there is no
+  recursion).
 * `verify`: policy coverage of every grant, unknown delegation-policy bits,
   entry boundary (`CAP_ESCAPES_MODULE`), affine ownership (`CAP_USE_AFTER_MOVE`,
   `NOT_A_CAPABILITY`), `cap<E>` bound compatibility at arguments, returns and
@@ -66,7 +69,9 @@ format, verifier, runtime, pinned hashes, golden vectors or compat tooling.
   branches, capability-invariant loops (`CAP_MOVED_IN_LOOP`), no `Return` in
   loops (`RETURN_IN_LOOP`), carried-loop bindings with a final top-level
   `continue` (`CONTINUE_REQUIRED`, `CONTINUE_MISPLACED`, `CONTINUE_ARITY`,
-  carried capability ownership and effect-bound checks), branch result
+  carried capability ownership and effect-bound checks), early loop exit with
+  `break` (`BREAK_MISPLACED`, `BREAK_ARITY`, `STATEMENT_AFTER_BREAK`; break
+  values match carried slots and move capabilities out), branch result
   bindings with `yield` (`YIELD_REQUIRED`, `YIELD_MISPLACED`, `YIELD_ARITY`),
   branch type joins (plain types must match, capability bounds join to their
   union; yielded capabilities move out of the branch and may not be frozen
@@ -90,20 +95,23 @@ format, verifier, runtime, pinned hashes, golden vectors or compat tooling.
   values to the result ids; carried loops bind the current state each
   iteration, take the next state from the final `continue`, drop capabilities
   that are not continued, and bind the result (the initial values when the
-  count is zero) after the loop; single-module `execute` refuses modules with
-  imports (`IMPORT_NOT_RESOLVED`).
+  count is zero) after the loop; a `break` caught by a loop exits it early and
+  supplies the loop results (in a carried loop) or ends an invariant loop;
+  single-module `execute` refuses modules with imports
+  (`IMPORT_NOT_RESOLVED`).
 * `codec`: deterministic prototype encodings (16-byte headers, LE fields,
   length-prefixed UTF-8, type/statement tags, limits, trailing-byte
   rejection): modules carry import/export tables, statement tag `9`
   (`call.import`), if result lists in tag `7`, loop carry triples in tag `8`,
-  statement tag `10` (`continue`) and statement tag `11` (`yield`), type
-  tags, blocks and SHA-256 `proto_hash` over those bytes; components
+  statement tag `10` (`continue`), statement tag `11` (`yield`) and statement
+  tag `12` (`break`), type tags, blocks and SHA-256 `proto_hash` over those
+  bytes; components
   (`LBM02LNK`) list the root hash and length-prefixed canonical module
   sections, and decoding enforces canonical module bytes, resolvable imports
   and canonical link order.
-* `campaign` / `component_campaign`: 86 module cases (18 accepted, 11
-  runtime-rejected, 57 verify-rejected), 18 pinned accepted module fixtures
-  and 13 corrupted module encodings (`tests/capval/report.json`,
+* `campaign` / `component_campaign`: 96 module cases (20 accepted, 11
+  runtime-rejected, 65 verify-rejected), 20 pinned accepted module fixtures
+  and 14 corrupted module encodings (`tests/capval/report.json`,
   `lbm-capval-report/1`); 21 component cases (4 accepted, 5 runtime-rejected,
   12 rejected: 9 verify and 3 link), 4 pinned accepted component fixtures and
   8 corrupted component encodings (`tests/capval/components.json`,
@@ -179,11 +187,18 @@ format, verifier, runtime, pinned hashes, golden vectors or compat tooling.
    carried loops compose: an outer carried capability can be derived per
    iteration and carried through an inner loop; the inner result feeds the
    outer continue and every call remains charged to the original root pool
-   (verified by the `loop_nested_carried_capabilities` case). Nested loop
-   bounds are charged against a 100000-step interpreter budget (`STEP_LIMIT`).
-   This is sound but deliberately restrictive: carries are an explicit fixed
-   tuple rather than general SSA phi nodes, branch results join only by
-   union, there is no early exit from loops and no `while` loop. Whether 0.2
+   (verified by the `loop_nested_carried_capabilities` case). A loop can also
+   exit early with `break`: in a carried loop the break values become the
+   result bindings (same slot types, covariance and move rules as `continue`)
+   and a branch ending in `break` diverges from its `if` join; an invariant
+   loop's `break` takes no values. Carry a boolean, continue `true` and break
+   when the carried boolean is `true` to get data-dependent early exit under
+   the static iteration bound. Nested loop bounds are charged against a
+   100000-step interpreter budget (`STEP_LIMIT`). This is sound but
+   deliberately restrictive: carries are an explicit fixed tuple rather than
+   general SSA phi nodes, branch results join only by union, early loop exit
+   is only `break` (no early `Return` and no general `while` condition), and
+   carried capability bounds do not vary across iterations. Whether 0.2
    should keep these restrictions or adopt a region/borrow discipline is
    still open.
 7. **Hash-pinned imports make the component graph acyclic by construction

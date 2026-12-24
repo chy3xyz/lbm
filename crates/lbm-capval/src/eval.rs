@@ -17,8 +17,9 @@
 //!   step budget (`MAX_STEPS`); `if` selects one branch and, when it declares
 //!   result bindings, binds the selected branch's final `yield` values to the
 //!   result ids; `loop` executes its body the static number of times (at most
-//!   `MAX_LOOP_ITERATIONS`), and a `Return` reached inside a loop body is
-//!   defensively rejected.
+//!   `MAX_LOOP_ITERATIONS`), a `break` exits the innermost loop early (in a
+//!   carried loop its values become the loop results), and a `Return` reached
+//!   inside a loop body is defensively rejected.
 //! * Handles remember the module whose grant table defines their leaf grant
 //!   and the module and grant that root their lineage. Across module
 //!   boundaries (`call.import`) a capability therefore keeps its original
@@ -307,6 +308,14 @@ impl RtValue {
 
 type Env = BTreeMap<ValueId, RtValue>;
 
+/// Non-local control transfer out of `exec_block`.
+enum Control {
+    /// `Return` left the function with these values.
+    Return(Vec<RtValue>),
+    /// `break` left the innermost loop with these values.
+    Break(Vec<RtValue>),
+}
+
 struct Interpreter<'a, H: ProtoHost> {
     component: &'a LinkedComponent,
     /// Module whose function is currently executing.
@@ -377,7 +386,11 @@ impl<H: ProtoHost> Interpreter<'_, H> {
             env.insert(index as ValueId, value);
         }
         match self.exec_block(&function.body, &mut env, 0)? {
-            Some(returned) => Ok(returned),
+            Some(Control::Return(returned)) => Ok(returned),
+            Some(Control::Break(_)) => Err(RunError::new(
+                BREAK_MISPLACED,
+                format!("break escaped the body of function {}", function.name),
+            )),
             None => Err(RunError::new(
                 INVALID_RUNTIME_STATE,
                 format!("function {} ended without Return", function.name),
@@ -396,14 +409,17 @@ impl<H: ProtoHost> Interpreter<'_, H> {
         Ok(())
     }
 
-    /// Execute a structured block; `Some(values)` means a `Return` ended the
-    /// function along this path.
+    /// Execute a structured block.
+    ///
+    /// `Some(Control::Return(values))` means a `Return` ended the function on
+    /// this path; `Some(Control::Break(values))` means a `break` left the
+    /// innermost loop, which catches it.
     fn exec_block(
         &mut self,
         stmts: &[Stmt],
         env: &mut Env,
         depth: usize,
-    ) -> Result<Option<Vec<RtValue>>, RunError> {
+    ) -> Result<Option<Control>, RunError> {
         if depth > MAX_BLOCK_DEPTH {
             return Err(RunError::new(
                 INVALID_RUNTIME_STATE,
@@ -418,7 +434,14 @@ impl<H: ProtoHost> Interpreter<'_, H> {
                     for value in values {
                         returned.push(take_value(env, *value)?);
                     }
-                    return Ok(Some(returned));
+                    return Ok(Some(Control::Return(returned)));
+                }
+                Stmt::Break { values } => {
+                    let mut broken = Vec::with_capacity(values.len());
+                    for value in values {
+                        broken.push(take_value(env, *value)?);
+                    }
+                    return Ok(Some(Control::Break(broken)));
                 }
                 Stmt::If {
                     cond,
@@ -446,15 +469,15 @@ impl<H: ProtoHost> Interpreter<'_, H> {
                     };
                     let branch = if taken { then_body } else { else_body };
                     if results.is_empty() {
-                        if let Some(values) = self.exec_block(branch, env, depth + 1)? {
-                            return Ok(Some(values));
+                        if let Some(control) = self.exec_block(branch, env, depth + 1)? {
+                            return Ok(Some(control));
                         }
                     } else {
                         let mut yielded = false;
-                        let returned = match branch.split_last() {
+                        let control = match branch.split_last() {
                             Some((Stmt::Yield { values }, rest)) => {
                                 match self.exec_block(rest, env, depth + 1)? {
-                                    Some(values) => Some(values),
+                                    Some(control) => Some(control),
                                     None => {
                                         self.tick()?;
                                         if values.len() != results.len() {
@@ -481,8 +504,8 @@ impl<H: ProtoHost> Interpreter<'_, H> {
                             }
                             _ => self.exec_block(branch, env, depth + 1)?,
                         };
-                        if let Some(values) = returned {
-                            return Ok(Some(values));
+                        if let Some(control) = control {
+                            return Ok(Some(control));
                         }
                         if !yielded {
                             return Err(RunError::new(
@@ -521,12 +544,27 @@ impl<H: ProtoHost> Interpreter<'_, H> {
                         carried.push(take_value(env, carry.init)?);
                     }
                     if carries.is_empty() {
-                        for _ in 0..*count {
-                            if self.exec_block(body, env, depth + 1)?.is_some() {
-                                return Err(RunError::new(
-                                    RETURN_IN_LOOP,
-                                    "Return executed inside a loop body",
-                                ));
+                        'plain: for _ in 0..*count {
+                            match self.exec_block(body, env, depth + 1)? {
+                                None => {}
+                                Some(Control::Return(_)) => {
+                                    return Err(RunError::new(
+                                        RETURN_IN_LOOP,
+                                        "Return executed inside a loop body",
+                                    ));
+                                }
+                                Some(Control::Break(values)) => {
+                                    if !values.is_empty() {
+                                        return Err(RunError::new(
+                                            BREAK_ARITY,
+                                            format!(
+                                                "break passes {} value(s) but the loop carries none",
+                                                values.len()
+                                            ),
+                                        ));
+                                    }
+                                    break 'plain;
+                                }
                             }
                         }
                     } else {
@@ -536,43 +574,93 @@ impl<H: ProtoHost> Interpreter<'_, H> {
                                 "loop declares carried values but its body is empty",
                             ));
                         };
-                        let Stmt::Continue { values } = last else {
+                        if !matches!(last, Stmt::Continue { .. } | Stmt::Break { .. }) {
                             return Err(RunError::new(
                                 CONTINUE_REQUIRED,
-                                "loop body does not end in continue",
+                                "loop body does not end in continue or break",
                             ));
-                        };
-                        for _ in 0..*count {
+                        }
+                        let mut broken: Option<Vec<RtValue>> = None;
+                        'carried: for _ in 0..*count {
                             for (carry, value) in carries.iter().zip(carried.drain(..)) {
                                 env.insert(carry.binding, value);
                             }
-                            if self.exec_block(rest, env, depth + 1)?.is_some() {
-                                return Err(RunError::new(
-                                    RETURN_IN_LOOP,
-                                    "Return executed inside a loop body",
-                                ));
+                            if let Some(control) = self.exec_block(rest, env, depth + 1)? {
+                                match control {
+                                    Control::Return(_) => {
+                                        return Err(RunError::new(
+                                            RETURN_IN_LOOP,
+                                            "Return executed inside a loop body",
+                                        ));
+                                    }
+                                    Control::Break(values) => {
+                                        if values.len() != carries.len() {
+                                            return Err(RunError::new(
+                                                BREAK_ARITY,
+                                                format!(
+                                                    "break passes {} values but the loop carries {}",
+                                                    values.len(),
+                                                    carries.len()
+                                                ),
+                                            ));
+                                        }
+                                        for carry in carries {
+                                            env.remove(&carry.binding);
+                                        }
+                                        broken = Some(values);
+                                        break 'carried;
+                                    }
+                                }
                             }
-                            if values.len() != carries.len() {
-                                return Err(RunError::new(
-                                    CONTINUE_ARITY,
-                                    format!(
-                                        "continue passes {} values but the loop carries {}",
-                                        values.len(),
-                                        carries.len()
-                                    ),
-                                ));
-                            }
-                            for value in values {
-                                carried.push(take_value(env, *value)?);
-                            }
-                            // Carried capabilities not handed on are dropped
-                            // with the iteration; the next iteration owns only
-                            // what `continue` passed.
-                            for carry in carries {
-                                env.remove(&carry.binding);
+                            match last {
+                                Stmt::Continue { values } => {
+                                    if values.len() != carries.len() {
+                                        return Err(RunError::new(
+                                            CONTINUE_ARITY,
+                                            format!(
+                                                "continue passes {} values but the loop carries {}",
+                                                values.len(),
+                                                carries.len()
+                                            ),
+                                        ));
+                                    }
+                                    for value in values {
+                                        carried.push(take_value(env, *value)?);
+                                    }
+                                    // Carried capabilities not handed on are
+                                    // dropped with the iteration; the next
+                                    // iteration owns only what `continue`
+                                    // passed.
+                                    for carry in carries {
+                                        env.remove(&carry.binding);
+                                    }
+                                }
+                                Stmt::Break { values } => {
+                                    if values.len() != carries.len() {
+                                        return Err(RunError::new(
+                                            BREAK_ARITY,
+                                            format!(
+                                                "break passes {} values but the loop carries {}",
+                                                values.len(),
+                                                carries.len()
+                                            ),
+                                        ));
+                                    }
+                                    let mut values_out = Vec::with_capacity(values.len());
+                                    for value in values {
+                                        values_out.push(take_value(env, *value)?);
+                                    }
+                                    for carry in carries {
+                                        env.remove(&carry.binding);
+                                    }
+                                    broken = Some(values_out);
+                                    break 'carried;
+                                }
+                                _ => unreachable!("loop trailing statement was validated"),
                             }
                         }
-                        for (carry, value) in carries.iter().zip(carried.drain(..)) {
+                        let final_values = broken.unwrap_or(carried);
+                        for (carry, value) in carries.iter().zip(final_values) {
                             env.insert(carry.result, value);
                         }
                     }
@@ -801,7 +889,11 @@ impl<H: ProtoHost> Interpreter<'_, H> {
                     "Return reached statement dispatch",
                 ));
             }
-            Stmt::If { .. } | Stmt::Loop { .. } | Stmt::Continue { .. } | Stmt::Yield { .. } => {
+            Stmt::If { .. }
+            | Stmt::Loop { .. }
+            | Stmt::Continue { .. }
+            | Stmt::Yield { .. }
+            | Stmt::Break { .. } => {
                 // Handled by `exec_block`; control flow never reaches leaf dispatch.
                 return Err(RunError::new(
                     INVALID_RUNTIME_STATE,

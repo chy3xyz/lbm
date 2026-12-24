@@ -7,7 +7,7 @@ runtime or any pinned hash. ADR-030 records the motivation, findings and
 promotion criteria.
 
 Prototype identifiers: draft `0.2.0-draft`, module magic `LBM02PRT`, component
-magic `LBM02LNK`, prototype ABI `5`.
+magic `LBM02LNK`, prototype ABI `6`.
 
 ## 1. Scope of the prototype
 
@@ -19,15 +19,17 @@ where an `if` declares fresh result values, each continuing branch ends in
 `yield`, and plain result types must match while capability results join to the
 union of their effect bounds; **loop-carried values**, where a bounded `loop`
 declares `(init, binding, result)` bindings and each iteration hands the next
-iteration's state on with a trailing `continue`, so capability state can be
-threaded through iterations without phi nodes; plus **cross-module components**,
+iteration's state on with a trailing `continue` and may exit early with
+`break`, so capability state can be threaded through iterations without phi
+nodes; plus **cross-module components**,
 where a module imports exported functions of modules pinned by content hash,
 passes capability values across the boundary, derives from a capability it
 received, and returns capabilities it issued, all under one linked verification
 and one root-pooled quota ledger.
 
 Out of scope: loop result values that are not declared as carried bindings,
-`while`/data-dependent loops, early `return`/`break` inside loop bodies,
+`while` loops (bounded loops with `break` cover data-dependent early exit),
+early `return` inside loop bodies,
 runtime-created delegation tokens, package/version resolution beyond pinned
 prototype hashes, dynamic loading or ABI negotiation, memory or serialization
 interop for capability values, and any change to 0.1.
@@ -70,8 +72,9 @@ Statements:
 | `if cond { then } else { else }` | run one branch; `cond` must be `bool` |
 | `if cond -> results... { then; yield values... } else { else; yield values... }` | run one branch and bind its yielded values to the fresh `results` after the join; a branch ending in `return` diverges instead of yielding |
 | `loop count { body }` | capability-invariant loop: run `body` exactly `count` times (`0..=1024`) |
-| `loop count carrying (init => binding -> result, ...) { body; continue values... }` | carried loop: move `init` values into the loop, rebind them to `binding` each iteration, and bind the final continued values to `result` |
+| `loop count carrying (init => binding -> result, ...) { body; continue values... }` | carried loop: move `init` values into the loop, rebind them to `binding` each iteration, and bind the final continued (or break) values to `result` |
 | `continue values...` | hand the next iteration's carried values on (or the loop result on the last iteration); only as the final top-level statement of a carried loop body |
+| `break values...` | exit the innermost loop early; in a carried loop the values become the loop `result` bindings (same slots as `continue`), in an invariant loop no values are passed; must terminate its block |
 | `yield values...` | hand a branch's result values to the enclosing `if`; only as the final top-level statement of a branch of an `if` that declares result bindings |
 
 ## 3. Types and ownership
@@ -98,8 +101,8 @@ bitset (the static upper bound on effects the capability may exercise).
 ### 3.1 Control flow and ownership
 
 Bodies are structured blocks; there is no general phi node or goto. Values
-join at structured branch result bindings (`yield`) and loop-carried bindings
-(`continue`).
+join at structured branch result bindings (`yield`), loop-carried bindings
+(`continue`) and early loop exits (`break`).
 
 * **Lexical scope.** A value defined inside an `if` branch or a `loop` body
   is local to that block and is not visible after it (`VALUE_OUT_OF_SCOPE`).
@@ -137,28 +140,45 @@ join at structured branch result bindings (`yield`) and loop-carried bindings
   explicitly carries.
 * **Loop-carried values.** A `loop` may declare carried bindings
   `(init, binding, result)`; when it does, its body must end with exactly one
-  top-level `continue` (`CONTINUE_REQUIRED`; a `continue` anywhere else, or in
-  a loop without carried bindings, is `CONTINUE_MISPLACED`). A capability
-  `init` is moved into the loop, so it is consumed on the outer path and cannot
-  be borrowed or moved by the body. At the top of every iteration the current
-  carried values are bound to the `binding` ids, which are fresh values owned
-  by that iteration; the final `continue` in the body determines the next
-  iteration's values (its values must match the carried types in order, with
-  capability covariance, or `CONTINUE_ARITY` / `TYPE_MISMATCH` /
-  `CAP_EFFECT_BOUND`). Passing a capability to `continue` moves it out of the
-  iteration; a frozen entry capability cannot be passed (`CAP_MOVED_IN_LOOP`)
-  and a value already moved cannot be passed (`CAP_USE_AFTER_MOVE`). After
-  `count` iterations the last continued values, or the initial values when
-  `count` is zero, are bound to `result` and are visible after the loop; a
-  carried capability that is not continued is dropped with its iteration.
-  Carried data values are copied, not consumed. Carrying a capability created
-  inside an enclosing loop body is allowed; the enclosing loop's own rules
-  still apply to everything else. A loop that declares no carried bindings
-  keeps the invariant rule above.
-* **No early loop exit.** `Return` inside a loop body is rejected with
-  `RETURN_IN_LOOP`; a loop always completes its static iteration count. A
-  `Return` inside an `if` that is itself inside a loop is therefore also
-  rejected.
+  top-level `continue` or `break` (`CONTINUE_REQUIRED`; a `continue` anywhere
+  else, or in a loop without carried bindings, is `CONTINUE_MISPLACED`). A
+  capability `init` is moved into the loop, so it is consumed on the outer
+  path and cannot be borrowed or moved by the body. At the top of every
+  iteration the current carried values are bound to the `binding` ids, which
+  are fresh values owned by that iteration; the final `continue` in the body
+  determines the next iteration's values (its values must match the carried
+  types in order, with capability covariance, or `CONTINUE_ARITY` /
+  `TYPE_MISMATCH` / `CAP_EFFECT_BOUND`). Passing a capability to `continue`
+  moves it out of the iteration; a frozen entry capability cannot be passed
+  (`CAP_MOVED_IN_LOOP`) and a value already moved cannot be passed
+  (`CAP_USE_AFTER_MOVE`). After `count` iterations the last continued values,
+  or the initial values when `count` is zero, are bound to `result` and are
+  visible after the loop; a carried capability that is not continued is
+  dropped with its iteration. Carried data values are copied, not consumed.
+  Carrying a capability created inside an enclosing loop body is allowed; the
+  enclosing loop's own rules still apply to everything else. A loop that
+  declares no carried bindings keeps the invariant rule above.
+* **Early loop exit with `break`.** A `break` exits the innermost enclosing
+  loop early and must terminate its block: it is allowed as the final
+  top-level statement of a loop body or of an `if` branch inside it. A
+  `break` outside any loop is `BREAK_MISPLACED`, and a statement following a
+  `break` in the same block is `STATEMENT_AFTER_BREAK`. In a carried loop
+  `break` passes exactly as many values as the carried bindings
+  (`BREAK_ARITY`) and each must fit the carried type under the same rules as
+  `continue` (`TYPE_MISMATCH`, `CAP_EFFECT_BOUND`); passing a capability moves
+  it out of the iteration and obeys the frozen-entry rule
+  (`CAP_MOVED_IN_LOOP`, `CAP_USE_AFTER_MOVE`). The break values become the
+  loop's `result` bindings in that iteration; a carried loop with zero count
+  still yields the initial values. In an invariant loop `break` takes no
+  values and simply ends the loop. Because booleans can be carried, a loop
+  that continues `true` and breaks when the carried boolean becomes `true`
+  expresses data-dependent early exit while the static count remains the
+  bound. A branch ending in `break` diverges like a branch ending in `Return`:
+  it is excluded from the `if` join and supplies no yielded result.
+* **No early function return from loops.** `Return` inside a loop body is
+  rejected with `RETURN_IN_LOOP`; a loop exits early only through `break` and
+  otherwise completes its static iteration count. A `Return` inside an `if`
+  that is itself inside a loop is therefore also rejected.
 * **Condition.** `if` requires a visible `bool` value (`CONDITION_TYPE`).
 * **Limits.** Blocks nest up to 8 deep, each block holds at most 256
   statements and a `loop` count is at most 1024 (`LIMIT_EXCEEDED`). The
@@ -315,14 +335,17 @@ Verifier (`stage=verify`):
 | `STATEMENT_AFTER_RETURN` | statements follow `Return` on a path |
 | `CONDITION_TYPE` | `if` condition is not a `bool` |
 | `VALUE_OUT_OF_SCOPE` | value defined in an inner block used after that block |
-| `CAP_MOVED_IN_LOOP` | capability live on loop entry moved inside the body, passed to `continue` or yielded by an `if` result |
+| `CAP_MOVED_IN_LOOP` | capability live on loop entry moved inside the body, passed to `continue`/`break` or yielded by an `if` result |
 | `RETURN_IN_LOOP` | `Return` appears inside a loop body |
-| `CONTINUE_REQUIRED` | a loop declares carried bindings but its body does not end in a top-level `continue` |
+| `CONTINUE_REQUIRED` | a loop declares carried bindings but its body does not end in a top-level `continue` or `break` |
 | `CONTINUE_MISPLACED` | `continue` appears outside the final top-level slot of a carried loop body |
 | `CONTINUE_ARITY` | `continue` passes a different number of values than the loop declares carried bindings |
 | `YIELD_REQUIRED` | an `if` declares result bindings but a continuing branch does not end in `yield` |
 | `YIELD_MISPLACED` | `yield` appears outside the final top-level slot of a branch of an `if` with result bindings |
 | `YIELD_ARITY` | `yield` passes a different number of values than the `if` declares result bindings |
+| `BREAK_MISPLACED` | `break` appears outside a loop body |
+| `BREAK_ARITY` | `break` passes a different number of values than the loop declares carried bindings (invariant loops expect none) |
+| `STATEMENT_AFTER_BREAK` | a statement follows a `break` in the same block |
 
 Linker (`stage=link`, reported before verifier diagnostics):
 
@@ -346,7 +369,7 @@ rejected. This encoding is **not** an LBM 0.1 module and has no relationship
 to 0.1 `module_hash`.
 
 Module header (16 bytes): magic `LBM02PRT` (8), major `u16` = 0, minor `u16` =
-2, patch `u16` = 0, abi `u16` = 5.
+2, patch `u16` = 0, abi `u16` = 6.
 
 Module body, in order:
 
@@ -372,8 +395,9 @@ Statement tags: `0` const (`dst: u32`, literal tag: `0` unit, `1` bool + `0|1`,
 then block, else block); `8` loop (`count`, `carry_count` + per carry `(init,
 binding, result)` each `u32`, body block); `9` call.import (`dst_count` + ids,
 `import`, `arg_count` + ids); `10` continue (`count` + ids); `11` yield
-(`count` + ids). A block is `stmt_count: u32` followed by that many
-statements; blocks nest up to the depth limit, enforced by the decoder.
+(`count` + ids); `12` break (`count` + ids). A block is `stmt_count: u32`
+followed by that many statements; blocks nest up to the depth limit, enforced
+by the decoder.
 
 Component container: 16-byte header with magic `LBM02LNK` and the same
 version/ABI fields, then `root_hash: [u8; 32]`, `module_count: u32`, and per
@@ -400,10 +424,10 @@ The committed reports are produced by `lbm-capval campaign` and checked for
 drift by `--check`:
 
 * **Module campaign** (`tests/capval/report.json`, schema
-  `lbm-capval-report/1`): 86 cases (18 accepted, 11 runtime-rejected, 57
-  verify-rejected), 18 pinned accepted fixtures and 13 corrupted module
-  encodings (including import-count, loop-count, carry-count, if-result-count
-  and nested-flow limits).
+  `lbm-capval-report/1`): 96 cases (20 accepted, 11 runtime-rejected, 65
+  verify-rejected), 20 pinned accepted fixtures and 14 corrupted module
+  encodings (including import-count, loop-count, carry-count, if-result-count,
+  break-count and nested-flow limits).
 * **Component campaign** (`tests/capval/components.json`, schema
   `lbm-capval-components/1`): 21 cases (4 accepted, 5 runtime-rejected, 12
   rejected: 9 module-verification and 3 link-stage), 4 pinned accepted
@@ -411,8 +435,8 @@ drift by `--check`:
   truncation, trailing bytes, unknown root hash, empty component, module-count
   limit, nested module magic).
 
-The 21-case component campaign and the 86-case report are both regenerated by
-the same command, so the full 86-case report and the component report cannot
+The 21-case component campaign and the 96-case report are both regenerated by
+the same command, so the full 96-case report and the component report cannot
 drift independently.
 
 ## 10. Open questions for a real 0.2
@@ -420,11 +444,13 @@ drift independently.
 * **Control flow beyond the restricted prototype.** The prototype ships
   explicit rules for `if`/`else` joins, branch result bindings with `yield`
   (including capability-bound union at the join), capability-invariant
-  bounded loops and carried loop bindings with a trailing `continue`
-  (Section 3.1). Still open: loop result values for undeclared values (general
-  phi/result joins beyond the fixed carry tuple), early `Return` or `break`
-  from loops, `while`/data-dependent loops, and whether loop invariance should
-  be replaced by a region or borrow discipline. Carried state here is one
+  bounded loops, carried loop bindings with a trailing `continue` and early
+  exit with `break` (Section 3.1). Still open: loop result values for
+  undeclared values (general phi/result joins beyond the fixed carry tuple),
+  early `Return` from loops, `while` loops with a general loop-carried
+  condition, and whether loop invariance should be replaced by a region or
+  borrow discipline (bounded loops with `break` already provide a
+  data-dependent exit). Carried state here is one
   binding per value in a fixed tuple rather than a general SSA phi node;
   whether carried capabilities should be allowed to change their static
   effect bound across iterations (beyond per-iteration derive-then-continue)
@@ -456,6 +482,6 @@ drift independently.
 
 ```sh
 cargo run -q -p lbm-capval -- --root . campaign --check   # drift gate on both committed reports
-cargo run -q -p lbm-capval -- --root . campaign --json    # full 86-case report + 21-case component report
+cargo run -q -p lbm-capval -- --root . campaign --json    # full 96-case report + 21-case component report
 cargo run -q -p lbm-capval -- --root . demo               # flagship accepted module and component
 ```

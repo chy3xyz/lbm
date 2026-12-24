@@ -2,12 +2,12 @@
   "schema": "lbm-capval-report/1",
   "status": "prototype-non-normative",
   "draft": "0.2.0-draft",
-  "total": 86,
-  "accepted": 18,
-  "rejected": 57,
+  "total": 96,
+  "accepted": 20,
+  "rejected": 65,
   "runtime_rejected": 11,
-  "codec_roundtrip": 18,
-  "codec_rejected": 13,
+  "codec_roundtrip": 20,
+  "codec_rejected": 14,
   "cases": [
     {
       "case": "passthrough_emit_baseline",
@@ -113,6 +113,18 @@
     },
     {
       "case": "loop_nested_carried_capabilities",
+      "outcome": "accept",
+      "stage": "run",
+      "code": "OK"
+    },
+    {
+      "case": "break_plain_loop_early",
+      "outcome": "accept",
+      "stage": "run",
+      "code": "OK"
+    },
+    {
+      "case": "break_carried_loop_early",
       "outcome": "accept",
       "stage": "run",
       "code": "OK"
@@ -472,6 +484,54 @@
       "code": "DUPLICATE_VALUE"
     },
     {
+      "case": "break_outside_loop",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "BREAK_MISPLACED"
+    },
+    {
+      "case": "break_in_plain_loop_with_values",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "BREAK_ARITY"
+    },
+    {
+      "case": "break_arity",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "BREAK_ARITY"
+    },
+    {
+      "case": "break_type_mismatch",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "TYPE_MISMATCH"
+    },
+    {
+      "case": "break_effect_bound",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "CAP_EFFECT_BOUND"
+    },
+    {
+      "case": "break_moves_frozen_capability",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "CAP_MOVED_IN_LOOP"
+    },
+    {
+      "case": "break_use_after_move",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "CAP_USE_AFTER_MOVE"
+    },
+    {
+      "case": "statement_after_break",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "STATEMENT_AFTER_BREAK"
+    },
+    {
       "case": "if_yield_arity",
       "outcome": "reject",
       "stage": "verify",
@@ -530,92 +590,102 @@
     {
       "fixture": "passthrough_emit_baseline",
       "proto_bytes": 191,
-      "proto_hash": "d43e045763ae3ce3f04cbbc5943126c17e4bfb6bd231a50086045ddda99de294"
+      "proto_hash": "adddef473074c31593406df8da169ff8783d05c6a25d2d93320ad0d26f34cc15"
     },
     {
       "fixture": "helper_typed_capability_param",
       "proto_bytes": 271,
-      "proto_hash": "0e381348ea5747e88cfb33e216ece9fcda1e637eb187c6ac92e015f23de1dd5a"
+      "proto_hash": "a957aeb491b87c77310204aa817ac07d99862719afe6509ee20251e1fedbf960"
     },
     {
       "fixture": "static_derive_narrowing",
       "proto_bytes": 367,
-      "proto_hash": "af9c071889ee1f539d19b1388a9d0cd6a421e4851a79fb383048fc9344546bf1"
+      "proto_hash": "2a1a63ba767a3e4ddecfa7f11c535e7037c0112c2ee54d0b795390bde26ef59f"
     },
     {
       "fixture": "capability_return_and_quota_lineage",
       "proto_bytes": 414,
-      "proto_hash": "553aaa9e37d0e9aef18bd03581405228098b87a99371a1c6045d2f3bddd75292"
+      "proto_hash": "4485be25671d79fa3294200514611cdd9e82b8eb4018d3c8cbd9ea385fdb0bfe"
     },
     {
       "fixture": "drop_unused_capability",
       "proto_bytes": 178,
-      "proto_hash": "d36b3a40f3324485437661c9ca531aaa07cb2c6d6646d1bf1be36e63958a827d"
+      "proto_hash": "971fbba4d594bfacc449e6eb61ef98f7990e896c961a2ff405d86fcd07f74b6c"
     },
     {
       "fixture": "derive_from_param_runtime_checked",
       "proto_bytes": 369,
-      "proto_hash": "55f332c88c9407ab98cae3e9103d682d79ffb10a4462aca56731b032bdcb4b52"
+      "proto_hash": "965d83d5c22b5a0c2467beb768886d1241f6582cce2f069ce8582238c1db34ac"
     },
     {
       "fixture": "if_emit_selected",
       "proto_bytes": 251,
-      "proto_hash": "05043ffcf1ff03191cf674fc956cbd1dfabe8252c15b7aa2bbfa8d0482cccafc"
+      "proto_hash": "747276d8cc2abe74030285085463052c46bede2a5ba318227b4a7e5085d366d2"
     },
     {
       "fixture": "if_join_moved_branch",
       "proto_bytes": 224,
-      "proto_hash": "bca26d8369c027f2e8e7bf4a125f8ef2298b6d4e3b9bdfef758a6435b8ae082a"
+      "proto_hash": "2cc2caf036e5fefbc63f07e73e71bcf9707e80a98805e34b6a83a08ffc0e1889"
     },
     {
       "fixture": "if_early_return",
       "proto_bytes": 212,
-      "proto_hash": "577020820e62916dbf1fa6f9e24ec80d5b2801f1acbda5c33dbbcb5974f65fec"
+      "proto_hash": "b874c4bdf2e35939dd4ba725197c72bbc9b1698eab04a6d398950da874f00dfa"
     },
     {
       "fixture": "loop_emit_borrowed",
       "proto_bytes": 211,
-      "proto_hash": "fdae640b9bb597b0d9fd2d864c6f665716041cbe51a258dfee180e10e75fd6f7"
+      "proto_hash": "1ce5c9d18fa2956ad4d0d6b22670b3d2827178074241ce9e4830cf0fefdfea86"
     },
     {
       "fixture": "loop_ref_per_iteration",
       "proto_bytes": 208,
-      "proto_hash": "1004ce5335a8a7e18254fc7a3d69544b13bc0471ca6c89569d906765de999f6c"
+      "proto_hash": "60801f930a2930a0f1d357795b20949cb941a24c3826042259f39805362bfa6a"
     },
     {
       "fixture": "loop_carried_derive_each_iteration",
       "proto_bytes": 399,
-      "proto_hash": "b07b174da0e2b501e227a9fbcd870b3b47992e888011ce4b911c1fd7cd116605"
+      "proto_hash": "c2cdf443f86d9ed97201736b5a1b6121c665d1d6bf5b757b5a1432db142ccc0a"
     },
     {
       "fixture": "loop_carried_bytes_borrow_each_iteration",
       "proto_bytes": 232,
-      "proto_hash": "def64cd9826fb307fcdabf77806a277ab61fd218e4e04bdfc86744d8409bfde5"
+      "proto_hash": "c5a1dfd10f5e646f6964eefa6a4f0bf38b6cdd9e81551753996a41a3791487c5"
     },
     {
       "fixture": "loop_carried_zero_iterations",
       "proto_bytes": 140,
-      "proto_hash": "4f0e6ba1e186614e9c78fda4bec522688de6b973006ca51db40d8503ac081dc9"
+      "proto_hash": "df121e22d4ed1369ff1797bfe0641411be7fbfb06b2cef48984edd4924d0f4ed"
     },
     {
       "fixture": "if_result_join_bytes",
       "proto_bytes": 152,
-      "proto_hash": "d9e6a282d5995f6336882fdecbda59f69d6671ee83b301b7686e88d5243210b1"
+      "proto_hash": "5caf0f4ab3002423e14965155d1b199749494ecf82d13a5e0b664badab434414"
     },
     {
       "fixture": "if_result_capability_union",
       "proto_bytes": 329,
-      "proto_hash": "b7c3a3d1a425357c05ff55ee742db9b9056a68da610b1ce42eb64605804565db"
+      "proto_hash": "93fb87d8a5efd4b22aa1ed50503216680e89eb81907dc3a4a80a116afb4adc08"
     },
     {
       "fixture": "if_result_early_return",
       "proto_bytes": 153,
-      "proto_hash": "921b2f1a3ede90cf42c23c94bbebeeb6b3734da7b29a4545d3c477352677d141"
+      "proto_hash": "4e23273ebf4b83a245324c22cebcac2f4ac818d56720aa5d30194076969dc8a0"
     },
     {
       "fixture": "loop_nested_carried_capabilities",
       "proto_bytes": 375,
-      "proto_hash": "44a3a9236cbda60f7dd4e93d5b55e540a08e8f0da38407880e4df6658cf2ddb9"
+      "proto_hash": "f26e00359557036e6de1ada07774f9f19fb534d2111aa318e9e27c13987d9860"
+    },
+    {
+      "fixture": "break_plain_loop_early",
+      "proto_bytes": 240,
+      "proto_hash": "5d5fc0b30fc7b471a82fa3bfec6f45389fb14a6a913538b0976a8233b2e81410"
+    },
+    {
+      "fixture": "break_carried_loop_early",
+      "proto_bytes": 293,
+      "proto_hash": "38770236ade4fa80797f26ef54e3287077083faa299dc723d592af9ef98666ef"
     }
   ],
   "codec_checks": [
@@ -665,6 +735,10 @@
     },
     {
       "check": "if_result_count_limit_exceeded",
+      "code": "LIMIT_EXCEEDED"
+    },
+    {
+      "check": "break_count_limit_exceeded",
       "code": "LIMIT_EXCEEDED"
     },
     {

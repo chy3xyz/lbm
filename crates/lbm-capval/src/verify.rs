@@ -18,15 +18,19 @@
 //! * Loops without carried values are capability-invariant: capabilities live
 //!   on loop entry are frozen inside the body and may only be borrowed by
 //!   `cap.call` (`CAP_MOVED_IN_LOOP`). `Return` is rejected inside loop
-//!   bodies (`RETURN_IN_LOOP`).
+//!   bodies (`RETURN_IN_LOOP`). A `Break` exits the innermost loop early: in
+//!   an invariant loop it carries no values.
 //! * A loop may declare carried bindings `(init, binding, result)`.
 //!   Capability initialisers are moved into the loop; each iteration owns the
 //!   capability bound to `binding`, and the body must end with a top-level
 //!   `Continue` whose values match the carried types (`CONTINUE_REQUIRED`,
 //!   `CONTINUE_MISPLACED`, `CONTINUE_ARITY`, `CAP_EFFECT_BOUND`). The final
 //!   continued values (or the initial values when the count is zero) become
-//!   the `result` bindings. Entry capabilities that are not carried remain
-//!   frozen in the body, and `Continue` may not move them out.
+//!   the `result` bindings. A body may also end in (or branch into) a
+//!   top-level `Break` whose values satisfy the same carried slots and become
+//!   the `result` bindings (`BREAK_MISPLACED`, `BREAK_ARITY`,
+//!   `STATEMENT_AFTER_BREAK`). Entry capabilities that are not carried remain
+//!   frozen in the body, and `Continue`/`Break` may not move them out.
 //! * An `if` may declare result bindings. Each continuing branch must end in
 //!   a top-level `Yield` (`YIELD_REQUIRED`, `YIELD_MISPLACED`, `YIELD_ARITY`);
 //!   a `Return`-ending branch diverges and contributes no result. Plain
@@ -300,6 +304,28 @@ fn check_function(
     state.run(diags);
 }
 
+/// How a path leaves its current block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Terminator {
+    /// `Return` leaves the function.
+    Return,
+    /// `Break` leaves the innermost enclosing loop.
+    Break,
+}
+
+fn terminator_diagnostic(term: Terminator) -> (&'static str, &'static str) {
+    match term {
+        Terminator::Return => (
+            STATEMENT_AFTER_RETURN,
+            "statements follow a Return on this path",
+        ),
+        Terminator::Break => (
+            STATEMENT_AFTER_BREAK,
+            "statements follow a break on this path",
+        ),
+    }
+}
+
 /// Per-path flow state of the ownership check.
 #[derive(Clone, Debug)]
 struct Flow {
@@ -307,8 +333,8 @@ struct Flow {
     visible: BTreeSet<ValueId>,
     /// Capability values already moved on this path.
     moved: BTreeSet<ValueId>,
-    /// True once this path has executed `Return`.
-    returned: bool,
+    /// Set once this path has left the block through `Return` or `Break`.
+    term: Option<Terminator>,
 }
 
 struct FunctionCheck<'a> {
@@ -320,6 +346,9 @@ struct FunctionCheck<'a> {
     ref_origin: BTreeMap<ValueId, u32>,
     /// Visible id sets captured on entry to each enclosing loop body.
     frozen: Vec<BTreeSet<ValueId>>,
+    /// Carried slot types of each enclosing loop, innermost last; used to
+    /// check `Break` values against the loop being exited.
+    loop_carry_types: Vec<Vec<Type>>,
     block_depth: usize,
     loop_depth: usize,
 }
@@ -339,6 +368,7 @@ impl<'a> FunctionCheck<'a> {
             types: BTreeMap::new(),
             ref_origin: BTreeMap::new(),
             frozen: Vec::new(),
+            loop_carry_types: Vec::new(),
             block_depth: 0,
             loop_depth: 0,
         }
@@ -443,7 +473,7 @@ impl<'a> FunctionCheck<'a> {
         let mut flow = Flow {
             visible: BTreeSet::new(),
             moved: BTreeSet::new(),
-            returned: false,
+            term: None,
         };
         for (index, ty) in self.function.params.iter().enumerate() {
             self.types.insert(index as ValueId, *ty);
@@ -451,7 +481,7 @@ impl<'a> FunctionCheck<'a> {
         }
         let function: &'a Function = self.function;
         self.check_block(&function.body, &mut flow, diags);
-        if !flow.returned {
+        if flow.term != Some(Terminator::Return) {
             self.push(
                 diags,
                 MISSING_RETURN,
@@ -462,12 +492,9 @@ impl<'a> FunctionCheck<'a> {
 
     fn check_block(&mut self, stmts: &[Stmt], flow: &mut Flow, diags: &mut Vec<Diagnostic>) {
         for stmt in stmts {
-            if flow.returned {
-                self.push(
-                    diags,
-                    STATEMENT_AFTER_RETURN,
-                    "statements follow a Return on this path",
-                );
+            if let Some(term) = flow.term {
+                let (code, message) = terminator_diagnostic(term);
+                self.push(diags, code, message);
                 break;
             }
             self.check_stmt(stmt, flow, diags);
@@ -553,12 +580,24 @@ impl<'a> FunctionCheck<'a> {
                     self.push(
                         diags,
                         RETURN_IN_LOOP,
-                        "Return is not allowed inside a loop body; the loop must complete its static bound",
+                        "Return is not allowed inside a loop body; use break to exit early",
                     );
-                    flow.returned = true;
+                    flow.term = Some(Terminator::Return);
                     return;
                 }
                 self.check_return(values, flow, diags);
+            }
+            Stmt::Break { values } => {
+                if let Some(carry_types) = self.loop_carry_types.last().cloned() {
+                    self.check_break(values, &carry_types, flow, diags);
+                    flow.term = Some(Terminator::Break);
+                } else {
+                    self.push(
+                        diags,
+                        BREAK_MISPLACED,
+                        "break is only allowed inside a loop body",
+                    );
+                }
             }
             Stmt::If {
                 cond,
@@ -635,25 +674,31 @@ impl<'a> FunctionCheck<'a> {
         let else_yield = self.check_if_branch(else_body, results.len(), &mut else_flow, diags);
         self.block_depth -= 1;
 
-        match (then_flow.returned, else_flow.returned) {
-            (true, true) => {
-                flow.returned = true;
+        match (then_flow.term, else_flow.term) {
+            (Some(then_term), Some(else_term)) => {
+                flow.term = Some(
+                    if then_term == Terminator::Return || else_term == Terminator::Return {
+                        Terminator::Return
+                    } else {
+                        Terminator::Break
+                    },
+                );
                 return;
             }
-            (false, true) => {
+            (None, Some(_)) => {
                 *flow = then_flow;
             }
-            (true, false) => {
+            (Some(_), None) => {
                 *flow = else_flow;
             }
-            (false, false) => {
+            (None, None) => {
                 // Affine join: moved on either continuing branch means the
                 // value is consumed after the join; the branch that still
                 // held it implicitly discards it.
                 let mut moved = then_flow.moved;
                 moved.extend(else_flow.moved);
                 flow.moved = moved;
-                flow.returned = false;
+                flow.term = None;
             }
         }
         if results.is_empty() {
@@ -720,19 +765,16 @@ impl<'a> FunctionCheck<'a> {
                 // Definitions before the final `yield` share its lexical
                 // scope, so they stay visible while yielded values are read.
                 self.check_block(rest, flow, diags);
-                if flow.returned {
-                    self.push(
-                        diags,
-                        STATEMENT_AFTER_RETURN,
-                        "statements follow a Return on this path",
-                    );
+                if let Some(term) = flow.term {
+                    let (code, message) = terminator_diagnostic(term);
+                    self.push(diags, code, message);
                     vec![None; result_count]
                 } else {
                     self.check_yield(values, result_count, flow, diags)
                 }
             } else {
                 self.check_block(body, flow, diags);
-                if flow.returned {
+                if flow.term.is_some() {
                     vec![None; result_count]
                 } else {
                     self.push(
@@ -870,6 +912,7 @@ impl<'a> FunctionCheck<'a> {
         // Entry capabilities stay frozen; carry bindings are added afterwards
         // and are owned by each iteration, so they are not frozen.
         self.frozen.push(flow.visible.clone());
+        self.loop_carry_types.push(carry_types.clone());
         let mut body_flow = flow.clone();
         for (binding, _, ty) in &declared {
             self.define(&mut body_flow, *binding, *ty);
@@ -877,10 +920,17 @@ impl<'a> FunctionCheck<'a> {
         if carries.is_empty() {
             self.check_branch(body, &mut body_flow, diags);
         } else if let Some((last, rest)) = body.split_last() {
-            if let Stmt::Continue { values } = last {
-                // The statements before the final `continue` are the same
-                // lexical scope as `continue` itself, so their definitions
-                // stay visible while the carried values are checked.
+            let trailing = match last {
+                Stmt::Continue { values } => Some((true, values)),
+                Stmt::Break { values } => Some((false, values)),
+                _ => None,
+            };
+            if let Some((is_continue, values)) = trailing {
+                // The statements before the final terminator are the same
+                // lexical scope as the terminator itself, so their
+                // definitions stay visible while the carried values are
+                // checked. A `break` supplies the same carried slots as
+                // `continue` and becomes the loop's result state.
                 if body.len() > MAX_STMTS {
                     self.push(
                         diags,
@@ -893,14 +943,21 @@ impl<'a> FunctionCheck<'a> {
                 }
                 let outer_visible = body_flow.visible.clone();
                 self.check_block(rest, &mut body_flow, diags);
-                self.check_continue(values, &carry_types, &mut body_flow, diags);
+                if let Some(term) = body_flow.term {
+                    let (code, message) = terminator_diagnostic(term);
+                    self.push(diags, code, message);
+                } else if is_continue {
+                    self.check_continue(values, &carry_types, &mut body_flow, diags);
+                } else {
+                    self.check_break(values, &carry_types, &mut body_flow, diags);
+                }
                 body_flow.visible = outer_visible;
             } else {
                 self.push(
                     diags,
                     CONTINUE_REQUIRED,
                     format!(
-                        "loop declares {} carried value(s) but its body does not end in continue",
+                        "loop declares {} carried value(s) but its body does not end in continue or break",
                         carries.len()
                     ),
                 );
@@ -917,12 +974,15 @@ impl<'a> FunctionCheck<'a> {
             );
         }
         self.frozen.pop();
+        self.loop_carry_types.pop();
         self.loop_depth -= 1;
         self.block_depth -= 1;
         // The outer path continues: moved initialisers stay consumed, entry
         // capabilities that were not carried stay live (only borrows were
         // allowed), body locals are out of scope and a body Return was already
-        // rejected as RETURN_IN_LOOP. The loop result bindings are defined.
+        // rejected as RETURN_IN_LOOP. The loop result bindings are defined;
+        // a break binds the break values to them instead of the final
+        // continued state.
         for (_, result, ty) in &declared {
             self.define(flow, *result, *ty);
         }
@@ -976,6 +1036,59 @@ impl<'a> FunctionCheck<'a> {
             if ty.is_cap() {
                 // Passing a capability to `continue` moves it out of this
                 // iteration; a frozen entry capability cannot be moved.
+                self.move_cap(flow, *value, diags);
+            }
+        }
+    }
+
+    fn check_break(
+        &mut self,
+        values: &[ValueId],
+        carry_types: &[Type],
+        flow: &mut Flow,
+        diags: &mut Vec<Diagnostic>,
+    ) {
+        if values.len() != carry_types.len() {
+            self.push(
+                diags,
+                BREAK_ARITY,
+                format!(
+                    "break passes {} value(s) but the loop carries {}",
+                    values.len(),
+                    carry_types.len()
+                ),
+            );
+        }
+        for (index, value) in values.iter().enumerate() {
+            let Some(ty) = self.lookup_live(*value, flow, diags) else {
+                continue;
+            };
+            if let Some(expected) = carry_types.get(index).copied() {
+                if !argument_fits(ty, expected) {
+                    if ty.is_cap() && expected.is_cap() {
+                        self.push(
+                            diags,
+                            CAP_EFFECT_BOUND,
+                            format!(
+                                "break capability v{value} exceeds the loop's carried effect bound"
+                            ),
+                        );
+                    } else {
+                        self.push(
+                            diags,
+                            TYPE_MISMATCH,
+                            format!(
+                                "break value v{value} has type {} but carried slot #{index} expects {}",
+                                ty.name(),
+                                expected.name()
+                            ),
+                        );
+                    }
+                }
+            }
+            if ty.is_cap() {
+                // Breaking with a capability moves it out of the iteration;
+                // a frozen entry capability cannot be moved.
                 self.move_cap(flow, *value, diags);
             }
         }
@@ -1278,7 +1391,7 @@ impl<'a> FunctionCheck<'a> {
     }
 
     fn check_return(&mut self, values: &[ValueId], flow: &mut Flow, diags: &mut Vec<Diagnostic>) {
-        flow.returned = true;
+        flow.term = Some(Terminator::Return);
         if values.len() != self.function.returns.len() {
             self.push(
                 diags,
