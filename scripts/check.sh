@@ -10,8 +10,11 @@ echo "==> cargo clippy -D warnings"
 cargo clippy --workspace --all-targets -- -D warnings
 
 # CI also runs clippy on the MSRV toolchain (1.85.0). Newer clippy versions
-# add, remove or change lints, so mirror that job whenever it is installed.
-if cargo +1.85.0 --version >/dev/null 2>&1; then
+# add, remove or change lints, so mirror that job whenever clippy is actually
+# installed for 1.85.0. GitHub images may ship the 1.85.0 toolchain without
+# the clippy component on a `stable` matrix entry, so probe the component
+# itself rather than the toolchain.
+if cargo +1.85.0 clippy --version >/dev/null 2>&1; then
   echo "==> cargo +1.85.0 clippy -D warnings (MSRV)"
   cargo +1.85.0 clippy --workspace --all-targets -- -D warnings
 else
