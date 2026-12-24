@@ -1649,7 +1649,11 @@ mod unix {
                 "stdout missing {needle:?}: {human_stdout}"
             );
         }
-        assert_eq!(read_report(&human_out), stdout_report.clone());
+        // Each `record` invocation stamps its own wall-clock time, so only
+        // that field may differ between the two reports.
+        let mut human_report = read_report(&human_out);
+        human_report.verified_at_unix = stdout_report.verified_at_unix;
+        assert_eq!(human_report, stdout_report);
 
         // A report edited to overstate verification is rejected by `check`.
         let file_text = fs::read_to_string(&out_path).expect("read report");

@@ -745,7 +745,7 @@ pub fn validate_report(report: &Report) -> Vec<String> {
     }
     match sbom_digest {
         Some(digest) => {
-            if report.sbom_present != !digest.is_empty() {
+            if report.sbom_present == digest.is_empty() {
                 problems.push(format!(
                     "sbom_present={} disagrees with the sbom artifact digest",
                     report.sbom_present

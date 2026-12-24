@@ -304,6 +304,18 @@ with every entry.
 
 ### Fixed
 
+- `lbm-live-trust`: simplified the `sbom_present`/digest consistency check in
+  `validate_report` (`report.sbom_present == digest.is_empty()`); the previous
+  `!= !` form tripped `clippy::nonminimal_bool` under the 1.85.0 and Windows
+  stable CI jobs, which failed the build before tests ran.
+- `lbm-live-trust` tests: `cli_record_happy_path_writes_report_and_exits_zero`
+  no longer compares two separately stamped `verified_at_unix` values, which
+  made the test flaky when the two `record` invocations crossed a second
+  boundary.
+- `scripts/check.sh`: mirrors the CI MSRV job by running
+  `cargo +1.85.0 clippy --workspace --all-targets -- -D warnings` whenever the
+  1.85.0 toolchain is installed, so lints that differ between the local and
+  MSRV clippy versions are caught before pushing.
 - `lbm-scp`: a truncated v2 capsule header (shorter than the 60-byte header)
   no longer underflows in `Capsule::decode`; it returns
   `ScpError::Malformed` (found by the coverage-guided fuzzing work, covered

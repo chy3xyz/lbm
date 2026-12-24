@@ -618,7 +618,8 @@ cargo run -p lbm-sdk --example end_to_end
 # side-rail lifecycle: model plan, bounded proof, registry persistence, signed capsule, WASM
 cargo run -p lbm-sdk --example lifecycle
 
-# one-shot local gate: fmt check + clippy -D warnings + workspace tests + 20k fuzz inputs
+# one-shot local gate: fmt check + clippy -D warnings (plus the MSRV clippy when
+# the 1.85.0 toolchain is installed) + workspace tests + 20k fuzz inputs
 ./scripts/check.sh
 
 # rebuild tests/fixtures/*.lbm from the built-in examples
