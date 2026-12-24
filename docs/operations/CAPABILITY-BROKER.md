@@ -27,15 +27,22 @@ grant, and execution still requires a `VerifiedModule`.
 ```
 
 All file resources are relative to `root`; absolute paths, `..` and symlinks
-that escape `root` are refused. `allow_write` accepts exact relative paths or
-`prefix/*` rules. `FILE_WRITE` creates new files only (never overwrites) and
-fsyncs them. `NET_CONNECT` accepts exact `host:port` or `host:*` allowlist
-rules, applies connect/read timeouts capped by the interpreter's host-call
-budget, and caps response bytes. `CLOCK_READ` returns Unix milliseconds from
-`logical_now` when set, otherwise from the system clock; it is a
-non-deterministic effect by nature. `CRYPTO_SIGN` signs the request payload
-with Ed25519 using the configured seed; key material is never written to the
-audit log.
+that escape `root` are refused. File access is not check-then-use: `FILE_READ`
+opens the file first, then requires the canonical path to stay under `root`
+and (on Unix) compares the handle's `(device, inode)` with that path, rejecting
+a handle that changed between resolution and open; the read is capped at
+`max_read_bytes` on the handle itself. `FILE_WRITE` runs the same post-create
+verification before writing bytes. On non-Unix platforms `std` exposes no
+comparable file identity, so only the canonical-containment check applies
+there (residual limitation, ADR-032). `allow_write` accepts exact relative
+paths or `prefix/*` rules. `FILE_WRITE` creates new files only (never
+overwrites) and fsyncs them. `NET_CONNECT` accepts exact `host:port` or
+`host:*` allowlist rules, applies connect/read timeouts capped by the
+interpreter's host-call budget, and caps response bytes. `CLOCK_READ` returns
+Unix milliseconds from `logical_now` when set, otherwise from the system
+clock; it is a non-deterministic effect by nature. `CRYPTO_SIGN` signs the
+request payload with Ed25519 using the configured seed; key material is never
+written to the audit log.
 
 Use `lbm-broker check <config.json>` to validate a configuration without
 secrets in the output, and `lbm-broker audit <config.json> [N]` to print the

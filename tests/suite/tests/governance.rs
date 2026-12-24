@@ -1488,6 +1488,10 @@ fn trust_hardening_batch_is_recorded() {
     assert!(!broker.contains("fn resolve_existing"));
     assert!(!broker.contains("fn resolve_new"));
 
+    let broker_doc = read("docs/operations/CAPABILITY-BROKER.md");
+    assert!(broker_doc.contains("post-create"));
+    assert!(broker_doc.contains("device, inode"));
+
     // Soak: Windows RSS sampling exists through the shared parser.
     let soak_src = read("crates/lbm-soak/src/lib.rs");
     assert!(soak_src.contains("fn windows_rss_bytes"));
