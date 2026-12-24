@@ -1,7 +1,7 @@
 # ADR-030: Capability values for 0.2 — draft prototype (not accepted)
 
 Status: proposed (exploratory prototype only)
-Snapshot: 2026-12-21
+Snapshot: 2026-12-24
 Related: ADR-022 (P2 deferral), ADR-029 (host-side delegation chains),
 `docs/specification/CAP-VALUES-0.2-DRAFT.md`
 
@@ -19,16 +19,16 @@ Before scheduling a format revision, the open question was whether
 capability values can be added without losing the static guarantees that make
 0.1 attractive. This ADR records an executable answer: `lbm-capval`, a
 non-normative prototype crate (prototype IR, verifier, component linker,
-interpreter, prototype encoding including structured control flow and
-hash-pinned component linking, loop-carried bindings, 73-case module campaign
-and 21-case component campaign). It does not change the 0.1 module format, verifier, runtime,
-pinned hashes, golden vectors or compat tooling.
+interpreter, prototype encoding including structured control flow with branch
+result bindings and loop-carried bindings, hash-pinned component linking,
+86-case module campaign and 21-case component campaign). It does not change the 0.1 module
+format, verifier, runtime, pinned hashes, golden vectors or compat tooling.
 
 ## Decision
 
 1. Prototype, do not adopt. `crates/lbm-capval` is a design sketch under its
    own magics (`LBM02PRT` for modules, `LBM02LNK` for components), draft
-   version `0.2.0-draft` and ABI 4. Nothing in it is accepted by the 0.1
+   version `0.2.0-draft` and ABI 5. Nothing in it is accepted by the 0.1
    parser; its diagnostics and hashes are prototype-local and carry no
    compatibility promise.
 2. The prototype explores **in-module and cross-module capability values**:
@@ -48,11 +48,11 @@ pinned hashes, golden vectors or compat tooling.
 
 * `ir`: prototype module with grant table, import table (pinned module hash
   plus exported function name), export list, effect-bounded function
-  signatures and structured bodies (`if`/`else`, bounded `loop`, and
-  loop-carried bindings `(init, binding, result)` handed between iterations
-  with a trailing `continue`; parameters occupy ids `0..params.len()`;
-  internal calls only target later function indices, so there is no
-  recursion).
+  signatures and structured bodies (`if`/`else` with optional result bindings
+  returned by a trailing `yield`, bounded `loop`, and loop-carried bindings
+  `(init, binding, result)` handed between iterations with a trailing
+  `continue`; parameters occupy ids `0..params.len()`; internal calls only
+  target later function indices, so there is no recursion).
 * `verify`: policy coverage of every grant, unknown delegation-policy bits,
   entry boundary (`CAP_ESCAPES_MODULE`), affine ownership (`CAP_USE_AFTER_MOVE`,
   `NOT_A_CAPABILITY`), `cap<E>` bound compatibility at arguments, returns and
@@ -66,8 +66,12 @@ pinned hashes, golden vectors or compat tooling.
   branches, capability-invariant loops (`CAP_MOVED_IN_LOOP`), no `Return` in
   loops (`RETURN_IN_LOOP`), carried-loop bindings with a final top-level
   `continue` (`CONTINUE_REQUIRED`, `CONTINUE_MISPLACED`, `CONTINUE_ARITY`,
-  carried capability ownership and effect-bound checks), bool conditions
-  (`CONDITION_TYPE`) and depth/iteration/carry limits.
+  carried capability ownership and effect-bound checks), branch result
+  bindings with `yield` (`YIELD_REQUIRED`, `YIELD_MISPLACED`, `YIELD_ARITY`),
+  branch type joins (plain types must match, capability bounds join to their
+  union; yielded capabilities move out of the branch and may not be frozen
+  loop-entry capabilities), bool conditions (`CONDITION_TYPE`) and
+  depth/iteration/carry/result limits.
 * `link`: resolves hash-pinned imports transitively from the root, rejects
   missing modules (`IMPORT_MODULE_MISSING`), missing functions
   (`IMPORT_FUNCTION_MISSING`), non-exported functions (`IMPORT_NOT_EXPORTED`),
@@ -81,22 +85,25 @@ pinned hashes, golden vectors or compat tooling.
   the grant across `call.import`; derivation re-checks concrete parent/child
   grants at run time; expiry/revocation re-checked before every host call
   through `now`/`is_revoked` (no clock fails closed); recursive block
-  execution with a global 100000-step budget (`STEP_LIMIT`); carried loops
-  bind the current state each iteration, take the next state from the final
-  `continue`, drop capabilities that are not continued, and bind the result
-  (the initial values when the count is zero) after the loop; single-module
-  `execute` refuses modules with imports (`IMPORT_NOT_RESOLVED`).
+  execution with a global 100000-step budget (`STEP_LIMIT`); an `if` with
+  result bindings executes the selected branch and binds its trailing `yield`
+  values to the result ids; carried loops bind the current state each
+  iteration, take the next state from the final `continue`, drop capabilities
+  that are not continued, and bind the result (the initial values when the
+  count is zero) after the loop; single-module `execute` refuses modules with
+  imports (`IMPORT_NOT_RESOLVED`).
 * `codec`: deterministic prototype encodings (16-byte headers, LE fields,
   length-prefixed UTF-8, type/statement tags, limits, trailing-byte
   rejection): modules carry import/export tables, statement tag `9`
-  (`call.import`), loop carry triples in tag `8` and statement tag `10`
-  (`continue`), type tags, blocks and SHA-256 `proto_hash` over those
-  bytes; components (`LBM02LNK`) list the root hash and length-prefixed
-  canonical module sections, and decoding enforces canonical module bytes,
-  resolvable imports and canonical link order.
-* `campaign` / `component_campaign`: 73 module cases (14 accepted, 10
-  runtime-rejected, 49 verify-rejected), 14 pinned accepted module fixtures
-  and 12 corrupted module encodings (`tests/capval/report.json`,
+  (`call.import`), if result lists in tag `7`, loop carry triples in tag `8`,
+  statement tag `10` (`continue`) and statement tag `11` (`yield`), type
+  tags, blocks and SHA-256 `proto_hash` over those bytes; components
+  (`LBM02LNK`) list the root hash and length-prefixed canonical module
+  sections, and decoding enforces canonical module bytes, resolvable imports
+  and canonical link order.
+* `campaign` / `component_campaign`: 86 module cases (18 accepted, 11
+  runtime-rejected, 57 verify-rejected), 18 pinned accepted module fixtures
+  and 13 corrupted module encodings (`tests/capval/report.json`,
   `lbm-capval-report/1`); 21 component cases (4 accepted, 5 runtime-rejected,
   12 rejected: 9 verify and 3 link), 4 pinned accepted component fixtures and
   8 corrupted component encodings (`tests/capval/components.json`,
@@ -162,12 +169,23 @@ pinned hashes, golden vectors or compat tooling.
    to `continue` (`CAP_MOVED_IN_LOOP`), a moved binding cannot be continued
    (`CAP_USE_AFTER_MOVE`), and every host call through a carried handle still
    charges the lineage-root pool (a two-iteration carried loop with a
-   quota-1 root grant fails closed with `CAPABILITY_DENIED`). Nested loop
+   quota-1 root grant fails closed with `CAPABILITY_DENIED`). Branches can
+   also produce values explicitly: an `if` declares result bindings, each
+   continuing branch ends in `yield`, a returning branch diverges, plain
+   result types must match and capability results join to the **union** of
+   branch bounds (sound but imprecise: a flow-sensitive join could refine
+   further). Yielding a capability moves it out of the branch, so it obeys
+   the same frozen-capability rejection inside loops as `continue`. Nested
+   carried loops compose: an outer carried capability can be derived per
+   iteration and carried through an inner loop; the inner result feeds the
+   outer continue and every call remains charged to the original root pool
+   (verified by the `loop_nested_carried_capabilities` case). Nested loop
    bounds are charged against a 100000-step interpreter budget (`STEP_LIMIT`).
    This is sound but deliberately restrictive: carries are an explicit fixed
-   tuple rather than general SSA phi/result values, there is no early exit
-   from loops and no `while` loop. Whether 0.2 should keep these restrictions
-   or adopt a region/borrow discipline is still open.
+   tuple rather than general SSA phi nodes, branch results join only by
+   union, there is no early exit from loops and no `while` loop. Whether 0.2
+   should keep these restrictions or adopt a region/borrow discipline is
+   still open.
 7. **Hash-pinned imports make the component graph acyclic by construction
    and keep handles self-describing.** An import pins
    `(proto_hash, exported function)`; because the pin is inside the importing

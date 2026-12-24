@@ -10,6 +10,27 @@ with every entry.
 
 ### Added
 
+- **Branch result bindings and nested carried loops in the 0.2 capability-values
+  prototype (ADR-030).** `lbm-capval` now supports `if` statements with fresh
+  result bindings: each continuing branch ends in a trailing `yield`, a
+  returning branch diverges, plain result types must match across branches and
+  capability results join to the **union** of their effect bounds (the least
+  upper bound, so a `cap<FS_READ>`/`cap<FS_WRITE>` join requires both effects
+  to call). New diagnostics `YIELD_REQUIRED`, `YIELD_MISPLACED` and
+  `YIELD_ARITY`; yielding moves a capability out of the branch, rejects
+  frozen loop-entry capabilities (`CAP_MOVED_IN_LOOP`) and duplicate moved
+  values (`CAP_USE_AFTER_MOVE`). Nested carried loops are exercised with an
+  outer carried capability derived each iteration, carried and borrowed
+  through an inner loop whose result feeds the outer `continue`, sharing one
+  lineage-root pool. Prototype ABI bumps to `5` (if result list in tag `7`,
+  statement tag `11` = `yield`); the module campaign grows to 86 cases
+  (18 accepted, 11 runtime-rejected, 57 verify-rejected), 18 pinned fixtures
+  and 13 corrupted encodings (including the if-result-count limit), and
+  `tests/capval/report.json` / `components.json` are regenerated, bringing
+  the workspace test count to 420 total. The 0.1 module format, verifier,
+  runtime and pinned hashes are unchanged; loop result joins beyond carries,
+  early loop exit, `while` loops, dynamic delegation and package resolution
+  remain out of scope.
 - **Loop-carried bindings in the 0.2 capability-values prototype (ADR-030).**
   `lbm-capval` now supports bounded loops that carry state between iterations
   without phi nodes: `Stmt::Loop` declares `(init, binding, result)` tuples,

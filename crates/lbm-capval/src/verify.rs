@@ -27,6 +27,12 @@
 //!   continued values (or the initial values when the count is zero) become
 //!   the `result` bindings. Entry capabilities that are not carried remain
 //!   frozen in the body, and `Continue` may not move them out.
+//! * An `if` may declare result bindings. Each continuing branch must end in
+//!   a top-level `Yield` (`YIELD_REQUIRED`, `YIELD_MISPLACED`, `YIELD_ARITY`);
+//!   a `Return`-ending branch diverges and contributes no result. Plain
+//!   result types must match across branches, while capability results join
+//!   to the union of their effect bounds. Yielding a capability moves it out
+//!   of the branch, subject to the frozen-capability rule inside loops.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -556,10 +562,11 @@ impl<'a> FunctionCheck<'a> {
             }
             Stmt::If {
                 cond,
+                results,
                 then_body,
                 else_body,
             } => {
-                self.check_if(*cond, then_body, else_body, flow, diags);
+                self.check_if(*cond, results, then_body, else_body, flow, diags);
             }
             Stmt::Loop {
                 count,
@@ -575,12 +582,20 @@ impl<'a> FunctionCheck<'a> {
                     "continue is only allowed as the final top-level statement of a loop body that declares carried values",
                 );
             }
+            Stmt::Yield { .. } => {
+                self.push(
+                    diags,
+                    YIELD_MISPLACED,
+                    "yield is only allowed as the final top-level statement of a branch of an if that declares result bindings",
+                );
+            }
         }
     }
 
     fn check_if(
         &mut self,
         cond: ValueId,
+        results: &[ValueId],
         then_body: &[Stmt],
         else_body: &[Stmt],
         flow: &mut Flow,
@@ -603,16 +618,27 @@ impl<'a> FunctionCheck<'a> {
             );
             return;
         }
+        if results.len() > MAX_VALUES {
+            self.push(
+                diags,
+                LIMIT_EXCEEDED,
+                format!(
+                    "if declares {} result bindings; the prototype limit is {MAX_VALUES}",
+                    results.len()
+                ),
+            );
+        }
         self.block_depth += 1;
         let mut then_flow = flow.clone();
-        self.check_branch(then_body, &mut then_flow, diags);
+        let then_yield = self.check_if_branch(then_body, results.len(), &mut then_flow, diags);
         let mut else_flow = flow.clone();
-        self.check_branch(else_body, &mut else_flow, diags);
+        let else_yield = self.check_if_branch(else_body, results.len(), &mut else_flow, diags);
         self.block_depth -= 1;
 
         match (then_flow.returned, else_flow.returned) {
             (true, true) => {
                 flow.returned = true;
+                return;
             }
             (false, true) => {
                 *flow = then_flow;
@@ -630,6 +656,144 @@ impl<'a> FunctionCheck<'a> {
                 flow.returned = false;
             }
         }
+        if results.is_empty() {
+            return;
+        }
+        let mut joined: Vec<Type> = Vec::with_capacity(results.len());
+        for (slot, _) in results.iter().enumerate() {
+            let then_ty = then_yield.get(slot).copied().flatten();
+            let else_ty = else_yield.get(slot).copied().flatten();
+            let ty = match (then_ty, else_ty) {
+                (Some(left), Some(right)) => match (left, right) {
+                    (Type::Cap(a), Type::Cap(b)) => Type::Cap(a.union(b)),
+                    (left, right) if left == right => left,
+                    (left, right) => {
+                        self.push(
+                            diags,
+                            TYPE_MISMATCH,
+                            format!(
+                                "if result #{slot} joins incompatible branch types {} and {}",
+                                left.name(),
+                                right.name()
+                            ),
+                        );
+                        left
+                    }
+                },
+                (Some(ty), None) | (None, Some(ty)) => ty,
+                (None, None) => Type::Unit,
+            };
+            joined.push(ty);
+        }
+        for (slot, dst) in results.iter().enumerate() {
+            if !self.fresh(*dst, diags) {
+                continue;
+            }
+            let ty = joined.get(slot).copied().unwrap_or(Type::Unit);
+            self.define(flow, *dst, ty);
+        }
+    }
+
+    fn check_if_branch(
+        &mut self,
+        body: &[Stmt],
+        result_count: usize,
+        flow: &mut Flow,
+        diags: &mut Vec<Diagnostic>,
+    ) -> Vec<Option<Type>> {
+        if body.len() > MAX_STMTS {
+            self.push(
+                diags,
+                LIMIT_EXCEEDED,
+                format!(
+                    "block has {} statements; the prototype limit is {MAX_STMTS}",
+                    body.len()
+                ),
+            );
+        }
+        let outer_visible = flow.visible.clone();
+        let yielded = if result_count == 0 {
+            self.check_block(body, flow, diags);
+            Vec::new()
+        } else if let Some((last, rest)) = body.split_last() {
+            if let Stmt::Yield { values } = last {
+                // Definitions before the final `yield` share its lexical
+                // scope, so they stay visible while yielded values are read.
+                self.check_block(rest, flow, diags);
+                if flow.returned {
+                    self.push(
+                        diags,
+                        STATEMENT_AFTER_RETURN,
+                        "statements follow a Return on this path",
+                    );
+                    vec![None; result_count]
+                } else {
+                    self.check_yield(values, result_count, flow, diags)
+                }
+            } else {
+                self.check_block(body, flow, diags);
+                if flow.returned {
+                    vec![None; result_count]
+                } else {
+                    self.push(
+                        diags,
+                        YIELD_REQUIRED,
+                        format!(
+                            "if declares {result_count} result binding(s) but this branch does not end in yield"
+                        ),
+                    );
+                    vec![None; result_count]
+                }
+            }
+        } else {
+            self.push(
+                diags,
+                YIELD_REQUIRED,
+                format!("if declares {result_count} result binding(s) but this branch is empty"),
+            );
+            vec![None; result_count]
+        };
+        // Lexical scope: definitions inside the branch do not escape it.
+        flow.visible = outer_visible;
+        yielded
+    }
+
+    fn check_yield(
+        &mut self,
+        values: &[ValueId],
+        result_count: usize,
+        flow: &mut Flow,
+        diags: &mut Vec<Diagnostic>,
+    ) -> Vec<Option<Type>> {
+        if values.len() != result_count {
+            self.push(
+                diags,
+                YIELD_ARITY,
+                format!(
+                    "yield passes {} value(s) but the if declares {} result binding(s)",
+                    values.len(),
+                    result_count
+                ),
+            );
+        }
+        let mut types = Vec::with_capacity(result_count);
+        for (index, value) in values.iter().enumerate() {
+            let ty = self.lookup_live(*value, flow, diags);
+            if let Some(ty) = ty {
+                if ty.is_cap() {
+                    // Yielding a capability moves it out of the branch; a
+                    // frozen enclosing-loop capability cannot be moved.
+                    self.move_cap(flow, *value, diags);
+                }
+            }
+            if index < result_count {
+                types.push(ty);
+            }
+        }
+        while types.len() < result_count {
+            types.push(None);
+        }
+        types
     }
 
     fn check_loop(

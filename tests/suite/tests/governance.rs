@@ -1009,7 +1009,9 @@ fn capability_values_draft_is_recorded() {
         "ComponentOutcome",
         "ImportCall",
         "Stmt::Continue",
+        "Stmt::Yield",
         "CONTINUE_REQUIRED",
+        "YIELD_REQUIRED",
         "fn call_function",
     ] {
         assert!(
@@ -1029,6 +1031,7 @@ fn capability_values_draft_is_recorded() {
         "STMT_LOOP",
         "STMT_CALL_IMPORT",
         "STMT_CONTINUE",
+        "STMT_YIELD",
         "fn stmts",
     ] {
         assert!(
@@ -1048,13 +1051,15 @@ fn capability_values_draft_is_recorded() {
         "\"schema\": \"lbm-capval-report/1\"",
         "\"status\": \"prototype-non-normative\"",
         "\"draft\": \"0.2.0-draft\"",
-        "\"total\": 73",
-        "\"accepted\": 14",
-        "\"rejected\": 49",
-        "\"runtime_rejected\": 10",
+        "\"total\": 86",
+        "\"accepted\": 18",
+        "\"rejected\": 57",
+        "\"runtime_rejected\": 11",
         "\"case\": \"runtime_derive_widening_via_param\"",
         "\"case\": \"loop_carried_derive_each_iteration\"",
         "\"case\": \"continue_arity\"",
+        "\"case\": \"if_result_join_bytes\"",
+        "\"case\": \"if_yield_arity\"",
         "\"case\": \"derive_without_delegation_bit\"",
         "\"case\": \"runtime_loop_root_quota_exhausted\"",
         "\"case\": \"loop_moves_outer_capability\"",
@@ -1062,6 +1067,7 @@ fn capability_values_draft_is_recorded() {
         "\"check\": \"nesting_limit_exceeded\"",
         "\"check\": \"import_limit_exceeded\"",
         "\"check\": \"carry_count_limit_exceeded\"",
+        "\"check\": \"if_result_count_limit_exceeded\"",
         "\"proto_hash\"",
     ] {
         assert!(
@@ -1110,7 +1116,11 @@ fn capability_values_draft_is_recorded() {
         "CONTINUE_REQUIRED",
         "CONTINUE_MISPLACED",
         "CONTINUE_ARITY",
-        "73-case report",
+        "Branch result values",
+        "YIELD_REQUIRED",
+        "YIELD_MISPLACED",
+        "YIELD_ARITY",
+        "86-case report",
         "21-case component campaign",
         "call.import",
         "IMPORT_MODULE_MISSING",
@@ -1132,8 +1142,9 @@ fn capability_values_draft_is_recorded() {
         "Promotion requires",
         "IMPORT_CYCLE",
         "21-case component",
-        "73-case",
+        "86-case",
         "CONTINUE_MISPLACED",
+        "YIELD_REQUIRED",
     ] {
         assert!(adr.contains(needle), "ADR-030 must cover {needle:?}");
     }
@@ -1400,11 +1411,11 @@ fn production_evidence_tooling_is_recorded() {
     }
     let changelog = read("CHANGELOG.md");
     assert!(changelog.contains("Production-validation evidence tooling (ADR-031)"));
-    assert!(changelog.contains("419 total"));
+    assert!(changelog.contains("420 total"));
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("ADR-031"));
     assert!(roadmap.contains("Production validation evidence tooling (ADR-031)"));
-    assert!(roadmap.contains("419 passing"));
+    assert!(roadmap.contains("420 passing"));
     let gate_doc = read("docs/security/RELEASE-GATE.md");
     for needle in [
         "Optional evidence promotion",
@@ -1542,11 +1553,11 @@ fn trust_hardening_batch_is_recorded() {
 
     let readme = read("README.md");
     assert!(readme.contains("ADR-032"));
-    assert!(readme.contains("419 tests"));
+    assert!(readme.contains("420 tests"));
     let changelog = read("CHANGELOG.md");
     assert!(changelog.contains("0.1.1 trust-hardening batch (ADR-032)"));
-    assert!(changelog.contains("419 total"));
+    assert!(changelog.contains("420 total"));
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("0.1.1 trust-hardening batch (ADR-032)"));
-    assert!(roadmap.contains("419 passing"));
+    assert!(roadmap.contains("420 passing"));
 }

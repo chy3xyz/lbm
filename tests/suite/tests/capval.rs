@@ -245,12 +245,12 @@ fn campaign_matches_committed_report() {
     assert_eq!(fresh.schema, REPORT_SCHEMA);
     assert_eq!(fresh.status, REPORT_STATUS);
     assert_eq!(fresh.draft, DRAFT_VERSION);
-    assert_eq!(fresh.total, 73);
-    assert_eq!(fresh.accepted, 14);
-    assert_eq!(fresh.rejected, 49);
-    assert_eq!(fresh.runtime_rejected, 10);
-    assert_eq!(fresh.codec_roundtrip, 14);
-    assert_eq!(fresh.codec_rejected, 12);
+    assert_eq!(fresh.total, 86);
+    assert_eq!(fresh.accepted, 18);
+    assert_eq!(fresh.rejected, 57);
+    assert_eq!(fresh.runtime_rejected, 11);
+    assert_eq!(fresh.codec_roundtrip, 18);
+    assert_eq!(fresh.codec_rejected, 13);
     let case = |name: &str| {
         fresh
             .cases
@@ -323,6 +323,29 @@ fn campaign_matches_committed_report() {
         case("runtime_loop_carried_quota_exhausted").code,
         "CAPABILITY_DENIED"
     );
+    for name in [
+        "if_result_join_bytes",
+        "if_result_capability_union",
+        "if_result_early_return",
+        "loop_nested_carried_capabilities",
+    ] {
+        assert_eq!(case(name).outcome, "accept", "if-result case {name}");
+    }
+    assert_eq!(
+        case("runtime_if_result_expired_branch").code,
+        "CAPABILITY_EXPIRED"
+    );
+    assert_eq!(case("if_yield_arity").code, "YIELD_ARITY");
+    assert_eq!(case("if_yield_required").code, "YIELD_REQUIRED");
+    assert_eq!(case("if_yield_misplaced").code, "YIELD_MISPLACED");
+    assert_eq!(case("if_yield_type_mismatch").code, "TYPE_MISMATCH");
+    assert_eq!(
+        case("if_yield_moves_frozen_capability").code,
+        "CAP_MOVED_IN_LOOP"
+    );
+    assert_eq!(case("if_yield_use_after_move").code, "CAP_USE_AFTER_MOVE");
+    assert_eq!(case("if_yield_duplicate_result").code, "DUPLICATE_VALUE");
+    assert_eq!(case("if_results_exceed_limit").code, "LIMIT_EXCEEDED");
     assert_eq!(case("continue_outside_loop").code, "CONTINUE_MISPLACED");
     assert_eq!(case("continue_missing").code, "CONTINUE_REQUIRED");
     assert_eq!(case("continue_in_branch").code, "CONTINUE_MISPLACED");
@@ -362,6 +385,7 @@ fn campaign_matches_committed_report() {
     for check in &fresh.codec_checks {
         if check.check == "loop_count_limit_exceeded"
             || check.check == "carry_count_limit_exceeded"
+            || check.check == "if_result_count_limit_exceeded"
             || check.check == "nesting_limit_exceeded"
         {
             assert_eq!(check.code, "LIMIT_EXCEEDED", "codec check {}", check.check);
@@ -373,14 +397,14 @@ fn campaign_matches_committed_report() {
             .iter()
             .filter(|check| check.code == "LIMIT_EXCEEDED")
             .count(),
-        5,
-        "string, import-count, loop-count, carry-count and nesting limit checks"
+        6,
+        "string, import-count, loop-count, carry-count, if-result-count and nesting limit checks"
     );
 
     for check in &fresh.codec_checks {
         assert_ne!(check.code, "UNEXPECTED_OK", "codec check {}", check.check);
     }
-    assert_eq!(fresh.fixtures.len(), 14);
+    assert_eq!(fresh.fixtures.len(), 18);
     for fixture in &fresh.fixtures {
         assert_eq!(fixture.proto_hash.len(), 64);
     }
@@ -709,7 +733,7 @@ fn codec_roundtrip_and_corruption() {
     let hash = proto_hash(&bytes).to_hex();
     assert_eq!(hash.len(), 64);
     assert_eq!(
-        hash, "cfcae5901b70803ef68bb4d9862fabc4e26b3779be825d9557992f3ac34345e7",
+        hash, "553aaa9e37d0e9aef18bd03581405228098b87a99371a1c6045d2f3bddd75292",
         "flagship fixture hash is pinned"
     );
 
@@ -750,6 +774,16 @@ fn cbool(dst: u32, flag: bool) -> Stmt {
 fn if_stmt(cond: u32, then_body: Vec<Stmt>, else_body: Vec<Stmt>) -> Stmt {
     Stmt::If {
         cond,
+        results: Vec::new(),
+        then_body,
+        else_body,
+    }
+}
+
+fn if_results(cond: u32, results: Vec<u32>, then_body: Vec<Stmt>, else_body: Vec<Stmt>) -> Stmt {
+    Stmt::If {
+        cond,
+        results,
         then_body,
         else_body,
     }
@@ -781,6 +815,12 @@ fn carried_loop(count: u32, carries: Vec<Carry>, body: Vec<Stmt>) -> Stmt {
 
 fn cont(values: &[u32]) -> Stmt {
     Stmt::Continue {
+        values: values.to_vec(),
+    }
+}
+
+fn yield_vals(values: &[u32]) -> Stmt {
+    Stmt::Yield {
         values: values.to_vec(),
     }
 }
@@ -1282,4 +1322,167 @@ fn loop_carried_values_thread_ownership_across_iterations() {
         ])],
     );
     assert_eq!(codes(&wrong_type, &empty_policy), vec!["TYPE_MISMATCH"]);
+}
+
+#[test]
+fn if_results_join_values_and_nested_carried_capabilities() {
+    let empty_policy = policy(&[]);
+    let read_policy = policy(&["FILE_READ"]);
+    let both_policy = policy(&["FILE_READ", "FILE_WRITE"]);
+
+    // Plain join: the selected branch's final `yield` becomes the result.
+    let mut join = proto(
+        Vec::new(),
+        vec![run_fn(vec![
+            cbool(1, true),
+            if_results(
+                1,
+                vec![4],
+                vec![cbytes(2, b"then"), yield_vals(&[2])],
+                vec![cbytes(3, b"else"), yield_vals(&[3])],
+            ),
+            Stmt::Return { values: vec![4] },
+        ])],
+    );
+    assert!(verify(&join, &empty_policy).is_empty());
+    let mut host = RecordingHost::new();
+    assert_eq!(
+        execute(&join, &mut host, 0).expect("execute").returned,
+        b"then"
+    );
+    join.functions[0].body[0] = cbool(1, false);
+    let mut host = RecordingHost::new();
+    assert_eq!(
+        execute(&join, &mut host, 0).expect("execute").returned,
+        b"else"
+    );
+
+    // Capability join: the result's static bound is the union of both branch
+    // bounds, while each run invokes the selected branch's concrete leaf.
+    let both = EffectSet::FS_READ.union(EffectSet::FS_WRITE);
+    let union_module = PrototypeModule {
+        imports: Vec::new(),
+        exports: Vec::new(),
+        grants: vec![
+            read_grant("data/", 4, 0, 0),
+            grant("FILE_WRITE", "repo/data", "data/", 2, 0, 0, "rev-fs"),
+        ],
+        declared_effects: both,
+        functions: vec![Function {
+            name: "run".into(),
+            params: vec![Type::U64],
+            returns: vec![Type::Bytes],
+            effects: both,
+            body: vec![
+                cbool(1, true),
+                Stmt::CapRef { dst: 2, grant: 0 },
+                Stmt::CapRef { dst: 3, grant: 1 },
+                if_results(1, vec![4], vec![yield_vals(&[2])], vec![yield_vals(&[3])]),
+                cbytes(5, b"data"),
+                Stmt::CapCall {
+                    dst: 6,
+                    cap: 4,
+                    arg: 5,
+                },
+                Stmt::Return { values: vec![6] },
+            ],
+        }],
+    };
+    assert!(verify(&union_module, &both_policy).is_empty());
+    let mut host = RecordingHost::new();
+    assert_eq!(
+        execute(&union_module, &mut host, 0)
+            .expect("execute")
+            .returned,
+        b"data"
+    );
+    assert_eq!(host.calls()[0].operation, "FILE_READ");
+    let mut write_selected = union_module.clone();
+    write_selected.functions[0].body[0] = cbool(1, false);
+    let mut host = RecordingHost::new();
+    let outcome = execute(&write_selected, &mut host, 0).expect("execute");
+    assert_eq!(outcome.returned, b"data");
+    assert_eq!(host.calls()[0].operation, "FILE_WRITE");
+
+    // The joined bound is the upper bound: a function declaring only FS_READ
+    // cannot call through a result that may be FS_WRITE.
+    let mut narrow = union_module.clone();
+    narrow.functions[0].effects = EffectSet::FS_READ;
+    assert_eq!(codes(&narrow, &both_policy), vec!["CAP_EFFECT_MISSING"]);
+
+    // A yield inside an `if` without declared results is misplaced.
+    let stray = proto(
+        Vec::new(),
+        vec![run_fn(vec![
+            cbool(1, true),
+            cbytes(2, b"x"),
+            if_stmt(1, vec![yield_vals(&[2])], Vec::new()),
+            Stmt::Return { values: vec![2] },
+        ])],
+    );
+    assert_eq!(codes(&stray, &empty_policy), vec!["YIELD_MISPLACED"]);
+
+    // Nested carried loops: the outer loop carries a capability, each outer
+    // iteration derives a child, the inner loop carries and borrows the
+    // child, and the inner result feeds the outer continue. Every call is
+    // charged to the original lineage root pool.
+    let nested = proto_read(
+        vec![
+            read_grant("data/", 6, 0, DELEGATION_ALLOWED),
+            read_grant("data/a", 4, 0, DELEGATION_ALLOWED),
+        ],
+        vec![Function {
+            name: "run".into(),
+            params: vec![Type::U64],
+            returns: vec![Type::Bytes],
+            effects: EffectSet::FS_READ,
+            body: vec![
+                Stmt::CapRef { dst: 1, grant: 0 },
+                carried_loop(
+                    2,
+                    vec![carry(1, 2, 3)],
+                    vec![
+                        Stmt::CapDerive {
+                            dst: 4,
+                            parent: 2,
+                            grant: 1,
+                        },
+                        carried_loop(
+                            2,
+                            vec![carry(4, 5, 6)],
+                            vec![
+                                cbytes(8, b"q"),
+                                Stmt::CapCall {
+                                    dst: 9,
+                                    cap: 5,
+                                    arg: 8,
+                                },
+                                cont(&[5]),
+                            ],
+                        ),
+                        cont(&[6]),
+                    ],
+                ),
+                cbytes(7, b"q"),
+                Stmt::CapCall {
+                    dst: 10,
+                    cap: 3,
+                    arg: 7,
+                },
+                Stmt::Return { values: vec![10] },
+            ],
+        }],
+    );
+    let diagnostics = verify(&nested, &read_policy);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let mut host = RecordingHost::new();
+    let outcome = execute(&nested, &mut host, 0).expect("execute");
+    assert_eq!(outcome.returned, b"q");
+    assert_eq!(host.calls().len(), 5);
+    assert!(
+        host.calls()
+            .iter()
+            .all(|call| call.operation == "FILE_READ")
+    );
+    assert_eq!(outcome.root_used.get(&0).copied(), Some(5));
 }

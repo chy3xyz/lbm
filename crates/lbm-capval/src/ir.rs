@@ -13,6 +13,11 @@
 //! thread affine capability values through iterations without phi nodes.
 //! Other entry capabilities stay frozen and borrow-only.
 //!
+//! An `if` may also declare result bindings: each continuing branch ends in
+//! `Stmt::Yield` and the results are bound after the join to the join of the
+//! branch types (capability results join to the union of their effect
+//! bounds).
+//!
 //! Modules declare an import table of `(pinned module hash, exported function
 //! name)` pairs and an export list over their own functions. An imported call
 //! targets the resolved signature of the pinned export, so a component can
@@ -175,9 +180,20 @@ pub enum Stmt {
     /// `Return` terminates the function on that path and is excluded from
     /// the join; if both branches return, the code after the `If` is
     /// unreachable.
+    ///
+    /// When `results` is non-empty, every continuing branch must end with a
+    /// top-level `Stmt::Yield` of the same arity; a branch that ends in
+    /// `Return` diverges and contributes no result. Each result id is a
+    /// fresh value defined after the `If` with the join of the yielded types:
+    /// plain types must match across continuing branches, while capability
+    /// results join to the union of their effect bounds (the least upper
+    /// bound). Yielding a capability moves it out of the branch.
     If {
         /// Condition value; must have type `bool`.
         cond: ValueId,
+        /// Fresh result bindings defined after the join; empty for a plain
+        /// conditional.
+        results: Vec<ValueId>,
         /// Statements executed when the condition is true.
         then_body: Vec<Stmt>,
         /// Statements executed when the condition is false.
@@ -214,6 +230,13 @@ pub enum Stmt {
     /// passed here are moved out of the current iteration.
     Continue {
         /// One value per carried binding, in the loop's carry order.
+        values: Vec<ValueId>,
+    },
+    /// Finish one branch of an `If` that declares [`Stmt::If::results`].
+    /// Must be the final top-level statement of such a branch; capability
+    /// values passed here are moved out of the branch.
+    Yield {
+        /// One value per declared result binding, in result order.
         values: Vec<ValueId>,
     },
 }

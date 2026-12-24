@@ -1,11 +1,12 @@
 //! Deterministic campaign for the 0.2 capability-values prototype.
 //!
-//! The campaign builds 73 small prototype modules: 14 that verify and execute,
-//! 10 that verify but fail closed at run time (lifecycle, quotas, runtime
-//! derivation guards, loop quota exhaustion), and 49 that the verifier rejects.
-//! It also pins the prototype encoding of the accepted modules and exercises
-//! 12 corrupted encodings. `tests/capval/report.json` is the committed snapshot
-//! checked by the suite and CI.
+//! The campaign builds 86 small prototype modules: 18 that verify and execute,
+//! 11 that verify but fail closed at run time (lifecycle, quotas, runtime
+//! derivation guards, loop quota exhaustion and an expired branch-result
+//! capability), and 57 that the verifier rejects. It also pins the prototype
+//! encoding of the accepted modules and exercises 13 corrupted encodings.
+//! `tests/capval/report.json` is the committed snapshot checked by the suite
+//! and CI.
 
 use lbm_core::EffectSet;
 use lbm_hash::sha256;
@@ -220,6 +221,21 @@ fn cbool(dst: ValueId, flag: bool) -> Stmt {
 fn if_stmt(cond: ValueId, then_body: Vec<Stmt>, else_body: Vec<Stmt>) -> Stmt {
     Stmt::If {
         cond,
+        results: Vec::new(),
+        then_body,
+        else_body,
+    }
+}
+
+fn if_results(
+    cond: ValueId,
+    results: Vec<ValueId>,
+    then_body: Vec<Stmt>,
+    else_body: Vec<Stmt>,
+) -> Stmt {
+    Stmt::If {
+        cond,
+        results,
         then_body,
         else_body,
     }
@@ -251,6 +267,12 @@ fn carried_loop(count: u32, carries: Vec<Carry>, body: Vec<Stmt>) -> Stmt {
 
 fn cont(values: &[ValueId]) -> Stmt {
     Stmt::Continue {
+        values: values.to_vec(),
+    }
+}
+
+fn yield_vals(values: &[ValueId]) -> Stmt {
+    Stmt::Yield {
         values: values.to_vec(),
     }
 }
@@ -1281,15 +1303,261 @@ fn case_loop_carries_exceed_limit() -> PrototypeModule {
     )
 }
 
+fn case_if_result_join_bytes() -> PrototypeModule {
+    module(
+        Vec::new(),
+        EffectSet::PURE,
+        vec![run(vec![
+            cbool(1, false),
+            if_results(
+                1,
+                vec![4],
+                vec![cbytes(2, b"then"), yield_vals(&[2])],
+                vec![cbytes(3, b"else"), yield_vals(&[3])],
+            ),
+            ret(&[4]),
+        ])],
+    )
+}
+
+fn case_if_result_capability_union() -> PrototypeModule {
+    module(
+        vec![
+            read_grant("data/", 4, 0, 0),
+            grant("FILE_WRITE", "repo/data", "data/", 2, 0, 0, "rev-fs"),
+        ],
+        EffectSet::FS_READ.union(EffectSet::FS_WRITE),
+        vec![run_with(
+            EffectSet::FS_READ.union(EffectSet::FS_WRITE),
+            vec![
+                cbool(1, true),
+                cref(2, 0),
+                cref(3, 1),
+                if_results(1, vec![4], vec![yield_vals(&[2])], vec![yield_vals(&[3])]),
+                cbytes(5, b"data"),
+                ccall(6, 4, 5),
+                ret(&[6]),
+            ],
+        )],
+    )
+}
+
+fn case_if_result_early_return() -> PrototypeModule {
+    module(
+        Vec::new(),
+        EffectSet::PURE,
+        vec![run(vec![
+            cbool(1, false),
+            cbytes(2, b"early"),
+            if_results(
+                1,
+                vec![4],
+                vec![ret(&[2])],
+                vec![cbytes(3, b"late"), yield_vals(&[3])],
+            ),
+            ret(&[4]),
+        ])],
+    )
+}
+
+fn case_loop_nested_carried_capabilities() -> PrototypeModule {
+    module(
+        vec![
+            read_grant("data/", 6, 0, DELEGATION_ALLOWED),
+            read_grant("data/a", 4, 0, DELEGATION_ALLOWED),
+        ],
+        EffectSet::FS_READ,
+        vec![run_with(
+            EffectSet::FS_READ,
+            vec![
+                cref(1, 0),
+                carried_loop(
+                    2,
+                    vec![carry(1, 2, 3)],
+                    vec![
+                        derive(4, 2, 1),
+                        carried_loop(
+                            2,
+                            vec![carry(4, 5, 6)],
+                            vec![cbytes(8, b"q"), ccall(9, 5, 8), cont(&[5])],
+                        ),
+                        cont(&[6]),
+                    ],
+                ),
+                cbytes(7, b"q"),
+                ccall(10, 3, 7),
+                ret(&[10]),
+            ],
+        )],
+    )
+}
+
+fn case_runtime_if_result_expired_branch() -> PrototypeModule {
+    module(
+        vec![emit_grant(0, 0, 0, ""), emit_grant(0, 100, 0, "")],
+        EffectSet::PURE,
+        vec![run(vec![
+            cbool(1, true),
+            cref(2, 0),
+            cref(3, 1),
+            if_results(1, vec![4], vec![yield_vals(&[3])], vec![yield_vals(&[2])]),
+            cbytes(5, b"x"),
+            ccall(6, 4, 5),
+            ret(&[6]),
+        ])],
+    )
+}
+
+fn case_if_yield_arity() -> PrototypeModule {
+    module(
+        Vec::new(),
+        EffectSet::PURE,
+        vec![run(vec![
+            cbool(1, true),
+            if_results(
+                1,
+                vec![5],
+                vec![cbytes(2, b"a"), cbytes(3, b"b"), yield_vals(&[2, 3])],
+                vec![cbytes(4, b"c"), yield_vals(&[4])],
+            ),
+            ret(&[5]),
+        ])],
+    )
+}
+
+fn case_if_yield_required() -> PrototypeModule {
+    module(
+        Vec::new(),
+        EffectSet::PURE,
+        vec![run(vec![
+            cbool(1, true),
+            if_results(
+                1,
+                vec![4],
+                vec![cbytes(2, b"a"), yield_vals(&[2])],
+                vec![cbytes(3, b"b")],
+            ),
+            ret(&[4]),
+        ])],
+    )
+}
+
+fn case_if_yield_misplaced() -> PrototypeModule {
+    module(
+        Vec::new(),
+        EffectSet::PURE,
+        vec![run(vec![cbytes(1, b"x"), yield_vals(&[1]), ret(&[1])])],
+    )
+}
+
+fn case_if_yield_type_mismatch() -> PrototypeModule {
+    module(
+        Vec::new(),
+        EffectSet::PURE,
+        vec![run(vec![
+            cbool(1, true),
+            if_results(
+                1,
+                vec![4],
+                vec![cbytes(2, b"a"), yield_vals(&[2])],
+                vec![cu64(3, 1), yield_vals(&[3])],
+            ),
+            ret(&[4]),
+        ])],
+    )
+}
+
+fn case_if_yield_moves_frozen_capability() -> PrototypeModule {
+    module(
+        vec![emit_grant(0, 0, 0, "")],
+        EffectSet::PURE,
+        vec![run(vec![
+            cref(1, 0),
+            cbool(2, true),
+            loop_stmt(
+                1,
+                vec![if_results(
+                    2,
+                    vec![4],
+                    vec![yield_vals(&[1])],
+                    vec![yield_vals(&[1])],
+                )],
+            ),
+            cbytes(3, b"ok"),
+            ret(&[3]),
+        ])],
+    )
+}
+
+fn case_if_yield_use_after_move() -> PrototypeModule {
+    module(
+        vec![emit_grant(0, 0, 0, "")],
+        EffectSet::PURE,
+        vec![run(vec![
+            cbool(1, true),
+            cref(2, 0),
+            cref(3, 0),
+            cref(4, 0),
+            if_results(
+                1,
+                vec![6, 7],
+                vec![yield_vals(&[2, 2])],
+                vec![yield_vals(&[3, 4])],
+            ),
+            cbytes(8, b"ok"),
+            ret(&[8]),
+        ])],
+    )
+}
+
+fn case_if_yield_duplicate_result() -> PrototypeModule {
+    module(
+        Vec::new(),
+        EffectSet::PURE,
+        vec![run(vec![
+            cbool(1, true),
+            if_results(
+                1,
+                vec![0],
+                vec![cbytes(2, b"a"), yield_vals(&[2])],
+                vec![cbytes(3, b"b"), yield_vals(&[3])],
+            ),
+            cbytes(4, b"ok"),
+            ret(&[4]),
+        ])],
+    )
+}
+
+fn case_if_results_exceed_limit() -> PrototypeModule {
+    let results = (1..=(MAX_VALUES as u32 + 1)).collect();
+    module(
+        Vec::new(),
+        EffectSet::PURE,
+        vec![run(vec![
+            cbool(1, true),
+            Stmt::If {
+                cond: 1,
+                results,
+                then_body: vec![yield_vals(&[])],
+                else_body: vec![yield_vals(&[])],
+            },
+            cbytes(2, b"ok"),
+            ret(&[2]),
+        ])],
+    )
+}
+
 fn nested_if_module(levels: usize) -> PrototypeModule {
     let mut stmt = Stmt::If {
         cond: 1,
+        results: Vec::new(),
         then_body: Vec::new(),
         else_body: Vec::new(),
     };
     for _ in 1..levels {
         stmt = Stmt::If {
             cond: 1,
+            results: Vec::new(),
             then_body: vec![stmt],
             else_body: Vec::new(),
         };
@@ -1438,6 +1706,12 @@ fn codec_checks(valid: &[u8]) -> Vec<CodecCheck> {
     );
     let too_many_carries = encode(&case_loop_carries_exceed_limit());
     push_codec_check(&mut checks, "carry_count_limit_exceeded", &too_many_carries);
+    let too_many_results = encode(&case_if_results_exceed_limit());
+    push_codec_check(
+        &mut checks,
+        "if_result_count_limit_exceeded",
+        &too_many_results,
+    );
     let too_deep = encode(&case_nesting_exceeds_limit());
     push_codec_check(&mut checks, "nesting_limit_exceeded", &too_deep);
 
@@ -1577,6 +1851,42 @@ pub fn run_campaign() -> Report {
         &mut RecordingHost::new(),
         7,
     );
+    push_run_case(
+        &mut cases,
+        &mut accepted_modules,
+        "if_result_join_bytes",
+        case_if_result_join_bytes(),
+        &policy_for(&[]),
+        &mut RecordingHost::new(),
+        7,
+    );
+    push_run_case(
+        &mut cases,
+        &mut accepted_modules,
+        "if_result_capability_union",
+        case_if_result_capability_union(),
+        &policy_for(&["FILE_READ", "FILE_WRITE"]),
+        &mut RecordingHost::new(),
+        7,
+    );
+    push_run_case(
+        &mut cases,
+        &mut accepted_modules,
+        "if_result_early_return",
+        case_if_result_early_return(),
+        &policy_for(&[]),
+        &mut RecordingHost::new(),
+        7,
+    );
+    push_run_case(
+        &mut cases,
+        &mut accepted_modules,
+        "loop_nested_carried_capabilities",
+        case_loop_nested_carried_capabilities(),
+        &policy_for(&["FILE_READ"]),
+        &mut RecordingHost::new(),
+        7,
+    );
 
     // Verified modules that fail closed at run time.
     let mut expired_host = RecordingHost::new().with_now(Some(100));
@@ -1677,6 +1987,16 @@ pub fn run_campaign() -> Report {
         case_if_expiring_branch(),
         &policy_for(&["OUTPUT_EMIT"]),
         &mut branch_expired_host,
+        7,
+    );
+    let mut if_result_expired_host = RecordingHost::new().with_now(Some(150));
+    push_run_case(
+        &mut cases,
+        &mut accepted_modules,
+        "runtime_if_result_expired_branch",
+        case_runtime_if_result_expired_branch(),
+        &policy_for(&["OUTPUT_EMIT"]),
+        &mut if_result_expired_host,
         7,
     );
 
@@ -2000,6 +2320,54 @@ pub fn run_campaign() -> Report {
         &mut cases,
         "loop_carried_binding_reuses_init",
         case_loop_carried_binding_reuses_init(),
+        &policy_for(&[]),
+    );
+    push_verify_case(
+        &mut cases,
+        "if_yield_arity",
+        case_if_yield_arity(),
+        &policy_for(&[]),
+    );
+    push_verify_case(
+        &mut cases,
+        "if_yield_required",
+        case_if_yield_required(),
+        &policy_for(&[]),
+    );
+    push_verify_case(
+        &mut cases,
+        "if_yield_misplaced",
+        case_if_yield_misplaced(),
+        &policy_for(&[]),
+    );
+    push_verify_case(
+        &mut cases,
+        "if_yield_type_mismatch",
+        case_if_yield_type_mismatch(),
+        &policy_for(&[]),
+    );
+    push_verify_case(
+        &mut cases,
+        "if_yield_moves_frozen_capability",
+        case_if_yield_moves_frozen_capability(),
+        &policy_for(&emit),
+    );
+    push_verify_case(
+        &mut cases,
+        "if_yield_use_after_move",
+        case_if_yield_use_after_move(),
+        &policy_for(&emit),
+    );
+    push_verify_case(
+        &mut cases,
+        "if_yield_duplicate_result",
+        case_if_yield_duplicate_result(),
+        &policy_for(&[]),
+    );
+    push_verify_case(
+        &mut cases,
+        "if_results_exceed_limit",
+        case_if_results_exceed_limit(),
         &policy_for(&[]),
     );
     push_verify_case(

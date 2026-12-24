@@ -14,9 +14,11 @@
 //!   is what keeps attenuation sound when the verifier only saw an effect bound
 //!   through a parameter or call result.
 //! * Structured control flow executes blocks recursively and charges a global
-//!   step budget (`MAX_STEPS`); `if` selects one branch, `loop` executes its
-//!   body the static number of times (at most `MAX_LOOP_ITERATIONS`), and a
-//!   `Return` reached inside a loop body is defensively rejected.
+//!   step budget (`MAX_STEPS`); `if` selects one branch and, when it declares
+//!   result bindings, binds the selected branch's final `yield` values to the
+//!   result ids; `loop` executes its body the static number of times (at most
+//!   `MAX_LOOP_ITERATIONS`), and a `Return` reached inside a loop body is
+//!   defensively rejected.
 //! * Handles remember the module whose grant table defines their leaf grant
 //!   and the module and grant that root their lineage. Across module
 //!   boundaries (`call.import`) a capability therefore keeps its original
@@ -420,6 +422,7 @@ impl<H: ProtoHost> Interpreter<'_, H> {
                 }
                 Stmt::If {
                     cond,
+                    results,
                     then_body,
                     else_body,
                 } => {
@@ -442,8 +445,51 @@ impl<H: ProtoHost> Interpreter<'_, H> {
                         }
                     };
                     let branch = if taken { then_body } else { else_body };
-                    if let Some(values) = self.exec_block(branch, env, depth + 1)? {
-                        return Ok(Some(values));
+                    if results.is_empty() {
+                        if let Some(values) = self.exec_block(branch, env, depth + 1)? {
+                            return Ok(Some(values));
+                        }
+                    } else {
+                        let mut yielded = false;
+                        let returned = match branch.split_last() {
+                            Some((Stmt::Yield { values }, rest)) => {
+                                match self.exec_block(rest, env, depth + 1)? {
+                                    Some(values) => Some(values),
+                                    None => {
+                                        self.tick()?;
+                                        if values.len() != results.len() {
+                                            return Err(RunError::new(
+                                                YIELD_ARITY,
+                                                format!(
+                                                    "yield passes {} value(s) but the if declares {} result binding(s)",
+                                                    values.len(),
+                                                    results.len()
+                                                ),
+                                            ));
+                                        }
+                                        let mut values_out = Vec::with_capacity(values.len());
+                                        for value in values {
+                                            values_out.push(take_value(env, *value)?);
+                                        }
+                                        for (dst, value) in results.iter().zip(values_out) {
+                                            env.insert(*dst, value);
+                                        }
+                                        yielded = true;
+                                        None
+                                    }
+                                }
+                            }
+                            _ => self.exec_block(branch, env, depth + 1)?,
+                        };
+                        if let Some(values) = returned {
+                            return Ok(Some(values));
+                        }
+                        if !yielded {
+                            return Err(RunError::new(
+                                YIELD_REQUIRED,
+                                "if declares result bindings but the selected branch did not yield",
+                            ));
+                        }
                     }
                 }
                 Stmt::Loop {
@@ -535,6 +581,12 @@ impl<H: ProtoHost> Interpreter<'_, H> {
                     return Err(RunError::new(
                         CONTINUE_MISPLACED,
                         "continue is only allowed at the end of a loop body with carried values",
+                    ));
+                }
+                Stmt::Yield { .. } => {
+                    return Err(RunError::new(
+                        YIELD_MISPLACED,
+                        "yield is only allowed at the end of a branch of an if with result bindings",
                     ));
                 }
                 other => self.step(other, env)?,
@@ -749,7 +801,7 @@ impl<H: ProtoHost> Interpreter<'_, H> {
                     "Return reached statement dispatch",
                 ));
             }
-            Stmt::If { .. } | Stmt::Loop { .. } | Stmt::Continue { .. } => {
+            Stmt::If { .. } | Stmt::Loop { .. } | Stmt::Continue { .. } | Stmt::Yield { .. } => {
                 // Handled by `exec_block`; control flow never reaches leaf dispatch.
                 return Err(RunError::new(
                     INVALID_RUNTIME_STATE,

@@ -22,7 +22,7 @@ fn usage() {
          Non-normative 0.2 draft prototype (capability values). Not an LBM 0.1 tool.\n\n\
          Commands:\n\
            campaign [--out DIR] [--check] [--json]\n\
-               Run the deterministic 73-case module campaign and 21-case component\n\
+               Run the deterministic 86-case module campaign and 21-case component\n\
                campaign; --check fails on drift from tests/capval/report.json or\n\
                tests/capval/components.json; --out writes both reports into DIR\n\
            demo [--json]\n\

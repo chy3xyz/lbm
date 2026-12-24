@@ -38,8 +38,8 @@ pub const MINOR: u16 = 2;
 /// Draft patch version.
 pub const PATCH: u16 = 0;
 /// Draft ABI number claimed by the prototype encoding (imports, component
-/// linking and loop-carried values).
-pub const ABI: u16 = 4;
+/// linking, loop-carried values and branch result bindings).
+pub const ABI: u16 = 5;
 
 const TYPE_UNIT: u8 = 0;
 const TYPE_BOOL: u8 = 1;
@@ -63,6 +63,7 @@ const STMT_IF: u8 = 7;
 const STMT_LOOP: u8 = 8;
 const STMT_CALL_IMPORT: u8 = 9;
 const STMT_CONTINUE: u8 = 10;
+const STMT_YIELD: u8 = 11;
 
 /// Prototype decoding failure.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -264,11 +265,13 @@ fn put_stmt(out: &mut Vec<u8>, stmt: &Stmt) {
         }
         Stmt::If {
             cond,
+            results,
             then_body,
             else_body,
         } => {
             out.push(STMT_IF);
             put_u32(out, *cond);
+            put_value_list(out, results);
             put_block(out, then_body);
             put_block(out, else_body);
         }
@@ -293,6 +296,10 @@ fn put_stmt(out: &mut Vec<u8>, stmt: &Stmt) {
             for value in values {
                 put_u32(out, *value);
             }
+        }
+        Stmt::Yield { values } => {
+            out.push(STMT_YIELD);
+            put_value_list(out, values);
         }
     }
 }
@@ -666,6 +673,7 @@ impl<'a> Reader<'a> {
             }),
             STMT_IF => {
                 let cond = self.u32()?;
+                let results = self.value_list()?;
                 if depth >= MAX_BLOCK_DEPTH {
                     return Err(DecodeError::new(
                         LIMIT_EXCEEDED,
@@ -678,6 +686,7 @@ impl<'a> Reader<'a> {
                 let else_body = self.stmts(depth + 1)?;
                 Ok(Stmt::If {
                     cond,
+                    results,
                     then_body,
                     else_body,
                 })
@@ -743,6 +752,9 @@ impl<'a> Reader<'a> {
                 }
                 Ok(Stmt::Continue { values })
             }
+            STMT_YIELD => Ok(Stmt::Yield {
+                values: self.value_list()?,
+            }),
             other => Err(DecodeError::new(
                 UNKNOWN_TAG,
                 format!("unknown statement tag 0x{other:02x}"),

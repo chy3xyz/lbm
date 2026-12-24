@@ -89,6 +89,15 @@ pub const CONTINUE_MISPLACED: &str = "CONTINUE_MISPLACED";
 /// Diagnosed when `continue` passes a different number of values than the
 /// loop declares carried bindings.
 pub const CONTINUE_ARITY: &str = "CONTINUE_ARITY";
+/// Diagnosed when a branch of an `if` that declares result bindings does not
+/// end in `yield` and does not diverge through `Return`.
+pub const YIELD_REQUIRED: &str = "YIELD_REQUIRED";
+/// Diagnosed when `yield` appears anywhere other than as the final top-level
+/// statement of a branch of an `if` that declares result bindings.
+pub const YIELD_MISPLACED: &str = "YIELD_MISPLACED";
+/// Diagnosed when `yield` passes a different number of values than the `if`
+/// declares result bindings.
+pub const YIELD_ARITY: &str = "YIELD_ARITY";
 
 /// Diagnosed when two functions of one module share the same name.
 pub const DUPLICATE_FUNCTION: &str = "DUPLICATE_FUNCTION";
