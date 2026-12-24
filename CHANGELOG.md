@@ -10,6 +10,31 @@ with every entry.
 
 ### Added
 
+- **0.1.1 trust-hardening batch (ADR-032).** `lbm-release-gate` makes the
+  waived `stage0-72h-fuzz` and `stage0-external-review` checks
+  evidence-driven: `tests/fuzz-campaign/report.json` (`lbm-fuzz-campaign/1`,
+  written by `scripts/fuzz_report.py`) and `tests/security-review/report.json`
+  (`lbm-security-review/1`) promote them only when the report is complete,
+  consistent and recomputed from raw fields (five required targets at
+  >= 259200 s each, zero crashes/artifacts, 40-hex commit; reviewer,
+  independence declaration, all 12 ADR-020 scope crates, 64-hex report digest,
+  zero open findings), while an absent report keeps the ADR-020/ADR-023
+  `Waived` status and a malformed report fails closed in pilot mode (the
+  committed gate snapshot is unchanged). `lbm-soak` samples RSS on Windows
+  via PowerShell `WorkingSet64`, so Windows runners can produce
+  `rss_available: true` reports. The verifier now enforces type annotation
+  shape and consistency (`INVALID_SEMANTIC_ANNOTATION`,
+  `SEMANTIC_TAG_CONFLICT`: bounded identifier-like `semantic_tag`, printable
+  `unit`/`invariants`, one tag only for identical `TypeKind`s; `TYPE-0.1`
+  §1.1). `lbm-capability-broker` opens or creates a resource first and then
+  verifies the handle against the canonical path under the root (Unix
+  `(dev, ino)` comparison), with `FILE_READ` capped on the handle itself.
+  New tests cover both release-gate promotion suites, annotation rules,
+  broker symlink escape and handle identity; the workspace test count grew
+  from 408 to 418 total. `docs/decisions/ADR-032-trust-hardening-batch.md`,
+  `docs/security/RELEASE-GATE.md`, `docs/specification/TYPE-0.1.md` and
+  `docs/specification/DIAGNOSTICS-0.1.md` record the details; no module
+  format, ABI, pinned fixture hash or committed gate report changed.
 - **Production-validation evidence tooling (ADR-031).** Three additive crates
   make real-traffic, soak and live release evidence machine-checkable without
   changing the 0.1 module format, verifier, runtime or pinned hashes:

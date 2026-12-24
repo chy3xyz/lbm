@@ -13,7 +13,7 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
-use std::fs::{OpenOptions, create_dir_all};
+use std::fs::{File, OpenOptions, create_dir_all};
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Component, Path, PathBuf};
@@ -277,13 +277,23 @@ impl BrokerHost {
         self.audit.push(event);
     }
 
-    fn resolve_existing(&self, resource: &str) -> Result<PathBuf, CapabilityError> {
+    /// Open an existing resource for reading, then verify that the opened
+    /// handle still names the canonical path under the host root. Opening
+    /// first closes the canonicalize-then-open race in which a symlink is
+    /// swapped for a different target between the check and the read.
+    fn open_existing_verified(&self, resource: &str) -> Result<File, CapabilityError> {
         let relative = relative_path(resource)?;
         let root = std::fs::canonicalize(&self.policy.root).map_err(|error| {
             CapabilityError::new("CAPABILITY_HOST", format!("cannot resolve root: {error}"))
         })?;
-        let path = root.join(relative);
-        let resolved = std::fs::canonicalize(&path).map_err(|error| {
+        let candidate = root.join(&relative);
+        let file = File::open(&candidate).map_err(|error| {
+            CapabilityError::new(
+                "CAPABILITY_RESOURCE",
+                format!("resource unavailable: {error}"),
+            )
+        })?;
+        let resolved = std::fs::canonicalize(&candidate).map_err(|error| {
             CapabilityError::new(
                 "CAPABILITY_RESOURCE",
                 format!("resource unavailable: {error}"),
@@ -295,10 +305,14 @@ impl BrokerHost {
                 "resource escapes the host root",
             ));
         }
-        Ok(resolved)
+        verify_open_file(&file, &resolved)?;
+        Ok(file)
     }
 
-    fn resolve_new(&self, resource: &str) -> Result<PathBuf, CapabilityError> {
+    /// Create a new resource under the write allowlist, then verify that the
+    /// new handle and its canonical path both stay under the host root. An
+    /// existing file is never overwritten (`create_new`).
+    fn create_new_verified(&self, resource: &str) -> Result<File, CapabilityError> {
         let relative = relative_path(resource)?;
         let text = relative.to_string_lossy();
         if !self.policy.allow_write.iter().any(|rule| {
@@ -316,8 +330,8 @@ impl BrokerHost {
         let root = std::fs::canonicalize(&self.policy.root).map_err(|error| {
             CapabilityError::new("CAPABILITY_HOST", format!("cannot resolve root: {error}"))
         })?;
-        let path = root.join(relative);
-        let parent = path.parent().ok_or_else(|| {
+        let candidate = root.join(&relative);
+        let parent = candidate.parent().ok_or_else(|| {
             CapabilityError::new("CAPABILITY_SCOPE", "resource has no parent directory")
         })?;
         let resolved_parent = std::fs::canonicalize(parent).map_err(|error| {
@@ -329,13 +343,31 @@ impl BrokerHost {
                 "resource escapes the host root",
             ));
         }
-        if path.exists() {
+        if candidate.exists() {
             return Err(CapabilityError::new(
                 "CAPABILITY_RESOURCE",
                 "FILE_WRITE never overwrites an existing file",
             ));
         }
-        Ok(path)
+        let file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+            .map_err(|error| CapabilityError::new("CAPABILITY_RESOURCE", error.to_string()))?;
+        let resolved = std::fs::canonicalize(&candidate).map_err(|error| {
+            CapabilityError::new(
+                "CAPABILITY_RESOURCE",
+                format!("resource unavailable: {error}"),
+            )
+        })?;
+        if !resolved.starts_with(&root) {
+            return Err(CapabilityError::new(
+                "CAPABILITY_SCOPE",
+                "resource escapes the host root",
+            ));
+        }
+        verify_open_file(&file, &resolved)?;
+        Ok(file)
     }
 
     fn network_target(&self, resource: &str) -> Result<(String, u16), CapabilityError> {
@@ -380,8 +412,8 @@ impl BrokerHost {
         }
         match request.operation.as_str() {
             "FILE_READ" => {
-                let path = self.resolve_existing(&request.resource_id)?;
-                let metadata = std::fs::metadata(&path).map_err(|error| {
+                let mut file = self.open_existing_verified(&request.resource_id)?;
+                let metadata = file.metadata().map_err(|error| {
                     CapabilityError::new("CAPABILITY_RESOURCE", error.to_string())
                 })?;
                 if metadata.len() > self.policy.max_read_bytes as u64 {
@@ -390,9 +422,23 @@ impl BrokerHost {
                         "file exceeds host read limit",
                     ));
                 }
-                let bytes = std::fs::read(&path).map_err(|error| {
-                    CapabilityError::new("CAPABILITY_RESOURCE", error.to_string())
-                })?;
+                // The handle, not the path, is the source of bytes; cap the
+                // read so a file that grows after the metadata check still
+                // cannot exceed the host read limit.
+                let mut bytes = Vec::new();
+                let limit = (self.policy.max_read_bytes as u64).saturating_add(1);
+                (&mut file)
+                    .take(limit)
+                    .read_to_end(&mut bytes)
+                    .map_err(|error| {
+                        CapabilityError::new("CAPABILITY_RESOURCE", error.to_string())
+                    })?;
+                if bytes.len() > self.policy.max_read_bytes {
+                    return Err(CapabilityError::new(
+                        "CAPABILITY_QUOTA",
+                        "file exceeds host read limit",
+                    ));
+                }
                 Ok(CapabilityValue::Bytes(bytes))
             }
             "HASH_COMPUTE" => Ok(CapabilityValue::Bytes(
@@ -423,14 +469,7 @@ impl BrokerHost {
                         "write exceeds host limit",
                     ));
                 }
-                let path = self.resolve_new(&request.resource_id)?;
-                let mut file = OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(&path)
-                    .map_err(|error| {
-                        CapabilityError::new("CAPABILITY_RESOURCE", error.to_string())
-                    })?;
+                let mut file = self.create_new_verified(&request.resource_id)?;
                 file.write_all(&request.argument)
                     .and_then(|()| file.sync_all())
                     .map_err(|error| CapabilityError::new("CAPABILITY_HOST", error.to_string()))?;
@@ -577,6 +616,42 @@ fn relative_path(resource: &str) -> Result<PathBuf, CapabilityError> {
     Ok(path.to_path_buf())
 }
 
+/// Verify that an already-opened file handle still refers to the file named
+/// by `resolved` (a canonical path already checked to be under the root).
+///
+/// On Unix this compares `(device, inode)` of the handle with the resolved
+/// path, so a symlink swapped in between resolution and open is rejected
+/// instead of granting access to another file. Other platforms expose no
+/// comparable file identity through `std`, so only the canonical-path
+/// containment check applies there (documented residual limitation, ADR-032).
+fn verify_open_file(file: &File, resolved: &Path) -> Result<(), CapabilityError> {
+    let opened = file.metadata().map_err(|error| {
+        CapabilityError::new(
+            "CAPABILITY_RESOURCE",
+            format!("cannot stat opened file: {error}"),
+        )
+    })?;
+    let named = std::fs::metadata(resolved).map_err(|error| {
+        CapabilityError::new(
+            "CAPABILITY_RESOURCE",
+            format!("cannot stat resolved path: {error}"),
+        )
+    })?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if (opened.dev(), opened.ino()) != (named.dev(), named.ino()) {
+            return Err(CapabilityError::new(
+                "CAPABILITY_SCOPE",
+                "resource changed between resolution and open",
+            ));
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = (opened, named);
+    Ok(())
+}
+
 fn append_audit(path: &Path, event: &AuditEvent) -> Result<(), BrokerConfigError> {
     if let Some(parent) = path.parent() {
         create_dir_all(parent).map_err(|error| BrokerConfigError::Audit(error.to_string()))?;
@@ -671,6 +746,77 @@ mod tests {
         assert_eq!(host.now(), Some(42));
         assert!(host.is_revoked("rev-bad"));
         drop(host);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinks_cannot_escape_the_host_root() {
+        use std::os::unix::fs::symlink;
+
+        let dir = std::env::temp_dir().join(format!(
+            "lbm-broker-link-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let root = dir.join("root");
+        let outside = dir.join("outside");
+        create_dir_all(root.join("out")).unwrap();
+        create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("secret.txt"), b"top secret").unwrap();
+        std::fs::write(root.join("out/data.txt"), b"inside data").unwrap();
+        // An escaping file symlink, an escaping directory symlink and a
+        // symlink that stays inside the root.
+        symlink(outside.join("secret.txt"), root.join("secret.txt")).unwrap();
+        symlink(&outside, root.join("out/escape")).unwrap();
+        symlink("out/data.txt", root.join("alias.txt")).unwrap();
+
+        let mut host = host(&root);
+        let read = host.invoke(request("FILE_READ", "secret.txt", b""));
+        assert!(read.is_err(), "read through an escaping symlink must fail");
+        assert_eq!(host.audit_events()[0].code, "CAPABILITY_SCOPE");
+
+        let write = host.invoke(request("FILE_WRITE", "out/escape/pwn.txt", b"x"));
+        assert!(
+            write.is_err(),
+            "write through an escaping symlink must fail"
+        );
+        assert!(!outside.join("pwn.txt").exists());
+        assert_eq!(host.writes(), 0);
+        assert_eq!(host.audit_events()[1].code, "CAPABILITY_SCOPE");
+
+        let inside = host
+            .invoke(request("FILE_READ", "alias.txt", b""))
+            .expect("symlink that stays inside the root is resolved");
+        assert_eq!(inside.into_bytes(), b"inside data");
+
+        drop(host);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn verify_open_file_rejects_a_different_file_identity() {
+        let dir = std::env::temp_dir().join(format!(
+            "lbm-broker-identity-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        create_dir_all(&dir).unwrap();
+        let first = dir.join("first.txt");
+        let second = dir.join("second.txt");
+        std::fs::write(&first, b"first").unwrap();
+        std::fs::write(&second, b"second").unwrap();
+        let handle = File::open(&first).unwrap();
+        verify_open_file(&handle, &first).expect("the same file passes");
+        #[cfg(unix)]
+        {
+            let error = verify_open_file(&handle, &second)
+                .expect_err("a handle to another file must not verify");
+            assert_eq!(error.code, "CAPABILITY_SCOPE");
+        }
+        #[cfg(not(unix))]
+        let _ = &second;
+        drop(handle);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

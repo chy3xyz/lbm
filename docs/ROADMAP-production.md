@@ -1,6 +1,6 @@
 # LBM production readiness roadmap
 
-Status: living plan · Snapshot: 2026-12-22
+Status: living plan · Snapshot: 2026-12-24
 
 This document turns the "MVP → production" gap analysis into an ordered,
 verifiable work plan. The MVP is a single-process reference implementation with
@@ -21,12 +21,12 @@ Effort figures are rough engineer-days (one engineer familiar with the code).
 | Area | State at snapshot |
 |------|-------------------|
 | Acceptance criteria | 26 rows in `LBM-0.1.md` §6: 23 MVP rows plus lifecycle (24, ADR-008), registry durability (25, ADR-009) and deterministic deadlines (26, ADR-010); security gate recorded in ADR-011 |
-| Tests | 408 passing, 0 failed (`cargo test --workspace`), green on stable and on MSRV Rust 1.85.0 |
+| Tests | 418 passing, 0 failed (`cargo test --workspace`), green on stable and on MSRV Rust 1.85.0 |
 | Quality gate | `./scripts/check.sh`: fmt, `clippy -D warnings`, workspace tests, 20k deterministic fuzz inputs; CI also runs rustdoc (`docs`) and benchmark regression (`bench`) jobs |
 | Pinned fixtures | 5 fixtures unchanged; pinned hashes in README |
 | Dependencies | `sha2` 0.10 (+ 0.11.0 pinned in `Cargo.lock` for the `ed25519-dalek` 3 chain), `serde`/`serde_json`, `thiserror`, `hex`, `ed25519-dalek` 3.0.0 (`curve25519-dalek` 5.1.0); no `unsafe` anywhere; `cargo audit` and `cargo deny check` clean |
 | CI | `check` matrix Linux/macOS/Windows × {stable, 1.85.0}; `docs` (`RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`); `bench` (`scripts/bench.sh 10.0`); `fuzz` (100k campaign); `fuzz-targets` (cargo-fuzz, 5 targets); `security` (cargo-audit, cargo-deny, SBOM); tag-driven `release` workflow (keyless Sigstore signatures + provenance attestations, SBOM attached) |
-| Governance | `docs/SEMVER.md`, `CHANGELOG.md`, `#![deny(missing_docs)]` on every library crate, `tests/suite/tests/governance.rs` (ADR-019); signed policy bundles + operations runbooks (ADR-021); Stage 0 gate tooling (`docs/security/SECURITY-REVIEW-CHECKLIST.md`, `docs/security/FUZZ-CAMPAIGN.md`, `scripts/fuzz-campaign.sh`) prepared but neither gate run; `lbm-release-gate` aggregates all Stage 0–3 evidence into one `lbm-release-gate/1` pilot/production go/no-go decision (`docs/security/RELEASE-GATE.md`), pilot currently `ready`, production `blocked`; `lbm-flywheel` closes the local Stage 4 loop (rejected plans → fuzz seeds + `docs/TRANSPARENCY.md`); `lbm-install-check` exercises exit criterion 6 offline on one platform (stage → unpack → smoke-test the release binary, `docs/guide/INSTALL-VERIFICATION.md`), multi-platform half runs in the release workflow; `lbm-delegation` delivers the P2-4 host-side delegation protocol (ADR-029, `docs/guide/DELEGATION.md`); `lbm-shadow`, `lbm-soak` and `lbm-live-trust` supply the Stage 1/2/3 production evidence artifacts whose gate checks promote only at threshold (ADR-031), with `scripts/soak.sh`, `scripts/live-release-trust.sh`, a ready-to-send external-review package and a pilot rollout playbook |
+| Governance | `docs/SEMVER.md`, `CHANGELOG.md`, `#![deny(missing_docs)]` on every library crate, `tests/suite/tests/governance.rs` (ADR-019); signed policy bundles + operations runbooks (ADR-021); Stage 0 gate tooling (`docs/security/SECURITY-REVIEW-CHECKLIST.md`, `docs/security/FUZZ-CAMPAIGN.md`, `scripts/fuzz-campaign.sh`) prepared but neither gate run; `lbm-release-gate` aggregates all Stage 0–3 evidence into one `lbm-release-gate/1` pilot/production go/no-go decision (`docs/security/RELEASE-GATE.md`), pilot currently `ready`, production `blocked`; `lbm-flywheel` closes the local Stage 4 loop (rejected plans → fuzz seeds + `docs/TRANSPARENCY.md`); `lbm-install-check` exercises exit criterion 6 offline on one platform (stage → unpack → smoke-test the release binary, `docs/guide/INSTALL-VERIFICATION.md`), multi-platform half runs in the release workflow; `lbm-delegation` delivers the P2-4 host-side delegation protocol (ADR-029, `docs/guide/DELEGATION.md`); `lbm-shadow`, `lbm-soak` and `lbm-live-trust` supply the Stage 1/2/3 production evidence artifacts whose gate checks promote only at threshold (ADR-031), with `scripts/soak.sh`, `scripts/live-release-trust.sh`, a ready-to-send external-review package and a pilot rollout playbook; the ADR-032 hardening batch makes both Stage 0 waivers evidence-promotable, validates type annotations, hardens broker path handling and adds Windows soak RSS |
 
 ## P0 — required before handling real permissions or data
 
@@ -82,6 +82,23 @@ producer or gate reader yet. The external-review package
 (`docs/operations/PILOT-ROLLOUT.md`) are ready for human/organizational
 execution; ADR-020 and ADR-023 remain waivers until real evidence exists.
 
+### 0.1.1 trust-hardening batch (ADR-032)
+
+Closes the code-level gaps found in the post-ADR-031 review without changing
+any 0.1 format: `stage0-72h-fuzz` and `stage0-external-review` are now
+evidence-backed optional checks (absent report keeps the ADR-020/ADR-023
+`Waived` status; `tests/fuzz-campaign/report.json` and
+`tests/security-review/report.json` promote them only from recomputed,
+complete fields; malformed reports fail closed even in pilot); the verifier
+enforces type-annotation shape and semantic-tag consistency
+(`INVALID_SEMANTIC_ANNOTATION`, `SEMANTIC_TAG_CONFLICT`, `TYPE-0.1` §1.1);
+`lbm-capability-broker` opens or creates first and verifies the handle against
+the canonical path under the root (Unix `(dev, ino)`) with handle-capped
+reads; `lbm-soak` samples RSS on Windows via PowerShell `WorkingSet64`; the
+local gate mirrors the MSRV 1.85.0 clippy job. The committed gate snapshot is
+unchanged (`pilot ready`, `production blocked`); no Stage 0/3 evidence report
+is committed by this batch.
+
 ### 0.2 capability values — exploratory prototype (non-normative)
 
 `lbm-capval` prototypes in-module and cross-module capability values (ADR-030,
@@ -120,7 +137,7 @@ recorded in the repository:
 3. Fuzz campaign with coverage guidance runs for at least 72 hours clean;
    `cargo audit`/`cargo deny` are clean; SBOM is published with the release.
 
-## Production status at snapshot (2026-12-22)
+## Production status at snapshot (2026-12-24)
 
 | Criterion | Status |
 |-----------|--------|

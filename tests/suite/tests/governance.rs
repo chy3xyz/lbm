@@ -1384,11 +1384,11 @@ fn production_evidence_tooling_is_recorded() {
     }
     let changelog = read("CHANGELOG.md");
     assert!(changelog.contains("Production-validation evidence tooling (ADR-031)"));
-    assert!(changelog.contains("408 total"));
+    assert!(changelog.contains("418 total"));
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("ADR-031"));
     assert!(roadmap.contains("Production validation evidence tooling (ADR-031)"));
-    assert!(roadmap.contains("408 passing"));
+    assert!(roadmap.contains("418 passing"));
     let gate_doc = read("docs/security/RELEASE-GATE.md");
     for needle in [
         "Optional evidence promotion",
@@ -1428,4 +1428,105 @@ fn production_evidence_tooling_is_recorded() {
     ] {
         assert!(ci.contains(needle), "ci.yml must cover {needle:?}");
     }
+}
+
+#[test]
+fn trust_hardening_batch_is_recorded() {
+    let root = repo_root();
+    let read = |path: &str| {
+        fs::read_to_string(root.join(path))
+            .unwrap_or_else(|error| panic!("cannot read {path}: {error}"))
+    };
+
+    let adr = read("docs/decisions/ADR-032-trust-hardening-batch.md");
+    for needle in [
+        "Status: accepted",
+        "lbm-fuzz-campaign/1",
+        "lbm-security-review/1",
+        "tests/fuzz-campaign/report.json",
+        "tests/security-review/report.json",
+        "INVALID_SEMANTIC_ANNOTATION",
+        "SEMANTIC_TAG_CONFLICT",
+        "WorkingSet64",
+        "open-then-verify",
+    ] {
+        assert!(adr.contains(needle), "ADR-032 must cover {needle:?}");
+    }
+
+    let gate_doc = read("docs/security/RELEASE-GATE.md");
+    for needle in [
+        "tests/fuzz-campaign/report.json",
+        "tests/security-review/report.json",
+        "lbm-fuzz-campaign/1",
+        "lbm-security-review/1",
+        "Security review report",
+        "Fuzz campaign report",
+    ] {
+        assert!(
+            gate_doc.contains(needle),
+            "RELEASE-GATE.md must cover {needle:?}"
+        );
+    }
+
+    let diagnostics = read("docs/specification/DIAGNOSTICS-0.1.md");
+    assert!(diagnostics.contains("| INVALID_SEMANTIC_ANNOTATION |"));
+    assert!(diagnostics.contains("| SEMANTIC_TAG_CONFLICT |"));
+    let types = read("docs/specification/TYPE-0.1.md");
+    assert!(types.contains("### 1.1 Annotation shape rules"));
+    let soak_doc = read("docs/guide/SOAK.md");
+    assert!(soak_doc.contains("WorkingSet64"));
+
+    // Broker: the check-then-open helpers are replaced by open-then-verify.
+    let broker = read("crates/lbm-capability-broker/src/lib.rs");
+    for needle in [
+        "fn open_existing_verified",
+        "fn create_new_verified",
+        "fn verify_open_file",
+    ] {
+        assert!(broker.contains(needle), "broker must define {needle:?}");
+    }
+    assert!(!broker.contains("fn resolve_existing"));
+    assert!(!broker.contains("fn resolve_new"));
+
+    // Soak: Windows RSS sampling exists through the shared parser.
+    let soak_src = read("crates/lbm-soak/src/lib.rs");
+    assert!(soak_src.contains("fn windows_rss_bytes"));
+    assert!(soak_src.contains("WorkingSet64"));
+
+    // Release gate: Stage 0 evidence readers and thresholds exist.
+    let gate_src = read("crates/lbm-release-gate/src/lib.rs");
+    for needle in [
+        "FUZZ_CAMPAIGN_REPORT_SCHEMA",
+        "FUZZ_CAMPAIGN_MIN_SECONDS: u64 = 259_200",
+        "SECURITY_REVIEW_REPORT_SCHEMA",
+        "fn evaluate_fuzz_campaign",
+        "fn evaluate_security_review",
+        "CheckStatus::Waived",
+    ] {
+        assert!(
+            gate_src.contains(needle),
+            "release gate must define {needle:?}"
+        );
+    }
+
+    // Local gate mirrors the MSRV clippy job when the toolchain is installed.
+    let check = read("scripts/check.sh");
+    assert!(check.contains("cargo +1.85.0 clippy"));
+
+    // No Stage 0 report is committed by this batch; the committed gate
+    // snapshot still records the two waivers.
+    assert!(!root.join("tests/fuzz-campaign/report.json").exists());
+    assert!(!root.join("tests/security-review/report.json").exists());
+    let snapshot = read("tests/release-gate/report.json");
+    assert!(snapshot.contains("\"status\": \"waived\""));
+
+    let readme = read("README.md");
+    assert!(readme.contains("ADR-032"));
+    assert!(readme.contains("418 tests"));
+    let changelog = read("CHANGELOG.md");
+    assert!(changelog.contains("0.1.1 trust-hardening batch (ADR-032)"));
+    assert!(changelog.contains("418 total"));
+    let roadmap = read("docs/ROADMAP-production.md");
+    assert!(roadmap.contains("0.1.1 trust-hardening batch (ADR-032)"));
+    assert!(roadmap.contains("418 passing"));
 }

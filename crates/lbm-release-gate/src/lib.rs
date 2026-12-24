@@ -38,16 +38,22 @@
 //!     the number of archive artifacts, `checksums_verified`, `sbom_present`,
 //!     `all_verified` and `gate_eligible` true, and no failures.
 //!
-//!   For every optional check: an absent report leaves the check `Open` with
-//!   evidence `-`; a present report that cannot be read, is not valid JSON,
+//!   For every optional check: an absent report leaves the check in the
+//!   state declared by its spec — `Open` with evidence `-` for the optional
+//!   evidence checks below, or `Waived` when an ADR waives the item — and a
+//!   present report that cannot be read, is not valid JSON,
 //!   has the wrong schema or mode, or misses a required field or has a field
 //!   of the wrong type is a `Fail` (fail closed on tampered evidence, even in
 //!   pilot mode); a well-formed report that is below threshold or records
 //!   failed verification is `Open` with the report path as evidence; only a
 //!   report satisfying every condition is promoted to `Pass`.
 //! * **Waivers** (ADR-020 external review, ADR-023 72-hour fuzz) are accepted
-//!   for a *pilot* decision only and are recorded as `Waived` checks. They
-//!   block a *production* decision.
+//!   for a *pilot* decision only and are recorded as `Waived` checks they
+//!   describe. They block a *production* decision. Each waived check is still
+//!   evidence-backed: a well-formed `tests/security-review/report.json`
+//!   (schema `lbm-security-review/1`) or `tests/fuzz-campaign/report.json`
+//!   (schema `lbm-fuzz-campaign/1`) promotes it to `Pass` without a code
+//!   change, and a malformed report there is a `Fail`.
 //! * **Open items** (any optional evidence check not yet promoted, plus
 //!   shadow/canary/GA rollout which has no local evidence producer) are
 //!   recorded as `Open` checks. They never block a pilot decision but must be
@@ -94,9 +100,47 @@ pub const LIVE_TRUST_REPORT_SCHEMA: &str = "lbm-live-release-trust/1";
 /// `stage3-live-release-trust`.
 pub const LIVE_TRUST_MIN_ARCHIVES: u64 = 3;
 
+/// Schema identifier of the optional fuzz-campaign report that can promote
+/// the waived `stage0-72h-fuzz` check to `Pass`.
+pub const FUZZ_CAMPAIGN_REPORT_SCHEMA: &str = "lbm-fuzz-campaign/1";
+
+/// Minimum duration per required fuzz target (72 hours).
+pub const FUZZ_CAMPAIGN_MIN_SECONDS: u64 = 259_200;
+
+/// Tolerance in seconds accepted between `requested_seconds` and
+/// `actual_seconds` of a fuzz target.
+pub const FUZZ_CAMPAIGN_DURATION_TOLERANCE_SECONDS: u64 = 60;
+
+/// cargo-fuzz targets that a complete campaign report must cover.
+pub const FUZZ_CAMPAIGN_REQUIRED_TARGETS: [&str; 5] =
+    ["parser", "verifier", "runtime", "capsule", "registry"];
+
+/// Schema identifier of the optional independent security-review report that
+/// can promote the waived `stage0-external-review` check to `Pass`.
+pub const SECURITY_REVIEW_REPORT_SCHEMA: &str = "lbm-security-review/1";
+
+/// TCB crates that a security-review report must declare in scope
+/// (`docs/decisions/ADR-020-external-review-waiver.md`).
+pub const SECURITY_REVIEW_REQUIRED_SCOPE: [&str; 12] = [
+    "lbm-parser",
+    "lbm-binary",
+    "lbm-canonical",
+    "lbm-verifier",
+    "lbm-ir",
+    "lbm-types",
+    "lbm-interpreter",
+    "lbm-runtime",
+    "lbm-capability",
+    "lbm-scp",
+    "lbm-evidence",
+    "lbm-registry",
+];
+
 const SHADOW_REPORT_PATH: &str = "tests/shadow/report.json";
 const SOAK_REPORT_PATH: &str = "tests/soak/report.json";
 const LIVE_TRUST_REPORT_PATH: &str = "tests/live-release-trust/report.json";
+const FUZZ_CAMPAIGN_REPORT_PATH: &str = "tests/fuzz-campaign/report.json";
+const SECURITY_REVIEW_REPORT_PATH: &str = "tests/security-review/report.json";
 
 /// Decision mode. Waivers are only acceptable in `Pilot`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -503,6 +547,8 @@ struct OptionalCheckSpec {
     path: &'static str,
     reference: &'static str,
     absent_detail: &'static str,
+    absent_status: CheckStatus,
+    absent_reference: &'static str,
 }
 
 /// State of an optional evidence file on disk.
@@ -591,13 +637,6 @@ fn require_strings<'a>(value: &'a serde_json::Value, field: &str) -> Result<Vec<
 
 fn release_tag_is_valid(tag: &str) -> bool {
     tag.starts_with('v') && tag.len() > 1
-}
-
-fn commit_is_full_lower_hex(commit: &str) -> bool {
-    commit.len() == 40
-        && commit
-            .bytes()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 struct ShadowFields<'a> {
@@ -929,6 +968,269 @@ fn evaluate_live_trust(value: &serde_json::Value) -> EvidenceEvaluation {
     }
 }
 
+fn is_lower_hex(value: &str, len: usize) -> bool {
+    value.len() == len
+        && value
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn commit_is_full_lower_hex(commit: &str) -> bool {
+    is_lower_hex(commit, 40)
+}
+
+fn is_iso_date(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() == 10
+        && bytes[0..4].iter().all(u8::is_ascii_digit)
+        && bytes[4] == b'-'
+        && bytes[5..7].iter().all(u8::is_ascii_digit)
+        && bytes[7] == b'-'
+        && bytes[8..10].iter().all(u8::is_ascii_digit)
+}
+
+struct FuzzTarget<'a> {
+    name: &'a str,
+    requested_seconds: u64,
+    actual_seconds: u64,
+    status: &'a str,
+    exit_code: i64,
+    artifact_count: u64,
+    clean: bool,
+    crashes: u64,
+}
+
+struct FuzzCampaignFields<'a> {
+    schema: &'a str,
+    git_commit: &'a str,
+    rustc: &'a str,
+    targets: Vec<FuzzTarget<'a>>,
+}
+
+fn parse_fuzz_campaign(value: &serde_json::Value) -> Result<FuzzCampaignFields<'_>, String> {
+    require_object(value, "fuzz campaign report root")?;
+    let toolchain = value
+        .get("toolchain")
+        .ok_or_else(|| "field `toolchain` is missing".to_string())?;
+    if !toolchain.is_object() {
+        return Err("field `toolchain` is not a JSON object".to_string());
+    }
+    let items = require_array(value, "targets")?;
+    let mut targets = Vec::with_capacity(items.len());
+    for (index, item) in items.iter().enumerate() {
+        if !item.is_object() {
+            return Err(format!("targets[{index}] is not a JSON object"));
+        }
+        let context = |reason: String| format!("targets[{index}]: {reason}");
+        let stats = item
+            .get("stats")
+            .ok_or_else(|| context("field `stats` is missing".to_string()))?;
+        if !stats.is_object() {
+            return Err(context("field `stats` is not a JSON object".to_string()));
+        }
+        targets.push(FuzzTarget {
+            name: require_str(item, "target").map_err(context)?,
+            requested_seconds: require_u64(item, "requested_seconds").map_err(context)?,
+            actual_seconds: require_u64(item, "actual_seconds").map_err(context)?,
+            status: require_str(item, "status").map_err(context)?,
+            exit_code: require_i64(item, "exit_code").map_err(context)?,
+            artifact_count: require_u64(item, "artifact_count").map_err(context)?,
+            clean: require_bool(item, "clean").map_err(context)?,
+            crashes: require_u64(stats, "number_of_crashes").map_err(context)?,
+        });
+    }
+    Ok(FuzzCampaignFields {
+        schema: require_str(value, "schema")?,
+        git_commit: require_str(value, "git_commit")?,
+        rustc: require_str(toolchain, "rustc")?,
+        targets,
+    })
+}
+
+fn fuzz_target_is_clean(target: &FuzzTarget<'_>) -> bool {
+    target.status == "pass"
+        && target.exit_code == 0
+        && target.clean
+        && target.artifact_count == 0
+        && target.crashes == 0
+        && target.requested_seconds >= FUZZ_CAMPAIGN_MIN_SECONDS
+        && target
+            .actual_seconds
+            .saturating_add(FUZZ_CAMPAIGN_DURATION_TOLERANCE_SECONDS)
+            >= FUZZ_CAMPAIGN_MIN_SECONDS
+}
+
+fn evaluate_fuzz_campaign(value: &serde_json::Value) -> EvidenceEvaluation {
+    let report = match parse_fuzz_campaign(value) {
+        Ok(report) => report,
+        Err(reason) => return EvidenceEvaluation::Malformed(reason),
+    };
+    if report.schema != FUZZ_CAMPAIGN_REPORT_SCHEMA {
+        return EvidenceEvaluation::Malformed(format!(
+            "unexpected schema `{}` (expected `{FUZZ_CAMPAIGN_REPORT_SCHEMA}`)",
+            report.schema
+        ));
+    }
+    let missing: Vec<&str> = FUZZ_CAMPAIGN_REQUIRED_TARGETS
+        .iter()
+        .copied()
+        .filter(|required| !report.targets.iter().any(|target| target.name == *required))
+        .collect();
+    let present = FUZZ_CAMPAIGN_REQUIRED_TARGETS.len() - missing.len();
+    let total = report.targets.len();
+    let clean = report
+        .targets
+        .iter()
+        .filter(|target| fuzz_target_is_clean(target))
+        .count();
+    let min_requested = report
+        .targets
+        .iter()
+        .map(|target| target.requested_seconds)
+        .min()
+        .unwrap_or(0);
+    let min_actual = report
+        .targets
+        .iter()
+        .map(|target| target.actual_seconds)
+        .min()
+        .unwrap_or(0);
+    let crashes: u64 = report.targets.iter().map(|target| target.crashes).sum();
+    let artifacts: u64 = report
+        .targets
+        .iter()
+        .map(|target| target.artifact_count)
+        .sum();
+    let commit_ok = commit_is_full_lower_hex(report.git_commit);
+    let rustc_ok = !report.rustc.trim().is_empty();
+    let meets =
+        !report.targets.is_empty() && missing.is_empty() && clean == total && commit_ok && rustc_ok;
+    if meets {
+        EvidenceEvaluation::Satisfied(format!(
+            "evidence present: targets_clean={clean}/{total}; required_targets_present={present}/{}; \
+             min requested_seconds={min_requested} (required >= {FUZZ_CAMPAIGN_MIN_SECONDS}); \
+             min actual_seconds={min_actual} (tolerance {FUZZ_CAMPAIGN_DURATION_TOLERANCE_SECONDS}s); \
+             crashes=0; artifacts=0; commit={commit}; rustc={rustc}",
+            FUZZ_CAMPAIGN_REQUIRED_TARGETS.len(),
+            commit = report.git_commit,
+            rustc = report.rustc,
+        ))
+    } else {
+        EvidenceEvaluation::BelowThreshold(format!(
+            "evidence present: targets_clean={clean}/{total} of required targets {present}/{}; \
+             missing_targets=[{missing}]; min requested_seconds={min_requested} of required \
+             {FUZZ_CAMPAIGN_MIN_SECONDS}; min actual_seconds={min_actual} (tolerance \
+             {FUZZ_CAMPAIGN_DURATION_TOLERANCE_SECONDS}s); crashes={crashes}; artifacts={artifacts}; \
+             commit={commit}; commit_ok={commit_ok}; rustc={rustc}; rustc_present={rustc_ok}",
+            FUZZ_CAMPAIGN_REQUIRED_TARGETS.len(),
+            missing = missing.join(","),
+            commit = report.git_commit,
+            rustc = report.rustc,
+        ))
+    }
+}
+
+struct SecurityReviewFields<'a> {
+    schema: &'a str,
+    reviewer: &'a str,
+    independent: bool,
+    commit: &'a str,
+    completed_at: &'a str,
+    scope: Vec<&'a str>,
+    report_sha256: &'a str,
+    findings_total: u64,
+    findings_fixed: u64,
+    findings_open: u64,
+    all_findings_resolved: bool,
+}
+
+fn parse_security_review(value: &serde_json::Value) -> Result<SecurityReviewFields<'_>, String> {
+    require_object(value, "security review report root")?;
+    Ok(SecurityReviewFields {
+        schema: require_str(value, "schema")?,
+        reviewer: require_str(value, "reviewer")?,
+        independent: require_bool(value, "independent")?,
+        commit: require_str(value, "commit")?,
+        completed_at: require_str(value, "completed_at")?,
+        scope: require_strings(value, "scope")?,
+        report_sha256: require_str(value, "report_sha256")?,
+        findings_total: require_u64(value, "findings_total")?,
+        findings_fixed: require_u64(value, "findings_fixed")?,
+        findings_open: require_u64(value, "findings_open")?,
+        all_findings_resolved: require_bool(value, "all_findings_resolved")?,
+    })
+}
+
+fn evaluate_security_review(value: &serde_json::Value) -> EvidenceEvaluation {
+    let review = match parse_security_review(value) {
+        Ok(review) => review,
+        Err(reason) => return EvidenceEvaluation::Malformed(reason),
+    };
+    if review.schema != SECURITY_REVIEW_REPORT_SCHEMA {
+        return EvidenceEvaluation::Malformed(format!(
+            "unexpected schema `{}` (expected `{SECURITY_REVIEW_REPORT_SCHEMA}`)",
+            review.schema
+        ));
+    }
+    let missing: Vec<&str> = SECURITY_REVIEW_REQUIRED_SCOPE
+        .iter()
+        .copied()
+        .filter(|required| !review.scope.iter().any(|item| item == required))
+        .collect();
+    let present = SECURITY_REVIEW_REQUIRED_SCOPE.len() - missing.len();
+    let reviewer_ok = !review.reviewer.trim().is_empty();
+    let commit_ok = commit_is_full_lower_hex(review.commit);
+    let completed_at_ok = is_iso_date(review.completed_at);
+    let report_sha256_ok = is_lower_hex(review.report_sha256, 64);
+    let findings_consistent = review
+        .findings_fixed
+        .checked_add(review.findings_open)
+        .is_some_and(|sum| sum == review.findings_total);
+    let findings_resolved =
+        review.findings_open == 0 && review.all_findings_resolved && findings_consistent;
+    let meets = reviewer_ok
+        && review.independent
+        && commit_ok
+        && completed_at_ok
+        && report_sha256_ok
+        && missing.is_empty()
+        && findings_resolved;
+    if meets {
+        EvidenceEvaluation::Satisfied(format!(
+            "evidence present: reviewer={reviewer}; independent=true; completed_at={completed_at}; \
+             commit={commit}; scope={present}/{}; findings_total={total}; findings_fixed={fixed}; \
+             findings_open=0; all_findings_resolved=true; report_sha256={sha}",
+            SECURITY_REVIEW_REQUIRED_SCOPE.len(),
+            reviewer = review.reviewer,
+            completed_at = review.completed_at,
+            commit = review.commit,
+            total = review.findings_total,
+            fixed = review.findings_fixed,
+            sha = review.report_sha256,
+        ))
+    } else {
+        EvidenceEvaluation::BelowThreshold(format!(
+            "evidence present: reviewer={reviewer}; reviewer_present={reviewer_ok}; \
+             independent={independent}; completed_at={completed_at}; \
+             completed_at_ok={completed_at_ok}; commit={commit}; commit_ok={commit_ok}; \
+             scope={present}/{}; missing_scope=[{missing}]; findings_total={total}; \
+             findings_fixed={fixed}; findings_open={open}; \
+             all_findings_resolved={all_resolved}; findings_consistent={findings_consistent}; \
+             report_sha256_ok={report_sha256_ok}",
+            SECURITY_REVIEW_REQUIRED_SCOPE.len(),
+            reviewer = review.reviewer,
+            independent = review.independent,
+            completed_at = review.completed_at,
+            commit = review.commit,
+            missing = missing.join(","),
+            total = review.findings_total,
+            fixed = review.findings_fixed,
+            open = review.findings_open,
+            all_resolved = review.all_findings_resolved,
+        ))
+    }
+}
+
 fn optional_result_check(
     spec: &OptionalCheckSpec,
     status: CheckStatus,
@@ -960,10 +1262,10 @@ fn optional_evidence_check(
                 id: spec.id.to_string(),
                 stage: spec.stage.to_string(),
                 title: spec.title.to_string(),
-                status: CheckStatus::Open,
+                status: spec.absent_status,
                 evidence: "-".to_string(),
                 detail: spec.absent_detail.to_string(),
-                reference: Some(spec.reference.to_string()),
+                reference: Some(spec.absent_reference.to_string()),
             };
         }
         OptionalEvidence::Malformed(reason) => {
@@ -997,6 +1299,8 @@ const SHADOW_CHECK: OptionalCheckSpec = OptionalCheckSpec {
     path: SHADOW_REPORT_PATH,
     reference: "docs/guide/production-validation.md#stage-1",
     absent_detail: "Corpus is deterministic synthetic cases, not captured traffic.",
+    absent_status: CheckStatus::Open,
+    absent_reference: "docs/guide/production-validation.md#stage-1",
 };
 
 const SOAK_CHECK: OptionalCheckSpec = OptionalCheckSpec {
@@ -1006,6 +1310,8 @@ const SOAK_CHECK: OptionalCheckSpec = OptionalCheckSpec {
     path: SOAK_REPORT_PATH,
     reference: "docs/guide/production-validation.md#stage-2",
     absent_detail: "Fault injection is scripted; sustained soak not performed.",
+    absent_status: CheckStatus::Open,
+    absent_reference: "docs/guide/production-validation.md#stage-2",
 };
 
 const LIVE_TRUST_CHECK: OptionalCheckSpec = OptionalCheckSpec {
@@ -1015,26 +1321,36 @@ const LIVE_TRUST_CHECK: OptionalCheckSpec = OptionalCheckSpec {
     path: LIVE_TRUST_REPORT_PATH,
     reference: "docs/RELEASE.md",
     absent_detail: "Offline integrity proof does not verify certificate chains or OIDC identity.",
+    absent_status: CheckStatus::Open,
+    absent_reference: "docs/RELEASE.md",
+};
+
+const EXTERNAL_REVIEW_CHECK: OptionalCheckSpec = OptionalCheckSpec {
+    id: "stage0-external-review",
+    stage: "stage0",
+    title: "Independent security review of TCB crates",
+    path: SECURITY_REVIEW_REPORT_PATH,
+    reference: "docs/security/RELEASE-GATE.md#security-review-report",
+    absent_detail: "No third-party review performed; pilot-only risk acceptance.",
+    absent_status: CheckStatus::Waived,
+    absent_reference: "ADR-020",
+};
+
+const FUZZ_CAMPAIGN_CHECK: OptionalCheckSpec = OptionalCheckSpec {
+    id: "stage0-72h-fuzz",
+    stage: "stage0",
+    title: "72-hour coverage-guided fuzz campaign clean",
+    path: FUZZ_CAMPAIGN_REPORT_PATH,
+    reference: "docs/security/RELEASE-GATE.md#fuzz-campaign-report",
+    absent_detail: "Campaign tooling prepared; required duration not run.",
+    absent_status: CheckStatus::Waived,
+    absent_reference: "ADR-023",
 };
 
 fn nonlocal_checks(root: &Path) -> Vec<GateCheck> {
     vec![
-        status_check(
-            "stage0-external-review",
-            "stage0",
-            "Independent security review of TCB crates",
-            CheckStatus::Waived,
-            "No third-party review performed; pilot-only risk acceptance.",
-            "ADR-020",
-        ),
-        status_check(
-            "stage0-72h-fuzz",
-            "stage0",
-            "72-hour coverage-guided fuzz campaign clean",
-            CheckStatus::Waived,
-            "Campaign tooling prepared; required duration not run.",
-            "ADR-023",
-        ),
+        optional_evidence_check(root, &EXTERNAL_REVIEW_CHECK, evaluate_security_review),
+        optional_evidence_check(root, &FUZZ_CAMPAIGN_CHECK, evaluate_fuzz_campaign),
         optional_evidence_check(root, &SHADOW_CHECK, evaluate_shadow),
         optional_evidence_check(root, &SOAK_CHECK, evaluate_soak),
         status_check(

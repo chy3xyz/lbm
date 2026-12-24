@@ -36,7 +36,12 @@ pub const HEADER_SIZE: usize = 64;
 pub const SECTION_ENTRY_SIZE: usize = 56;
 /// Size of a TLV record header (`tag u16 | flags u16 | length u32`).
 pub const TLV_HEADER_SIZE: usize = 8;
-/// TLV flag bit marking an unknown tag as critical (must reject if unknown).
+/// TLV flag bit reserved for marking an unknown tag as critical.
+///
+/// 0.1 is strict: the typed codec rejects every unknown tag whether or not
+/// this bit is set (`docs/specification/BINARY-0.1.md` §4 rule 5). The bit is
+/// decoded as part of the framing vocabulary so a future minor version can
+/// define optional-field skipping without ambiguity.
 pub const TLV_FLAG_CRITICAL: u16 = 0x0001;
 
 /// Reasons low-level framing failed to decode or encode.
@@ -370,7 +375,10 @@ impl Tlv {
         }
     }
 
-    /// True when the critical-unknown flag is set.
+    /// True when the critical flag bit is set.
+    ///
+    /// In 0.1 this bit is informational only: unknown tags are rejected
+    /// regardless of its value. See [`TLV_FLAG_CRITICAL`].
     pub fn is_critical(&self) -> bool {
         self.flags & TLV_FLAG_CRITICAL != 0
     }

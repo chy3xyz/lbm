@@ -621,3 +621,140 @@ fn combined_module_must_pass_all_constraints_again() {
     let codes = rejected(verify_with(&tight, &file_read_policy()));
     assert_has(&codes, DiagCode::StaticFuelExceeded);
 }
+
+// ---------------------------------------------------------------------------
+// Type annotation shape rules (TYPE-0.1 §1.1)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn well_formed_type_annotations_are_accepted() {
+    let mut module = example_module("arithmetic");
+    module.types.push(
+        TypeDefinition::new(TypeKind::U64)
+            .with_semantic_tag("Money.USD:v1-a")
+            .with_unit("cents")
+            .with_invariant("non_negative(v)")
+            .with_invariant("v <= max_supply"),
+    );
+    let verified =
+        verify_with(&module, &VerifyPolicy::default()).expect("annotated type is accepted");
+    assert!(verified.report().accepted());
+}
+
+#[test]
+fn semantic_tag_shape_is_enforced() {
+    let long = "a".repeat(65);
+    for bad in [
+        "",
+        "1Money",
+        "has space",
+        "bad/slash",
+        "émoji",
+        long.as_str(),
+    ] {
+        let mut module = example_module("arithmetic");
+        module
+            .types
+            .push(TypeDefinition::new(TypeKind::U64).with_semantic_tag(bad));
+        let codes = rejected(verify_with(&module, &VerifyPolicy::default()));
+        assert_has(&codes, DiagCode::InvalidSemanticAnnotation);
+    }
+
+    // 64 bytes is the inclusive limit.
+    let mut module = example_module("arithmetic");
+    module
+        .types
+        .push(TypeDefinition::new(TypeKind::U64).with_semantic_tag("a".repeat(64)));
+    let verified =
+        verify_with(&module, &VerifyPolicy::default()).expect("64-byte semantic tag is accepted");
+    assert!(verified.report().accepted());
+}
+
+#[test]
+fn unit_shape_is_enforced() {
+    let long = "u".repeat(33);
+    for bad in [
+        "",
+        "two words",
+        " lead",
+        "trail ",
+        "tab\t",
+        "bé",
+        long.as_str(),
+    ] {
+        let mut module = example_module("arithmetic");
+        module
+            .types
+            .push(TypeDefinition::new(TypeKind::U64).with_unit(bad));
+        let codes = rejected(verify_with(&module, &VerifyPolicy::default()));
+        assert_has(&codes, DiagCode::InvalidSemanticAnnotation);
+    }
+
+    // 32 bytes is the inclusive limit.
+    let mut module = example_module("arithmetic");
+    module
+        .types
+        .push(TypeDefinition::new(TypeKind::U64).with_unit("u".repeat(32)));
+    let verified =
+        verify_with(&module, &VerifyPolicy::default()).expect("32-byte unit is accepted");
+    assert!(verified.report().accepted());
+}
+
+#[test]
+fn invariant_shape_is_enforced() {
+    let long = "i".repeat(129);
+    for bad in [
+        "",
+        " leading",
+        "trailing ",
+        "has\ttab",
+        "line\nbreak",
+        "nön-ascii",
+        long.as_str(),
+    ] {
+        let mut module = example_module("arithmetic");
+        module
+            .types
+            .push(TypeDefinition::new(TypeKind::U64).with_invariant(bad));
+        let codes = rejected(verify_with(&module, &VerifyPolicy::default()));
+        assert_has(&codes, DiagCode::InvalidSemanticAnnotation);
+    }
+
+    // 128 bytes with inner spaces is accepted.
+    let mut module = example_module("arithmetic");
+    module
+        .types
+        .push(TypeDefinition::new(TypeKind::U64).with_invariant(format!(
+            "{} {}",
+            "x".repeat(63),
+            "y".repeat(64)
+        )));
+    let verified = verify_with(&module, &VerifyPolicy::default())
+        .expect("128-byte invariant with an inner space is accepted");
+    assert!(verified.report().accepted());
+}
+
+#[test]
+fn shared_semantic_tag_requires_identical_structural_kind() {
+    let mut module = example_module("arithmetic");
+    module
+        .types
+        .push(TypeDefinition::new(TypeKind::U64).with_semantic_tag("Money"));
+    module
+        .types
+        .push(TypeDefinition::new(TypeKind::Bytes { max_len: None }).with_semantic_tag("Money"));
+    let codes = rejected(verify_with(&module, &VerifyPolicy::default()));
+    assert_has(&codes, DiagCode::SemanticTagConflict);
+
+    // The same tag on two types with the same structural kind is allowed.
+    let mut module = example_module("arithmetic");
+    module
+        .types
+        .push(TypeDefinition::new(TypeKind::U64).with_semantic_tag("Money"));
+    module
+        .types
+        .push(TypeDefinition::new(TypeKind::U64).with_semantic_tag("Money"));
+    let verified = verify_with(&module, &VerifyPolicy::default())
+        .expect("same tag on identical kinds is accepted");
+    assert!(verified.report().accepted());
+}

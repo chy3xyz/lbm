@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use lbm_canonical::CanonicalModule;
 use lbm_capability::{grant_covers, is_supported_operation};
-use lbm_core::{ABI_VERSION, BlockId, DiagCode, Diagnostic, FunctionId, OpcodeId, ValueId};
+use lbm_core::{ABI_VERSION, BlockId, DiagCode, Diagnostic, FunctionId, OpcodeId, TypeId, ValueId};
 use lbm_effects::instruction_effect;
 use lbm_hash::{module_hash, schema_hash};
 use lbm_ir::{BasicBlock, Function, Immediate, Instruction, Module, Terminator};
@@ -108,7 +108,101 @@ pub(crate) fn type_checks(module: &CanonicalModule) -> Vec<Diagnostic> {
     for function in &ir.functions {
         check_function_types(ir, function, &mut diags);
     }
+    check_type_annotations(ir, &mut diags);
     diags
+}
+
+/// Maximum accepted length in bytes of a type's `semantic_tag`.
+const MAX_SEMANTIC_TAG_BYTES: usize = 64;
+/// Maximum accepted length in bytes of a type's `unit`.
+const MAX_UNIT_BYTES: usize = 32;
+/// Maximum accepted length in bytes of one invariant annotation.
+const MAX_INVARIANT_BYTES: usize = 128;
+
+/// A semantic tag is an identifier-like token: an ASCII letter followed by up
+/// to 63 ASCII letters, digits or `_ . : -`. 0.1 does not interpret the tag
+/// beyond this shape, but the bytes are part of the canonical type table and
+/// therefore of the module hash.
+fn valid_semantic_tag(tag: &str) -> bool {
+    let mut bytes = tag.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    tag.len() <= MAX_SEMANTIC_TAG_BYTES
+        && first.is_ascii_alphabetic()
+        && bytes
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b':' | b'-'))
+}
+
+/// A unit is 1–32 printable ASCII characters with no whitespace, e.g. `bytes`,
+/// `ms`, `KiB/s` or `%`.
+fn valid_unit(unit: &str) -> bool {
+    !unit.is_empty()
+        && unit.len() <= MAX_UNIT_BYTES
+        && unit.bytes().all(|byte| byte.is_ascii_graphic())
+}
+
+/// An invariant is 1–128 bytes of printable ASCII (spaces allowed inside, not
+/// at either end). 0.1 treats it as an opaque annotation; the verifier only
+/// enforces this shape, never the truth of the invariant.
+fn valid_invariant(invariant: &str) -> bool {
+    !invariant.is_empty()
+        && invariant.len() <= MAX_INVARIANT_BYTES
+        && invariant.trim() == invariant
+        && invariant
+            .bytes()
+            .all(|byte| byte == b' ' || byte.is_ascii_graphic())
+}
+
+/// Validate the shape of type annotations (`semantic_tag`, `unit`,
+/// `invariants`) and reject reuse of one semantic tag for structurally
+/// different types. The annotations remain descriptive: passing this check
+/// does not claim any invariant is true.
+fn check_type_annotations(ir: &Module, diags: &mut Vec<Diagnostic>) {
+    let mut tag_kinds: BTreeMap<&str, (&TypeKind, TypeId)> = BTreeMap::new();
+    for (id, definition) in ir.types.iter() {
+        if let Some(tag) = &definition.semantic_tag {
+            if !valid_semantic_tag(tag) {
+                diags.push(Diagnostic::new(
+                    DiagCode::InvalidSemanticAnnotation,
+                    format!(
+                        "type {id} semantic_tag must be an identifier-like token of at most {MAX_SEMANTIC_TAG_BYTES} bytes"
+                    ),
+                ));
+            } else if let Some((kind, first)) = tag_kinds.get(tag.as_str()) {
+                if *kind != &definition.kind {
+                    diags.push(Diagnostic::new(
+                        DiagCode::SemanticTagConflict,
+                        format!(
+                            "type {id} reuses semantic_tag `{tag}` of type {first} for a different structural type"
+                        ),
+                    ));
+                }
+            } else {
+                tag_kinds.insert(tag.as_str(), (&definition.kind, id));
+            }
+        }
+        if let Some(unit) = &definition.unit {
+            if !valid_unit(unit) {
+                diags.push(Diagnostic::new(
+                    DiagCode::InvalidSemanticAnnotation,
+                    format!(
+                        "type {id} unit must be 1-{MAX_UNIT_BYTES} printable ASCII characters without whitespace"
+                    ),
+                ));
+            }
+        }
+        for (index, invariant) in definition.invariants.iter().enumerate() {
+            if !valid_invariant(invariant) {
+                diags.push(Diagnostic::new(
+                    DiagCode::InvalidSemanticAnnotation,
+                    format!(
+                        "type {id} invariant #{index} must be 1-{MAX_INVARIANT_BYTES} printable ASCII bytes without leading or trailing whitespace"
+                    ),
+                ));
+            }
+        }
+    }
 }
 
 fn check_function_types(ir: &Module, function: &Function, diags: &mut Vec<Diagnostic>) {

@@ -54,6 +54,8 @@ Produced by the verifier's syntax, type and control-flow check families.
 | INVALID_IMMEDIATE | Immediate kind or value is invalid for the opcode. |
 | INVALID_TYPE_REFERENCE | A value, block argument, parameter or return references a missing type. |
 | INVALID_TYPE_DEFINITION | A type definition is malformed or nests aggregates beyond limits. |
+| INVALID_SEMANTIC_ANNOTATION | A `semantic_tag`, `unit` or invariant annotation is empty, oversized or contains characters outside the shape allowed for that field (`TYPE-0.1` §1.1). |
+| SEMANTIC_TAG_CONFLICT | One `semantic_tag` is attached to types with different structural `TypeKind`s. |
 | RETURN_TYPE_MISMATCH | `RETURN` values do not match the function signature returns. |
 | ENTRY_BLOCK_MISSING | `function.entry` names a block that does not exist. |
 | EMPTY_FUNCTION | A function declares no blocks. |

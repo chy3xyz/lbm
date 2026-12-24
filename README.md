@@ -4,7 +4,7 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Rust 1.85+](https://img.shields.io/badge/rustc-1.85%2B-orange.svg)](https://www.rust-lang.org/)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
-[![Tests](https://img.shields.io/badge/tests-408%20passing-success)](#testing)
+[![Tests](https://img.shields.io/badge/tests-418%20passing-success)](#testing)
 
 ![LBM 30-second demo: build, verify, run and prove an arithmetic module](docs/assets/demo.gif)
 
@@ -63,7 +63,7 @@ ship AI-produced programs inside a real trust boundary.
   for a tagged release; the release gate promotes a check only from valid
   evidence at threshold, and an external-review package plus pilot rollout
   playbook are ready (ADR-031).
-* 🧪 **Batteries included** — 408 tests, five cargo-fuzz targets, CI on
+* 🧪 **Batteries included** — 418 tests, five cargo-fuzz targets, CI on
   Linux/macOS/Windows × stable/1.85, audit/deny/SBOM gates.
 * ⚡ **Cheap to verify** — parse, verify and execute a module in single-digit
   µs; see the [honest performance vs productivity comparison](docs/guide/performance-productivity.md).
@@ -649,7 +649,7 @@ pure-Rust structural checks.
 
 ## Testing
 
-`cargo test --workspace` runs 408 tests: crate unit/integration tests (including
+`cargo test --workspace` runs 418 tests: crate unit/integration tests (including
 15 MCP protocol/round-trip tests) plus thirty-five integration suites in
 `tests/suite/tests/`:
 
@@ -781,6 +781,11 @@ production-ready. The production-evidence pipeline (`lbm-shadow`, `lbm-soak`,
 (ADR-031) are delivered; the committed shadow and soak reports are synthetic /
 short smoke runs below the gate thresholds and no live release-trust report
 exists, so `production` remains `blocked` and `stage3-rollout` remains `Open`.
+The 0.1.1 trust-hardening batch (ADR-032) makes the two Stage 0 waivers
+evidence-promotable from committed reports (`lbm-fuzz-campaign/1`,
+`lbm-security-review/1`), validates type-annotation shape in the verifier,
+hardens broker file access against symlink swaps and samples soak RSS on
+Windows.
 
 Versioning at a glance: crate version `0.1.0`, module format `0.1.0`, ABI `1`,
 specification revision `0.1.1` (the bounded-loop and call extensions are an

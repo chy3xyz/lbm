@@ -73,7 +73,7 @@ fn short_live_soak_is_honest_and_internally_consistent() {
     let problems = validate_report(&report);
     assert!(problems.is_empty(), "invariant violations: {problems:?}");
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         assert!(report.rss_available, "RSS sampling should work here");
         assert!(report.rss_start_bytes > 0);
@@ -88,7 +88,7 @@ fn short_live_soak_is_honest_and_internally_consistent() {
             report.rss_growth_bytes
         );
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         assert!(!report.rss_available);
         assert_eq!(report.rss_start_bytes, 0);

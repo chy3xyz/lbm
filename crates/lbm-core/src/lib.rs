@@ -428,6 +428,12 @@ pub enum DiagCode {
     InvalidTypeReference,
     /// A type definition is malformed or cyclic.
     InvalidTypeDefinition,
+    /// A semantic tag, unit or invariant annotation is empty, oversized or
+    /// contains characters outside the allowed set for that field.
+    InvalidSemanticAnnotation,
+    /// The same semantic tag is attached to types with different structural
+    /// shapes.
+    SemanticTagConflict,
     /// Returned value types do not match the function signature.
     ReturnTypeMismatch,
     /// The function's entry block does not exist.
@@ -521,6 +527,8 @@ impl DiagCode {
         Self::InvalidImmediate,
         Self::InvalidTypeReference,
         Self::InvalidTypeDefinition,
+        Self::InvalidSemanticAnnotation,
+        Self::SemanticTagConflict,
         Self::ReturnTypeMismatch,
         Self::EntryBlockMissing,
         Self::EmptyFunction,
@@ -583,6 +591,8 @@ impl DiagCode {
             Self::InvalidImmediate => "INVALID_IMMEDIATE",
             Self::InvalidTypeReference => "INVALID_TYPE_REFERENCE",
             Self::InvalidTypeDefinition => "INVALID_TYPE_DEFINITION",
+            Self::InvalidSemanticAnnotation => "INVALID_SEMANTIC_ANNOTATION",
+            Self::SemanticTagConflict => "SEMANTIC_TAG_CONFLICT",
             Self::ReturnTypeMismatch => "RETURN_TYPE_MISMATCH",
             Self::EntryBlockMissing => "ENTRY_BLOCK_MISSING",
             Self::EmptyFunction => "EMPTY_FUNCTION",

@@ -50,13 +50,13 @@ checkout:
 | `stage3-slo` | `tests/slo/report.json` | every enforced SLO passes |
 | `governance-evidence` | `tests/suite/tests/governance.rs` | all six campaign-record tests present |
 
-Non-local items are recorded but do not claim local proof. Three of them
+Non-local items are recorded but do not claim local proof. Five of them
 promote from optional committed evidence as described in the next section:
 
 | Check | Status | Reference |
 |-------|--------|-----------|
-| `stage0-external-review` | waived | [ADR-020](../decisions/ADR-020-external-review-waiver.md) |
-| `stage0-72h-fuzz` | waived | [ADR-023](../decisions/ADR-023-fuzz-campaign-gate-waiver.md) |
+| `stage0-external-review` | waived (promotes from `tests/security-review/report.json`) | [ADR-020](../decisions/ADR-020-external-review-waiver.md) |
+| `stage0-72h-fuzz` | waived (promotes from `tests/fuzz-campaign/report.json`) | [ADR-023](../decisions/ADR-023-fuzz-campaign-gate-waiver.md) |
 | `stage1-real-traffic` | open (promotes from `tests/shadow/report.json`) | [production-validation.md §Stage 1](../guide/production-validation.md#stage-1) |
 | `stage2-soak` | open (promotes from `tests/soak/report.json`) | [production-validation.md §Stage 2](../guide/production-validation.md#stage-2) |
 | `stage3-rollout` | open (no record producer yet) | [production-validation.md §Stage 3](../guide/production-validation.md#stage-3) |
@@ -64,33 +64,101 @@ promote from optional committed evidence as described in the next section:
 
 ## Optional evidence promotion
 
-Three checks read an optional committed artifact and promote from `Open` to
-`Pass` only when it is present, well formed and meets every threshold. Each
-rule recomputes the condition from raw fields, so editing a report to claim
-`gate_eligible: true` or `all_verified: true` without the underlying counts
-cannot pass.
+Five checks read an optional committed artifact and promote to `Pass` only
+when it is present, well formed and meets every threshold. Each rule
+recomputes the condition from raw fields, so editing a report to claim
+`gate_eligible: true`, `gate.pass: true`, `all_verified: true` or
+`all_findings_resolved: true` without the underlying counts cannot pass. For
+the two waived Stage 0 checks an absent report keeps the ADR waiver (`Waived`,
+evidence `-`); for the other three an absent report leaves the check `Open`.
 
 | Check | Artifact | Schema | Promotes to `Pass` only when |
 |-------|----------|--------|------------------------------|
+| `stage0-external-review` | `tests/security-review/report.json` | `lbm-security-review/1` | see [Security review report](#security-review-report) |
+| `stage0-72h-fuzz` | `tests/fuzz-campaign/report.json` | `lbm-fuzz-campaign/1` | see [Fuzz campaign report](#fuzz-campaign-report) |
 | `stage1-real-traffic` | `tests/shadow/report.json` | `lbm-shadow-report/1` | mode `shadow-verification`, `sanitized`, `captured_unique_plans >= 10000`, zero malformed records/plans, zero executions/host calls, `gate_eligible` |
 | `stage2-soak` | `tests/soak/report.json` | `lbm-soak-report/1` | `gate_eligible`, `measured_seconds >= 604800`, `required_seconds >= 604800`, empty `failures`, `rss_available`, RSS growth within the limit, all three drift flags true, non-zero verifications/executions |
 | `stage3-live-release-trust` | `tests/live-release-trust/report.json` | `lbm-live-release-trust/1` | `gate_eligible`, `all_verified`, `checksums_verified`, `sbom_present`, empty `failures`, tag starting `v`, 40-hex commit, `verified_at_unix > 0`, `archive_count >= 3` matching at least three archive artifacts plus SBOM and checksums artifacts, every artifact `cosign_ok` and `attestation_ok` |
 
+### Fuzz campaign report
+
+`tests/fuzz-campaign/report.json` is the `lbm-fuzz-campaign/1` file written by
+`scripts/fuzz_report.py` at the end of a `scripts/fuzz-campaign.sh` run
+([FUZZ-CAMPAIGN.md](FUZZ-CAMPAIGN.md)). The gate ignores the report's own
+`gate.pass` flag and recomputes from the per-target records:
+
+* `targets` is non-empty and covers all five required targets (`parser`,
+  `verifier`, `runtime`, `capsule`, `registry`);
+* every target record has `status == "pass"`, `exit_code == 0`, `clean == true`,
+  `artifact_count == 0`, `stats.number_of_crashes == 0`,
+  `requested_seconds >= 259200` and `actual_seconds + 60 >= 259200` (the 60 s
+  duration tolerance used by `fuzz_report.py`);
+* `git_commit` is 40 lowercase hex characters and `toolchain.rustc` is
+  non-blank.
+
+The 72-hour campaign remains an ADR-023 gate item: a passing report promotes
+the check in the computed decision, while the dated ADR addendum and retained
+run directory are still the human record. No campaign report is committed at
+this snapshot.
+
+### Security review report
+
+`tests/security-review/report.json` is the machine-readable summary of an
+independent review of the TCB scope named in
+[ADR-020](../decisions/ADR-020-external-review-waiver.md). Schema
+`lbm-security-review/1`:
+
+```json
+{
+  "schema": "lbm-security-review/1",
+  "reviewer": "Audit firm or independent reviewer",
+  "independent": true,
+  "commit": "<40 lowercase hex characters>",
+  "completed_at": "YYYY-MM-DD",
+  "scope": ["lbm-parser", "lbm-binary", "lbm-canonical", "lbm-verifier",
+            "lbm-ir", "lbm-types", "lbm-interpreter", "lbm-runtime",
+            "lbm-capability", "lbm-scp", "lbm-evidence", "lbm-registry"],
+  "report_sha256": "<64 lowercase hex characters>",
+  "findings_total": 0,
+  "findings_fixed": 0,
+  "findings_open": 0,
+  "all_findings_resolved": true
+}
+```
+
+The gate checks `reviewer` non-blank, `independent == true`, a 40-hex
+`commit`, an ISO `YYYY-MM-DD` `completed_at`, a 64-hex `report_sha256`, all 12
+scope crates present, `findings_open == 0`, `all_findings_resolved == true`
+and `findings_fixed + findings_open == findings_total`. It can only check that
+the record is complete and internally consistent: `independent` is the
+reviewer's declaration, the gate does not verify who ran the review or that
+the hashed report exists. The signed report, the dated ADR-020 addendum and
+the regression tests for each finding remain the human record. No review
+report is committed at this snapshot.
+
 Status semantics for these files:
 
-* **absent** — check is `Open`, evidence `-`, original rationale retained;
-* **unparseable JSON, wrong schema, missing/wrong-typed required field or invalid enum** — check is `Fail` (tamper detection that blocks even `pilot`);
-* **well formed but below threshold or failed verification** — check is `Open` with the artifact path and actual values in `detail`;
+* **absent** — `Open` with evidence `-` and the original rationale for the
+  three optional evidence checks; `Waived` with evidence `-` and the ADR
+  reference for `stage0-external-review` (ADR-020) and `stage0-72h-fuzz`
+  (ADR-023);
+* **unparseable JSON, wrong schema, missing/wrong-typed required field** —
+  check is `Fail` for every optional artifact (tamper detection that blocks
+  even `pilot`);
+* **well formed but below threshold or failed verification** — check is
+  `Open` with the artifact path and actual values in `detail`;
 * **all conditions met** — check is `Pass`.
 
 The committed evidence today is a synthetic 34-unique-plan shadow report and an
 8-second soak smoke report, both `gate_eligible: false`; no live
-release-trust report exists. All three checks therefore remain `Open`.
+release-trust, fuzz-campaign or security-review report exists. Those checks
+therefore remain `Open` / `Waived` as recorded in the snapshot.
 `stage3-rollout` still has no evidence producer or reader and remains `Open`;
 [PILOT-ROLLOUT.md](../operations/PILOT-ROLLOUT.md) defines the records an
 operator should retain until that contract is added. Producers and runbooks:
 [SHADOW-GATEWAY.md](../guide/SHADOW-GATEWAY.md), [SOAK.md](../guide/SOAK.md),
-[LIVE-RELEASE-TRUST.md](../guide/LIVE-RELEASE-TRUST.md) and
+[LIVE-RELEASE-TRUST.md](../guide/LIVE-RELEASE-TRUST.md),
+[FUZZ-CAMPAIGN.md](FUZZ-CAMPAIGN.md) and
 [ADR-031](../decisions/ADR-031-production-evidence-tooling.md).
 
 ## Decision rules

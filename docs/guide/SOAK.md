@@ -265,11 +265,12 @@ report only with a fresh real run (`./scripts/soak.sh --seconds 8 --sample-ms
 | --- | --- | --- |
 | Linux | `/proc/self/statm` field 2 (resident pages) × page size from `/proc/self/auxv` `AT_PAGESZ` (fallback 4096) | Page-size independent (4 KiB and 64 KiB pages) |
 | macOS | `/bin/ps -o rss= -p <pid>` (KiB × 1024) | If `ps` cannot be spawned (for example a restricted sandbox that denies process inspection), falls back to `/usr/bin/footprint <pid>` and then `/usr/bin/vmmap --summary <pid>`, reading the process's `Footprint` / `Physical footprint` (`phys_footprint`, Apple's resident-memory measure used for memory limits). The committed smoke report was produced on macOS with the `footprint` fallback, so its RSS figures are physical footprint, not `ps` RSS. |
-| Windows, others | none | `sample_rss_bytes()` returns `None`: the soak still runs, RSS fields are `0`, `rss_available` is `false`, and `gate_eligible` is `false`. Crate tests pass by asserting that shape. |
+| Windows | `powershell -NoProfile -NonInteractive -Command "(Get-Process -Id <pid>).WorkingSet64"` (bytes) | Working set in bytes; the PowerShell helper is spawned once per sample like `ps` on macOS. If PowerShell cannot be spawned or prints anything other than a positive integer, sampling fails (`rss_available: false`, never gate eligible). |
+| Others | none | `sample_rss_bytes()` returns `None`: the soak still runs, RSS fields are `0`, `rss_available` is `false`, and `gate_eligible` is `false`. Crate tests pass by asserting that shape. |
 
-The macOS helper is spawned once per sample (a few milliseconds for `ps` or
-`footprint`); at the default 1,000 ms interval this is negligible relative to a
-single soak process. Sampling happens inline between iterations, so the one or
+The macOS (`ps`/`footprint`) and Windows (PowerShell) helpers are spawned once
+per sample (a few milliseconds); at the default 1,000 ms interval this is
+negligible relative to a single soak process. Sampling happens inline between iterations, so the one or
 two iterations that overlap a sample can appear as outliers in
 `latency_max_us` (this is why the 8-second smoke reports a millisecond-scale
 maximum next to a 102 µs median).

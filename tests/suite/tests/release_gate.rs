@@ -29,6 +29,24 @@ const OPTIONAL_EVIDENCE_CHECKS: [&str; 3] = [
 const SHADOW_PATH: &str = "tests/shadow/report.json";
 const SOAK_PATH: &str = "tests/soak/report.json";
 const LIVE_TRUST_PATH: &str = "tests/live-release-trust/report.json";
+const FUZZ_CAMPAIGN_PATH: &str = "tests/fuzz-campaign/report.json";
+const SECURITY_REVIEW_PATH: &str = "tests/security-review/report.json";
+
+const FUZZ_REQUIRED_TARGETS: [&str; 5] = ["parser", "verifier", "runtime", "capsule", "registry"];
+const REVIEW_REQUIRED_SCOPE: [&str; 12] = [
+    "lbm-parser",
+    "lbm-binary",
+    "lbm-canonical",
+    "lbm-verifier",
+    "lbm-ir",
+    "lbm-types",
+    "lbm-interpreter",
+    "lbm-runtime",
+    "lbm-capability",
+    "lbm-scp",
+    "lbm-evidence",
+    "lbm-registry",
+];
 
 static NEXT_SCRATCH: AtomicU64 = AtomicU64::new(0);
 
@@ -154,6 +172,94 @@ fn live_trust_fixture() -> Value {
         "failures": [],
         "gate_eligible": true
     })
+}
+
+fn fuzz_campaign_fixture() -> Value {
+    let targets: Vec<Value> = FUZZ_REQUIRED_TARGETS
+        .iter()
+        .map(|name| {
+            json!({
+                "target": name,
+                "requested_seconds": 259_200,
+                "actual_seconds": 259_140,
+                "status": "pass",
+                "exit_code": 0,
+                "artifact_count": 0,
+                "clean": true,
+                "stats": {"number_of_crashes": 0}
+            })
+        })
+        .collect();
+    json!({
+        "schema": "lbm-fuzz-campaign/1",
+        "generated_at": "2027-01-10T00:00:00Z",
+        "git_commit": "0123456789abcdef0123456789abcdef01234567",
+        "toolchain": {
+            "requested": "nightly",
+            "rustc": "rustc 1.99.0-nightly (abc123)",
+            "cargo": "cargo 1.99.0-nightly",
+            "cargo_fuzz": "cargo-fuzz 0.13.0"
+        },
+        "configuration": {
+            "seconds_per_target": 259_200,
+            "hours_per_target": 72.0,
+            "parallel": true,
+            "extra_corpus": "",
+            "targets": FUZZ_REQUIRED_TARGETS
+        },
+        "gate": {
+            "name": "ADR-023 72-hour coverage-guided campaign",
+            "required_seconds_per_target": 259_200,
+            "duration_tolerance_seconds": 60,
+            "required_targets": FUZZ_REQUIRED_TARGETS,
+            "all_targets_clean": true,
+            "duration_ok": true,
+            "coverage_ok": true,
+            "pass": true
+        },
+        "overall_status": "pass",
+        "targets": targets
+    })
+}
+
+fn security_review_fixture() -> Value {
+    json!({
+        "schema": "lbm-security-review/1",
+        "reviewer": "Independent Audit Partners",
+        "independent": true,
+        "commit": "0123456789abcdef0123456789abcdef01234567",
+        "completed_at": "2027-01-15",
+        "scope": REVIEW_REQUIRED_SCOPE,
+        "report_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "findings_total": 7,
+        "findings_fixed": 7,
+        "findings_open": 0,
+        "all_findings_resolved": true
+    })
+}
+
+/// A malformed report for one of the waived Stage 0 checks must fail its check
+/// and block even a pilot verdict, without disturbing the other checks.
+fn assert_malformed_waived_blocks_pilot(scratch: &Scratch, path: &str, check_id: &str) {
+    let report = scratch.evaluate(GateMode::Pilot);
+    let item = check(&report, check_id);
+    assert_eq!(item.status, CheckStatus::Fail, "malformed {path} must fail");
+    assert_eq!(item.evidence, path);
+    assert!(
+        item.detail.contains("malformed evidence"),
+        "{} detail must explain malformed evidence: {}",
+        item.id,
+        item.detail
+    );
+    assert_eq!(
+        report.verdict,
+        Verdict::Blocked,
+        "malformed {path} must block pilot"
+    );
+    assert_eq!(report.summary.fail, 1);
+    assert_eq!(report.summary.pass, 6);
+    assert_eq!(report.summary.waived, 1);
+    assert_eq!(report.summary.open, 4);
 }
 
 /// A malformed optional report must fail its check and block even a pilot
@@ -994,6 +1100,413 @@ fn live_release_trust_promotes_only_with_complete_verified_artifacts() {
     let restored = scratch.evaluate(GateMode::Pilot);
     assert_eq!(
         status_of(&restored, "stage3-live-release-trust"),
+        CheckStatus::Pass
+    );
+    assert_eq!(restored.verdict, Verdict::Ready);
+}
+
+#[test]
+fn fuzz_campaign_evidence_promotes_72h_fuzz_only_when_clean() {
+    let scratch = Scratch::new("fuzz");
+
+    // Absent report: the ADR-023 waiver stands, with no evidence path.
+    let absent = scratch.evaluate(GateMode::Pilot);
+    let absent_check = check(&absent, "stage0-72h-fuzz");
+    assert_eq!(absent.verdict, Verdict::Ready);
+    assert_eq!(absent_check.status, CheckStatus::Waived);
+    assert_eq!(absent_check.evidence, "-");
+    assert_eq!(absent_check.stage, "stage0");
+    assert_eq!(
+        absent_check.title,
+        "72-hour coverage-guided fuzz campaign clean"
+    );
+    assert_eq!(absent_check.reference.as_deref(), Some("ADR-023"));
+    assert!(absent_check.detail.contains("required duration not run"));
+    assert_eq!(absent.summary.pass, 6);
+    assert_eq!(absent.summary.fail, 0);
+    assert_eq!(absent.summary.waived, 2);
+    assert_eq!(absent.summary.open, 4);
+
+    // Clean 72h-per-target campaign: the check is promoted to Pass.
+    scratch.write_json(FUZZ_CAMPAIGN_PATH, &fuzz_campaign_fixture());
+    let promoted = scratch.evaluate(GateMode::Pilot);
+    let promoted_check = check(&promoted, "stage0-72h-fuzz");
+    assert_eq!(promoted.verdict, Verdict::Ready);
+    assert_eq!(promoted_check.status, CheckStatus::Pass);
+    assert_eq!(promoted_check.evidence, FUZZ_CAMPAIGN_PATH);
+    assert_eq!(promoted_check.stage, "stage0");
+    assert!(promoted_check.reference.is_none());
+    assert!(
+        promoted_check.detail.contains("targets_clean=5/5"),
+        "detail: {}",
+        promoted_check.detail
+    );
+    assert!(
+        promoted_check
+            .detail
+            .contains("min requested_seconds=259200 (required >= 259200)")
+    );
+    assert!(
+        promoted_check
+            .detail
+            .contains("min actual_seconds=259140 (tolerance 60s)")
+    );
+    assert!(promoted_check.detail.contains("crashes=0"));
+    assert!(
+        promoted_check
+            .detail
+            .contains("commit=0123456789abcdef0123456789abcdef01234567")
+    );
+    assert_eq!(promoted.summary.pass, 7);
+    assert_eq!(promoted.summary.fail, 0);
+    assert_eq!(promoted.summary.waived, 1);
+    assert_eq!(promoted.summary.open, 4);
+
+    // Production stays blocked by the other unresolved checks.
+    let production = scratch.evaluate(GateMode::Production);
+    assert_eq!(production.verdict, Verdict::Blocked);
+    assert_eq!(production.summary.fail, 0);
+    assert_eq!(status_of(&production, "stage0-72h-fuzz"), CheckStatus::Pass);
+
+    type Mutation = fn(&mut Value);
+    let below_threshold: [(&str, Mutation, &str); 11] = [
+        (
+            "requested below 72h",
+            |fixture| fixture["targets"][0]["requested_seconds"] = json!(259_199),
+            "min requested_seconds=259199 of required 259200",
+        ),
+        (
+            "actual beyond tolerance",
+            |fixture| fixture["targets"][0]["actual_seconds"] = json!(259_139),
+            "min actual_seconds=259139 (tolerance 60s)",
+        ),
+        (
+            "failing target status",
+            |fixture| fixture["targets"][0]["status"] = json!("fail"),
+            "targets_clean=4/5",
+        ),
+        (
+            "non-zero exit code",
+            |fixture| fixture["targets"][0]["exit_code"] = json!(1),
+            "targets_clean=4/5",
+        ),
+        (
+            "artifact present",
+            |fixture| fixture["targets"][0]["artifact_count"] = json!(1),
+            "artifacts=1",
+        ),
+        (
+            "crash recorded",
+            |fixture| fixture["targets"][0]["stats"]["number_of_crashes"] = json!(1),
+            "crashes=1",
+        ),
+        (
+            "clean flag false",
+            |fixture| fixture["targets"][0]["clean"] = json!(false),
+            "targets_clean=4/5",
+        ),
+        (
+            "missing target",
+            |fixture| {
+                fixture["targets"]
+                    .as_array_mut()
+                    .expect("targets array")
+                    .remove(3);
+            },
+            "missing_targets=[capsule]",
+        ),
+        (
+            "empty targets",
+            |fixture| fixture["targets"] = json!([]),
+            "targets_clean=0/0",
+        ),
+        (
+            "non-hex commit",
+            |fixture| fixture["git_commit"] = json!("0123456789ABCDEF"),
+            "commit_ok=false",
+        ),
+        (
+            "empty rustc",
+            |fixture| fixture["toolchain"]["rustc"] = json!(""),
+            "rustc_present=false",
+        ),
+    ];
+    for (label, mutate, needle) in below_threshold {
+        let mut fixture = fuzz_campaign_fixture();
+        mutate(&mut fixture);
+        scratch.write_json(FUZZ_CAMPAIGN_PATH, &fixture);
+        let report = scratch.evaluate(GateMode::Pilot);
+        let item = check(&report, "stage0-72h-fuzz");
+        assert_eq!(item.status, CheckStatus::Open, "{label}: must stay Open");
+        assert_eq!(item.evidence, FUZZ_CAMPAIGN_PATH, "{label}");
+        assert!(item.reference.is_some(), "{label}");
+        assert!(
+            item.detail.contains(needle),
+            "{label}: detail `{}` must contain `{needle}`",
+            item.detail
+        );
+        assert_eq!(report.verdict, Verdict::Ready, "{label}");
+        assert_eq!(report.summary.pass, 6, "{label}");
+        assert_eq!(report.summary.waived, 1, "{label}");
+        assert_eq!(report.summary.open, 5, "{label}");
+    }
+
+    // Missing targets also reports the covered target count.
+    let mut missing = fuzz_campaign_fixture();
+    missing["targets"]
+        .as_array_mut()
+        .expect("targets array")
+        .remove(3);
+    scratch.write_json(FUZZ_CAMPAIGN_PATH, &missing);
+    let report = scratch.evaluate(GateMode::Pilot);
+    let item = check(&report, "stage0-72h-fuzz");
+    assert!(
+        item.detail.contains("of required targets 4/5"),
+        "detail: {}",
+        item.detail
+    );
+
+    // Malformed reports fail closed even in pilot mode.
+    scratch.write_text(FUZZ_CAMPAIGN_PATH, "{ not json");
+    assert_malformed_waived_blocks_pilot(&scratch, FUZZ_CAMPAIGN_PATH, "stage0-72h-fuzz");
+
+    let mut wrong_schema = fuzz_campaign_fixture();
+    wrong_schema["schema"] = json!("lbm-fuzz-campaign/2");
+    scratch.write_json(FUZZ_CAMPAIGN_PATH, &wrong_schema);
+    assert_malformed_waived_blocks_pilot(&scratch, FUZZ_CAMPAIGN_PATH, "stage0-72h-fuzz");
+
+    let mut missing_field = fuzz_campaign_fixture();
+    missing_field
+        .as_object_mut()
+        .expect("fuzz fixture is an object")
+        .remove("git_commit");
+    scratch.write_json(FUZZ_CAMPAIGN_PATH, &missing_field);
+    assert_malformed_waived_blocks_pilot(&scratch, FUZZ_CAMPAIGN_PATH, "stage0-72h-fuzz");
+
+    let mut wrong_type = fuzz_campaign_fixture();
+    wrong_type["targets"][0]["requested_seconds"] = json!("259200");
+    scratch.write_json(FUZZ_CAMPAIGN_PATH, &wrong_type);
+    assert_malformed_waived_blocks_pilot(&scratch, FUZZ_CAMPAIGN_PATH, "stage0-72h-fuzz");
+
+    let mut stats_missing = fuzz_campaign_fixture();
+    stats_missing["targets"][0]
+        .as_object_mut()
+        .expect("target is an object")
+        .remove("stats");
+    scratch.write_json(FUZZ_CAMPAIGN_PATH, &stats_missing);
+    assert_malformed_waived_blocks_pilot(&scratch, FUZZ_CAMPAIGN_PATH, "stage0-72h-fuzz");
+
+    let mut target_not_object = fuzz_campaign_fixture();
+    target_not_object["targets"][0] = json!("parser");
+    scratch.write_json(FUZZ_CAMPAIGN_PATH, &target_not_object);
+    assert_malformed_waived_blocks_pilot(&scratch, FUZZ_CAMPAIGN_PATH, "stage0-72h-fuzz");
+
+    scratch.write_json(FUZZ_CAMPAIGN_PATH, &json!(["not", "an", "object"]));
+    assert_malformed_waived_blocks_pilot(&scratch, FUZZ_CAMPAIGN_PATH, "stage0-72h-fuzz");
+
+    // Restoring valid evidence promotes the check again.
+    scratch.write_json(FUZZ_CAMPAIGN_PATH, &fuzz_campaign_fixture());
+    let restored = scratch.evaluate(GateMode::Pilot);
+    assert_eq!(status_of(&restored, "stage0-72h-fuzz"), CheckStatus::Pass);
+    assert_eq!(restored.verdict, Verdict::Ready);
+}
+
+#[test]
+fn security_review_evidence_promotes_external_review_only_when_complete() {
+    let scratch = Scratch::new("security-review");
+
+    // Absent report: the ADR-020 waiver stands, with no evidence path.
+    let absent = scratch.evaluate(GateMode::Pilot);
+    let absent_check = check(&absent, "stage0-external-review");
+    assert_eq!(absent.verdict, Verdict::Ready);
+    assert_eq!(absent_check.status, CheckStatus::Waived);
+    assert_eq!(absent_check.evidence, "-");
+    assert_eq!(absent_check.stage, "stage0");
+    assert_eq!(
+        absent_check.title,
+        "Independent security review of TCB crates"
+    );
+    assert_eq!(absent_check.reference.as_deref(), Some("ADR-020"));
+    assert!(
+        absent_check
+            .detail
+            .contains("No third-party review performed")
+    );
+    assert_eq!(absent.summary.pass, 6);
+    assert_eq!(absent.summary.fail, 0);
+    assert_eq!(absent.summary.waived, 2);
+    assert_eq!(absent.summary.open, 4);
+
+    // Complete, consistent review record: the check is promoted to Pass.
+    scratch.write_json(SECURITY_REVIEW_PATH, &security_review_fixture());
+    let promoted = scratch.evaluate(GateMode::Pilot);
+    let promoted_check = check(&promoted, "stage0-external-review");
+    assert_eq!(promoted.verdict, Verdict::Ready);
+    assert_eq!(promoted_check.status, CheckStatus::Pass);
+    assert_eq!(promoted_check.evidence, SECURITY_REVIEW_PATH);
+    assert_eq!(promoted_check.stage, "stage0");
+    assert!(promoted_check.reference.is_none());
+    assert!(
+        promoted_check
+            .detail
+            .contains("reviewer=Independent Audit Partners"),
+        "detail: {}",
+        promoted_check.detail
+    );
+    assert!(promoted_check.detail.contains("independent=true"));
+    assert!(promoted_check.detail.contains("completed_at=2027-01-15"));
+    assert!(promoted_check.detail.contains("scope=12/12"));
+    assert!(promoted_check.detail.contains("findings_open=0"));
+    assert!(
+        promoted_check
+            .detail
+            .contains("report_sha256=aaaaaaaaaaaaaaaa")
+    );
+    assert_eq!(promoted.summary.pass, 7);
+    assert_eq!(promoted.summary.fail, 0);
+    assert_eq!(promoted.summary.waived, 1);
+    assert_eq!(promoted.summary.open, 4);
+
+    // Production stays blocked by the other unresolved checks.
+    let production = scratch.evaluate(GateMode::Production);
+    assert_eq!(production.verdict, Verdict::Blocked);
+    assert_eq!(production.summary.fail, 0);
+    assert_eq!(
+        status_of(&production, "stage0-external-review"),
+        CheckStatus::Pass
+    );
+
+    type Mutation = fn(&mut Value);
+    let below_threshold: [(&str, Mutation, &str); 9] = [
+        (
+            "not declared independent",
+            |fixture| fixture["independent"] = json!(false),
+            "independent=false",
+        ),
+        (
+            "blank reviewer",
+            |fixture| fixture["reviewer"] = json!("  "),
+            "reviewer_present=false",
+        ),
+        (
+            "short commit",
+            |fixture| fixture["commit"] = json!("0123456789abcdef"),
+            "commit_ok=false",
+        ),
+        (
+            "bad date",
+            |fixture| fixture["completed_at"] = json!("15/01/2027"),
+            "completed_at_ok=false",
+        ),
+        (
+            "scope missing crate",
+            |fixture| {
+                fixture["scope"]
+                    .as_array_mut()
+                    .expect("scope array")
+                    .retain(|item| item != "lbm-verifier");
+            },
+            "missing_scope=[lbm-verifier]",
+        ),
+        (
+            "bad report digest",
+            |fixture| fixture["report_sha256"] = json!("abc"),
+            "report_sha256_ok=false",
+        ),
+        (
+            "open findings",
+            |fixture| {
+                fixture["findings_open"] = json!(2);
+                fixture["findings_fixed"] = json!(5);
+            },
+            "findings_open=2",
+        ),
+        (
+            "resolution flag false",
+            |fixture| fixture["all_findings_resolved"] = json!(false),
+            "all_findings_resolved=false",
+        ),
+        (
+            "inconsistent tally",
+            |fixture| fixture["findings_fixed"] = json!(6),
+            "findings_consistent=false",
+        ),
+    ];
+    for (label, mutate, needle) in below_threshold {
+        let mut fixture = security_review_fixture();
+        mutate(&mut fixture);
+        scratch.write_json(SECURITY_REVIEW_PATH, &fixture);
+        let report = scratch.evaluate(GateMode::Pilot);
+        let item = check(&report, "stage0-external-review");
+        assert_eq!(item.status, CheckStatus::Open, "{label}: must stay Open");
+        assert_eq!(item.evidence, SECURITY_REVIEW_PATH, "{label}");
+        assert!(item.reference.is_some(), "{label}");
+        assert!(
+            item.detail.contains(needle),
+            "{label}: detail `{}` must contain `{needle}`",
+            item.detail
+        );
+        assert_eq!(report.verdict, Verdict::Ready, "{label}");
+        assert_eq!(report.summary.pass, 6, "{label}");
+        assert_eq!(report.summary.waived, 1, "{label}");
+        assert_eq!(report.summary.open, 5, "{label}");
+    }
+
+    // A partial scope also reports how many crates are covered.
+    let mut partial = security_review_fixture();
+    partial["scope"]
+        .as_array_mut()
+        .expect("scope array")
+        .retain(|item| item != "lbm-verifier");
+    scratch.write_json(SECURITY_REVIEW_PATH, &partial);
+    let report = scratch.evaluate(GateMode::Pilot);
+    let item = check(&report, "stage0-external-review");
+    assert!(
+        item.detail.contains("scope=11/12"),
+        "detail: {}",
+        item.detail
+    );
+
+    // Malformed reports fail closed even in pilot mode.
+    scratch.write_text(SECURITY_REVIEW_PATH, "{ not json");
+    assert_malformed_waived_blocks_pilot(&scratch, SECURITY_REVIEW_PATH, "stage0-external-review");
+
+    let mut wrong_schema = security_review_fixture();
+    wrong_schema["schema"] = json!("lbm-security-review/2");
+    scratch.write_json(SECURITY_REVIEW_PATH, &wrong_schema);
+    assert_malformed_waived_blocks_pilot(&scratch, SECURITY_REVIEW_PATH, "stage0-external-review");
+
+    let mut missing_scope = security_review_fixture();
+    missing_scope
+        .as_object_mut()
+        .expect("review fixture is an object")
+        .remove("scope");
+    scratch.write_json(SECURITY_REVIEW_PATH, &missing_scope);
+    assert_malformed_waived_blocks_pilot(&scratch, SECURITY_REVIEW_PATH, "stage0-external-review");
+
+    let mut non_string_scope = security_review_fixture();
+    non_string_scope["scope"] = json!(["lbm-parser", 7]);
+    scratch.write_json(SECURITY_REVIEW_PATH, &non_string_scope);
+    assert_malformed_waived_blocks_pilot(&scratch, SECURITY_REVIEW_PATH, "stage0-external-review");
+
+    let mut wrong_type = security_review_fixture();
+    wrong_type["independent"] = json!("yes");
+    scratch.write_json(SECURITY_REVIEW_PATH, &wrong_type);
+    assert_malformed_waived_blocks_pilot(&scratch, SECURITY_REVIEW_PATH, "stage0-external-review");
+
+    let mut negative_total = security_review_fixture();
+    negative_total["findings_total"] = json!(-1);
+    scratch.write_json(SECURITY_REVIEW_PATH, &negative_total);
+    assert_malformed_waived_blocks_pilot(&scratch, SECURITY_REVIEW_PATH, "stage0-external-review");
+
+    scratch.write_json(SECURITY_REVIEW_PATH, &json!(["not", "an", "object"]));
+    assert_malformed_waived_blocks_pilot(&scratch, SECURITY_REVIEW_PATH, "stage0-external-review");
+
+    // Restoring valid evidence promotes the check again.
+    scratch.write_json(SECURITY_REVIEW_PATH, &security_review_fixture());
+    let restored = scratch.evaluate(GateMode::Pilot);
+    assert_eq!(
+        status_of(&restored, "stage0-external-review"),
         CheckStatus::Pass
     );
     assert_eq!(restored.verdict, Verdict::Ready);

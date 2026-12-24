@@ -438,6 +438,10 @@ impl Drop for TempRegistryDir {
 ///   of which report the process's physical footprint (`phys_footprint`), a
 ///   closely related resident-memory metric that Apple also uses for memory
 ///   limits.
+/// * Windows: `powershell -NoProfile -NonInteractive -Command
+///   "(Get-Process -Id <pid>).WorkingSet64"` (reported in bytes). If
+///   PowerShell cannot be spawned or prints something other than a positive
+///   integer, sampling fails and the run is not gate eligible.
 /// * Other platforms: returns `None`. The soak still runs; the report then
 ///   carries `rss_available: false`, zeroed RSS fields and is never gate
 ///   eligible.
@@ -450,10 +454,37 @@ pub fn sample_rss_bytes() -> Option<u64> {
     {
         macos_rss_bytes()
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(target_os = "windows")]
+    {
+        windows_rss_bytes()
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         None
     }
+}
+
+#[cfg(target_os = "windows")]
+fn windows_rss_bytes() -> Option<u64> {
+    use std::process::Command;
+
+    let pid = std::process::id().to_string();
+    let script = format!("(Get-Process -Id {pid}).WorkingSet64");
+    let output = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8(output.stdout).ok()?;
+    parse_working_set_bytes(&text)
+}
+
+/// Parse the byte count printed by PowerShell's `WorkingSet64` property.
+#[cfg(target_os = "windows")]
+fn parse_working_set_bytes(text: &str) -> Option<u64> {
+    text.trim().parse::<u64>().ok().filter(|value| *value > 0)
 }
 
 #[cfg(target_os = "linux")]
@@ -1667,7 +1698,7 @@ mod tests {
         assert!(failures.total() > 0);
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     #[test]
     fn rss_sampling_reports_a_plausible_value() {
         let rss = sample_rss_bytes().expect("RSS sampling works on this platform");
@@ -1703,7 +1734,18 @@ mod tests {
         assert_eq!(parse_scaled_bytes(""), None);
     }
 
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn working_set_parsing_accepts_only_positive_integers() {
+        assert_eq!(parse_working_set_bytes("123456789\r\n"), Some(123_456_789));
+        assert_eq!(parse_working_set_bytes("  4096  "), Some(4096));
+        assert_eq!(parse_working_set_bytes("0\r\n"), None);
+        assert_eq!(parse_working_set_bytes(""), None);
+        assert_eq!(parse_working_set_bytes("Get-Process : No process"), None);
+        assert_eq!(parse_working_set_bytes("-5"), None);
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     #[test]
     fn rss_sampling_is_unavailable_elsewhere() {
         assert_eq!(sample_rss_bytes(), None);

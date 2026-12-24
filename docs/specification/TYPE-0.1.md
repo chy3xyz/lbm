@@ -37,6 +37,27 @@ every referenced type id exists (`INVALID_TYPE_REFERENCE`).
 `semantic_tag`, `unit` and `invariants` do **not** create trust: a tag such as
 `FILE_CONTENT` is metadata, not proof and not authority.
 
+### 1.1 Annotation shape rules (checked by the verifier)
+
+The annotations are part of the canonical type table and therefore of the
+module hash, so 0.1 bounds their shape to keep them token-like and
+deterministic. A violation is `INVALID_SEMANTIC_ANNOTATION`:
+
+| Field | Allowed shape |
+|-------|---------------|
+| `semantic_tag` | 1–64 ASCII bytes: a letter `[A-Za-z]` followed by `[A-Za-z0-9_.:-]` |
+| `unit` | 1–32 printable ASCII bytes (`0x21..=0x7E`); no whitespace |
+| `invariants[i]` | 1–128 bytes of printable ASCII plus inner spaces; no leading or trailing whitespace |
+
+In addition, a `semantic_tag` may be shared by several type ids only when
+their structural `TypeKind`s are identical; reusing a tag for a different
+shape is `SEMANTIC_TAG_CONFLICT` (for example `Money` on both `U64` and
+`Bytes`). These checks validate shape and consistency only — the verifier
+does not parse, evaluate or prove the content of an invariant, and a passing
+module makes no claim that any invariant holds. Semantic contracts that must
+be enforced need the future Semantic Contract layer (runtime obligations and
+external evidence), not a type tag.
+
 ## 2. Typing of SSA values
 
 Every value has a structural kind derived statically:
