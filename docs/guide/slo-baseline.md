@@ -31,7 +31,10 @@ slo baseline: pass=true profile=debug modules=2000 verify_p99_ns=~120000 proof_p
 
 The committed snapshot is `tests/slo/report.json`. Because timings depend on
 host and load, the CI tests assert verdicts, targets and sample counts, not
-byte-for-byte equality with the snapshot.
+byte-for-byte equality with the snapshot. The three tests share one
+`run_campaign()` result: running several campaigns concurrently in one test
+binary starves the timed samples on small CI runners and produces false P99
+regressions even though a single run is far below target.
 
 ## What is measured
 

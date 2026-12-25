@@ -10,6 +10,17 @@ with every entry.
 
 ### Added
 
+- **Exported diagnostic catalog for the 0.2 capability-values prototype
+  (ADR-030).** `lbm-capval::codes` now declares every diagnostic once in a
+  `DIAGNOSTICS` table (code, reporting layers among `verify`/`link`/`run`/
+  `codec`, one-line condition) and generates the constants from it. The table
+  is exported as `lbm-capval-diagnostics/1` in `tests/capval/diagnostics.json`
+  (67 codes; `OK` is a report marker and is not a diagnostic) and written by
+  `campaign --out` alongside `report.json` and `components.json`; `--check`
+  now fails on drift in all three artifacts. A suite test cross-checks that
+  every campaign and codec-check code is cataloged for the stage that produced
+  it, that every cataloged code appears in the draft specification, and that
+  section 7 cites no uncataloged code. bringing the workspace test count to 422 total.
 - **Early loop exit with `break` in the 0.2 capability-values prototype
   (ADR-030).** `lbm-capval` loops can now exit early with `break values...`:
   in a carried loop the break values match the carried slots (same covariance,
@@ -388,6 +399,14 @@ with every entry.
 
 ### Fixed
 
+- `tests/suite/tests/slo.rs`: the three Stage 3 SLO tests each ran a full
+  campaign (`run_campaign()`: 2,000 verifications, 200 proofs, chaos and
+  red-team) in parallel test threads. On a small shared CI runner the three
+  campaigns starved each other and pushed the measured verification and proof
+  P99 past their targets although a single run sits far below them (the
+  `macos-latest / 1.85.0` job failed this way). The tests now share one
+  campaign result through a `OnceLock`, so timing is measured without
+  self-contention and the baseline still runs once per test binary.
 - `lbm-live-trust`: simplified the `sbom_present`/digest consistency check in
   `validate_report` (`report.sbom_present == digest.is_empty()`); the previous
   `!= !` form tripped `clippy::nonminimal_bool` under the 1.85.0 and Windows

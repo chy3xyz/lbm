@@ -4,13 +4,21 @@
 //! Timing values are advisory, so the committed report is checked as a
 //! structurally valid snapshot rather than compared byte-for-byte to a fresh
 //! run; the pass/fail verdicts and sample counts are asserted exactly.
+//!
+//! The three tests in this binary share one `run_campaign()` result. Cargo
+//! runs test functions in parallel threads, and a campaign is CPU-heavy
+//! (2,000 verifications, 200 proofs, chaos and red-team campaigns). Three
+//! concurrent campaigns on a small CI runner starve each other and push the
+//! measured P99 past its target even though a single run is far below it, so
+//! the baseline is computed once and reused.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
+use std::sync::OnceLock;
 
 use lbm_slo::{
-    EVIDENCE_SAMPLES, PROOF_P99_BUDGET_NS, PROOF_SAMPLES, REPORT_SCHEMA, VERIFY_P99_TARGET_NS,
-    VERIFY_SAMPLES, run_campaign,
+    EVIDENCE_SAMPLES, PROOF_P99_BUDGET_NS, PROOF_SAMPLES, REPORT_SCHEMA, Report,
+    VERIFY_P99_TARGET_NS, VERIFY_SAMPLES, run_campaign,
 };
 
 fn repo_root() -> PathBuf {
@@ -19,9 +27,16 @@ fn repo_root() -> PathBuf {
         .join("..")
 }
 
+/// One measurement shared by every test in this binary, so parallel test
+/// threads do not contend for CPU while a timed sample is being taken.
+fn baseline() -> &'static Report {
+    static BASELINE: OnceLock<Report> = OnceLock::new();
+    BASELINE.get_or_init(|| run_campaign().expect("SLO baseline runs"))
+}
+
 #[test]
 fn stage3_local_slo_baseline_passes() {
-    let report = run_campaign().expect("SLO baseline runs");
+    let report = baseline();
     assert_eq!(report.schema, REPORT_SCHEMA);
     assert!(report.pass);
     assert_eq!(report.corpus_modules, VERIFY_SAMPLES);
@@ -58,7 +73,7 @@ fn stage3_local_slo_baseline_passes() {
 
 #[test]
 fn documented_slo_targets_are_enforced() {
-    let report = run_campaign().expect("SLO baseline runs");
+    let report = baseline();
     let verify = report
         .slos
         .iter()
@@ -103,7 +118,7 @@ fn committed_slo_report_is_a_valid_snapshot() {
     }
     // The committed snapshot is a debug-profile measurement; timing values are
     // not compared to a fresh run because they are host- and load-dependent.
-    let fresh = run_campaign().expect("SLO baseline runs");
+    let fresh = baseline();
     assert_eq!(fresh.slos.len(), slos.len());
     assert_eq!(fresh.profile, value["profile"].as_str().unwrap_or("debug"));
 }
