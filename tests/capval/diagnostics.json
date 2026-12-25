@@ -1,0 +1,494 @@
+{
+  "schema": "lbm-capval-diagnostics/1",
+  "status": "prototype-non-normative",
+  "draft": "0.2.0-draft",
+  "code_count": 67,
+  "codes": [
+    {
+      "code": "CAP_USE_AFTER_MOVE",
+      "stages": [
+        "verify",
+        "run"
+      ],
+      "summary": "Diagnosed when a capability value is used after it was moved."
+    },
+    {
+      "code": "CAP_ESCAPES_MODULE",
+      "stages": [
+        "verify"
+      ],
+      "summary": "Diagnosed when the entry function exposes a capability in params or returns."
+    },
+    {
+      "code": "CAP_DERIVE_REQUIRES_DELEGATION",
+      "stages": [
+        "verify",
+        "run"
+      ],
+      "summary": "Diagnosed when a parent grant lacks the `DELEGATION_ALLOWED` bit."
+    },
+    {
+      "code": "CAP_DERIVE_WIDENS",
+      "stages": [
+        "verify",
+        "run"
+      ],
+      "summary": "Diagnosed when a derived grant is not covered by its parent (or widens the delegation-policy bits)."
+    },
+    {
+      "code": "CAP_EFFECT_BOUND",
+      "stages": [
+        "verify"
+      ],
+      "summary": "Diagnosed when an effect bound is not within the expected capability bound or function effect signature."
+    },
+    {
+      "code": "CAP_UNSUPPORTED_POLICY",
+      "stages": [
+        "verify"
+      ],
+      "summary": "Diagnosed when a grant's `delegation_policy` has bits outside the defined lattice."
+    },
+    {
+      "code": "CAPABILITY_NOT_ALLOWED",
+      "stages": [
+        "verify"
+      ],
+      "summary": "Diagnosed when a module grant is not covered by any host policy grant."
+    },
+    {
+      "code": "INVALID_CAPABILITY_REFERENCE",
+      "stages": [
+        "verify"
+      ],
+      "summary": "Diagnosed when a capability index is not in the module grant table."
+    },
+    {
+      "code": "INVALID_ENTRY",
+      "stages": [
+        "verify"
+      ],
+      "summary": "Diagnosed when the entry function is not `run(u64) -> bytes`."
+    },
+    {
+      "code": "INVALID_MODULE",
+      "stages": [
+        "verify"
+      ],
+      "summary": "Diagnosed when a module has no functions."
+    },
+    {
+      "code": "LIMIT_EXCEEDED",
+      "stages": [
+        "verify",
+        "link",
+        "run",
+        "codec"
+      ],
+      "summary": "Diagnosed when a module, component, runtime state or prototype encoding exceeds a size limit."
+    },
+    {
+      "code": "MODULE_EFFECT_NOT_ALLOWED",
+      "stages": [
+        "verify"
+      ],
+      "summary": "Diagnosed when module-declared effects exceed the host policy bound."
+    },
+    {
+      "code": "FUNCTION_EFFECT_NOT_DECLARED",
+      "stages": [
+        "verify"
+      ],
+      "summary": "Diagnosed when a function's effect signature exceeds the module bound."
+    },
+    {
+      "code": "UNSUPPORTED_OPERATION",
+      "stages": [
+        "verify"
+      ],
+      "summary": "Diagnosed when a grant names an operation outside the supported vocabulary."
+    },
+    {
+      "code": "USE_BEFORE_DEF",
+      "stages": [
+        "verify"
+      ],
+      "summary": "Diagnosed when a value is read before being defined."
+    },
+    {
+      "code": "DUPLICATE_VALUE",
+      "stages": [
+        "verify"
+      ],
+      "summary": "Diagnosed when a value id is defined twice in one function."
+    },
+    {
+      "code": "NOT_A_CAPABILITY",
+      "stages": [
+        "verify"
+      ],
+      "summary": "Diagnosed when an operation needs a capability but got a non-capability."
+    },
+    {
+      "code": "CAP_CALL_ON_NON_CAPABILITY",
+      "stages": [
+        "verify"
+      ],
+      "summary": "Diagnosed when `cap.call` receives a non-capability handle."
+    },
+    {
+      "code": "CAP_CALL_ARG_TYPE",
+      "stages": [
+        "verify"
+      ],
+      "summary": "Diagnosed when `cap.call` receives a non-bytes argument."
+    },
+    {
+      "code": "CAP_EFFECT_MISSING",
+      "stages": [
+        "verify"
+      ],
+      "summary": "Diagnosed when a capability call's effect bound exceeds the function's declared effects."
+    },
+    {
+      "code": "CALL_NOT_FORWARD",
+      "stages": [
+        "verify"
+      ],
+      "summary": "Diagnosed when a call does not target a later function index (self-call, recursion, or a call back to an earlier function or the entry)."
+    },
+    {
+      "code": "FUNCTION_NOT_FOUND",
+      "stages": [
+        "verify"
+      ],
+      "summary": "Diagnosed when a call targets an index that has no function."
+    },
+    {
+      "code": "CALL_ARITY",
+      "stages": [
+        "verify"
+      ],
+      "summary": "Diagnosed when a call's argument count differs from the callee's parameters."
+    },
+    {
+      "code": "CALL_RETURN_ARITY",
+      "stages": [
+        "verify"
+      ],
+      "summary": "Diagnosed when a call defines a different number of results than the callee returns."
+    },
+    {
+      "code": "CALL_EFFECT_NOT_DECLARED",
+      "stages": [
+        "verify"
+      ],
+      "summary": "Diagnosed when a callee's effects exceed the caller's declared effects."
+    },
+    {
+      "code": "TYPE_MISMATCH",
+      "stages": [
+        "verify"
+      ],
+      "summary": "Diagnosed when an argument or return type does not match."
+    },
+    {
+      "code": "RETURN_ARITY",
+      "stages": [
+        "verify"
+      ],
+      "summary": "Diagnosed when a return value count differs from the signature."
+    },
+    {
+      "code": "RETURN_TYPE_MISMATCH",
+      "stages": [
+        "verify"
+      ],
+      "summary": "Diagnosed when a returned value's type does not match the signature."
+    },
+    {
+      "code": "MISSING_RETURN",
+      "stages": [
+        "verify"
+      ],
+      "summary": "Diagnosed when a function body has no `Return` terminator."
+    },
+    {
+      "code": "STATEMENT_AFTER_RETURN",
+      "stages": [
+        "verify"
+      ],
+      "summary": "Diagnosed when statements follow a `Return`."
+    },
+    {
+      "code": "CONDITION_TYPE",
+      "stages": [
+        "verify"
+      ],
+      "summary": "Diagnosed when an `if` condition is not a bool value."
+    },
+    {
+      "code": "VALUE_OUT_OF_SCOPE",
+      "stages": [
+        "verify"
+      ],
+      "summary": "Diagnosed when a value defined inside a branch or loop body is used after that block ends."
+    },
+    {
+      "code": "CAP_MOVED_IN_LOOP",
+      "stages": [
+        "verify"
+      ],
+      "summary": "Diagnosed when a capability that was live on loop entry is moved inside the loop body; loop-invariant capabilities may only be borrowed there."
+    },
+    {
+      "code": "RETURN_IN_LOOP",
+      "stages": [
+        "verify",
+        "run"
+      ],
+      "summary": "Diagnosed when a `Return` appears inside a loop body; a loop must complete its static iteration count."
+    },
+    {
+      "code": "CONTINUE_REQUIRED",
+      "stages": [
+        "verify",
+        "run"
+      ],
+      "summary": "Diagnosed when a `loop` declares carried bindings but its body does not end in `continue`."
+    },
+    {
+      "code": "CONTINUE_MISPLACED",
+      "stages": [
+        "verify",
+        "run"
+      ],
+      "summary": "Diagnosed when `continue` appears anywhere other than as the final top-level statement of a loop body that declares carried bindings."
+    },
+    {
+      "code": "CONTINUE_ARITY",
+      "stages": [
+        "verify",
+        "run"
+      ],
+      "summary": "Diagnosed when `continue` passes a different number of values than the loop declares carried bindings."
+    },
+    {
+      "code": "YIELD_REQUIRED",
+      "stages": [
+        "verify",
+        "run"
+      ],
+      "summary": "Diagnosed when a branch of an `if` that declares result bindings does not end in `yield` and does not diverge through `Return`."
+    },
+    {
+      "code": "YIELD_MISPLACED",
+      "stages": [
+        "verify",
+        "run"
+      ],
+      "summary": "Diagnosed when `yield` appears anywhere other than as the final top-level statement of a branch of an `if` that declares result bindings."
+    },
+    {
+      "code": "YIELD_ARITY",
+      "stages": [
+        "verify",
+        "run"
+      ],
+      "summary": "Diagnosed when `yield` passes a different number of values than the `if` declares result bindings."
+    },
+    {
+      "code": "BREAK_MISPLACED",
+      "stages": [
+        "verify",
+        "run"
+      ],
+      "summary": "Diagnosed when `break` appears outside a loop body."
+    },
+    {
+      "code": "BREAK_ARITY",
+      "stages": [
+        "verify",
+        "run"
+      ],
+      "summary": "Diagnosed when `break` passes a different number of values than the loop declares carried bindings (invariant loops expect none)."
+    },
+    {
+      "code": "STATEMENT_AFTER_BREAK",
+      "stages": [
+        "verify"
+      ],
+      "summary": "Diagnosed when statements follow a `break` in the same block."
+    },
+    {
+      "code": "DUPLICATE_FUNCTION",
+      "stages": [
+        "verify"
+      ],
+      "summary": "Diagnosed when two functions of one module share the same name."
+    },
+    {
+      "code": "INVALID_EXPORT",
+      "stages": [
+        "verify"
+      ],
+      "summary": "Diagnosed when an export list entry is out of range or appears twice."
+    },
+    {
+      "code": "INVALID_IMPORT_REFERENCE",
+      "stages": [
+        "verify"
+      ],
+      "summary": "Diagnosed when `call.import` references an index outside the import table."
+    },
+    {
+      "code": "IMPORT_NOT_RESOLVED",
+      "stages": [
+        "verify",
+        "link",
+        "run"
+      ],
+      "summary": "Diagnosed when a declared import has no resolved signature (the module was verified without a linker interface)."
+    },
+    {
+      "code": "IMPORT_MODULE_MISSING",
+      "stages": [
+        "link"
+      ],
+      "summary": "Link error: an import's pinned module hash is not present in the component."
+    },
+    {
+      "code": "IMPORT_FUNCTION_MISSING",
+      "stages": [
+        "link"
+      ],
+      "summary": "Link error: the pinned module does not define the imported function name."
+    },
+    {
+      "code": "IMPORT_NOT_EXPORTED",
+      "stages": [
+        "link"
+      ],
+      "summary": "Link error: the pinned module defines the function but does not export it."
+    },
+    {
+      "code": "IMPORT_CYCLE",
+      "stages": [
+        "link"
+      ],
+      "summary": "Link error: the module import graph contains a cycle."
+    },
+    {
+      "code": "HASH_COLLISION",
+      "stages": [
+        "link"
+      ],
+      "summary": "Link error: two different modules claim the same prototype hash."
+    },
+    {
+      "code": "CAPABILITY_EXPIRED",
+      "stages": [
+        "run"
+      ],
+      "summary": "Runtime status: a timed grant reached expiry or the host has no clock."
+    },
+    {
+      "code": "CAPABILITY_REVOKED",
+      "stages": [
+        "run"
+      ],
+      "summary": "Runtime status: the grant's revocation id was reported revoked."
+    },
+    {
+      "code": "CAPABILITY_DENIED",
+      "stages": [
+        "run"
+      ],
+      "summary": "Runtime status: quota exhausted or the host refused the invocation."
+    },
+    {
+      "code": "HOST_ERROR",
+      "stages": [
+        "run"
+      ],
+      "summary": "Runtime status: the capability host returned an error."
+    },
+    {
+      "code": "CALL_DEPTH",
+      "stages": [
+        "run"
+      ],
+      "summary": "Runtime status: the interpreter reached its defensive call-depth bound."
+    },
+    {
+      "code": "INVALID_RUNTIME_STATE",
+      "stages": [
+        "run"
+      ],
+      "summary": "Runtime status: interpreter state violated a verified invariant."
+    },
+    {
+      "code": "STEP_LIMIT",
+      "stages": [
+        "run"
+      ],
+      "summary": "Runtime status: the interpreter exhausted its step budget (`MAX_STEPS`)."
+    },
+    {
+      "code": "BAD_MAGIC",
+      "stages": [
+        "codec"
+      ],
+      "summary": "Codec error: the first eight bytes are not the prototype magic."
+    },
+    {
+      "code": "UNSUPPORTED_VERSION",
+      "stages": [
+        "codec"
+      ],
+      "summary": "Codec error: the encoded draft version differs from this prototype."
+    },
+    {
+      "code": "TRUNCATED",
+      "stages": [
+        "codec"
+      ],
+      "summary": "Codec error: input ended before a field could be read."
+    },
+    {
+      "code": "TRAILING_BYTES",
+      "stages": [
+        "codec"
+      ],
+      "summary": "Codec error: bytes remain after the module was decoded."
+    },
+    {
+      "code": "MALFORMED_UTF8",
+      "stages": [
+        "codec"
+      ],
+      "summary": "Codec error: a string is not valid UTF-8."
+    },
+    {
+      "code": "UNKNOWN_TAG",
+      "stages": [
+        "codec"
+      ],
+      "summary": "Codec error: an unknown type, constant or statement tag was read."
+    },
+    {
+      "code": "UNKNOWN_EFFECT_BITS",
+      "stages": [
+        "codec"
+      ],
+      "summary": "Codec error: an effect word has bits outside the defined effect set."
+    },
+    {
+      "code": "MALFORMED",
+      "stages": [
+        "codec"
+      ],
+      "summary": "Codec error: a structurally invalid field (for example a non-boolean bool)."
+    }
+  ]
+}

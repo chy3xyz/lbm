@@ -1653,3 +1653,119 @@ fn break_exits_loops_early_with_carried_results() {
     );
     assert_eq!(codes(&after, &policy(&[])), vec!["STATEMENT_AFTER_BREAK"]);
 }
+
+#[test]
+fn diagnostic_catalog_matches_campaigns_and_spec() {
+    use lbm_capval::codes::{CATALOG_SCHEMA, Catalog, DIAGNOSTICS, DiagnosticSpec, Stage, catalog};
+
+    let exported = catalog();
+    assert_eq!(exported.schema, CATALOG_SCHEMA);
+    assert_eq!(exported.status, REPORT_STATUS);
+    assert_eq!(exported.draft, DRAFT_VERSION);
+    assert_eq!(exported.code_count, DIAGNOSTICS.len());
+    assert_eq!(exported.code_count, 67);
+    let committed: Catalog = serde_json::from_str(
+        &fs::read_to_string(repo_root().join("tests/capval/diagnostics.json"))
+            .expect("read committed diagnostic catalog"),
+    )
+    .expect("parse committed diagnostic catalog");
+    assert_eq!(committed, exported);
+
+    let mut seen = std::collections::BTreeSet::new();
+    for spec in DIAGNOSTICS {
+        assert!(
+            seen.insert(spec.code),
+            "duplicate diagnostic code {}",
+            spec.code
+        );
+        assert_ne!(spec.code, "OK", "OK is a report marker, not a diagnostic");
+        assert!(!spec.stages.is_empty(), "{} has no stage", spec.code);
+        assert!(
+            spec.stages.windows(2).all(|pair| pair[0] < pair[1]),
+            "{} stages are not in pipeline order",
+            spec.code
+        );
+        assert!(!spec.summary.is_empty(), "{} has no summary", spec.code);
+        let expected: Vec<String> = spec.stages.iter().map(|s| s.as_str().to_string()).collect();
+        let entry = exported
+            .codes
+            .iter()
+            .find(|entry| entry.code == spec.code)
+            .unwrap_or_else(|| panic!("{} missing from export", spec.code));
+        assert_eq!(entry.stages, expected);
+        assert_eq!(entry.summary, spec.summary);
+    }
+    assert_eq!(exported.codes.len(), DIAGNOSTICS.len());
+
+    let stage = |name: &str| match name {
+        "verify" => Stage::Verify,
+        "link" => Stage::Link,
+        "run" => Stage::Run,
+        "codec" => Stage::Codec,
+        other => panic!("unknown report stage {other}"),
+    };
+    let expect = |code: &str, stage: Stage| {
+        let spec = DiagnosticSpec::find(code).unwrap_or_else(|| panic!("code {code} is cataloged"));
+        assert!(
+            spec.reported_by(stage),
+            "{code} is not cataloged for stage {}",
+            stage.as_str()
+        );
+    };
+    let load = |name: &str| -> serde_json::Value {
+        serde_json::from_str(
+            &fs::read_to_string(repo_root().join("tests/capval").join(name))
+                .unwrap_or_else(|error| panic!("read {name}: {error}")),
+        )
+        .unwrap_or_else(|error| panic!("parse {name}: {error}"))
+    };
+
+    for name in ["report.json", "components.json"] {
+        let report = load(name);
+        for case in report["cases"].as_array().expect("cases array") {
+            let code = case["code"].as_str().expect("case code");
+            if code != "OK" {
+                expect(code, stage(case["stage"].as_str().expect("case stage")));
+            }
+        }
+        for check in report["codec_checks"].as_array().expect("codec checks") {
+            let code = check["code"].as_str().expect("check code");
+            assert_ne!(
+                code, "OK",
+                "{name} codec check {} succeeded",
+                check["check"]
+            );
+            expect(code, Stage::Codec);
+        }
+    }
+
+    let spec_doc =
+        fs::read_to_string(repo_root().join("docs/specification/CAP-VALUES-0.2-DRAFT.md"))
+            .expect("read draft specification");
+    for spec in DIAGNOSTICS {
+        assert!(
+            spec_doc.contains(spec.code),
+            "{} is missing from the draft specification",
+            spec.code
+        );
+    }
+    let section = spec_doc
+        .split("## 7. Diagnostics")
+        .nth(1)
+        .expect("diagnostics section")
+        .split("## 8.")
+        .next()
+        .expect("section end");
+    for token in section.split('`').skip(1).step_by(2) {
+        let is_code = token.len() >= 3
+            && token
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
+        if is_code {
+            assert!(
+                DiagnosticSpec::find(token).is_some(),
+                "specification section 7 cites uncataloged code {token}"
+            );
+        }
+    }
+}

@@ -115,7 +115,9 @@ golden vectors or compat tooling.
   `lbm-capval-report/1`); 21 component cases (4 accepted, 5 runtime-rejected,
   12 rejected: 9 verify and 3 link), 4 pinned accepted component fixtures and
   8 corrupted component encodings (`tests/capval/components.json`,
-  `lbm-capval-components/1`).
+  `lbm-capval-components/1`); `codes::DIAGNOSTICS` is the single declaration
+  table for the 67 diagnostic codes (code, reporting stages, summary) and is
+  exported as `tests/capval/diagnostics.json` (`lbm-capval-diagnostics/1`).
 
 ## Findings
 

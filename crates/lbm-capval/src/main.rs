@@ -9,6 +9,7 @@ use std::process::ExitCode;
 use lbm_capval::DRAFT_VERSION;
 use lbm_capval::campaign::{Report, demo_modules, run_campaign};
 use lbm_capval::codec::{encode, encode_component};
+use lbm_capval::codes::{Catalog, catalog};
 use lbm_capval::component_campaign::{ComponentReport, component_demo, run_component_campaign};
 use lbm_capval::eval::{ComponentOutcome, RecordingHost, execute, execute_component};
 use lbm_capval::link::{LinkedComponent, link};
@@ -22,9 +23,10 @@ fn usage() {
          Non-normative 0.2 draft prototype (capability values). Not an LBM 0.1 tool.\n\n\
          Commands:\n\
            campaign [--out DIR] [--check] [--json]\n\
-               Run the deterministic 96-case module campaign and 21-case component\n\
-               campaign; --check fails on drift from tests/capval/report.json or\n\
-               tests/capval/components.json; --out writes both reports into DIR\n\
+               Run the deterministic 96-case module campaign, 21-case component\n\
+               campaign and export the diagnostic catalog; --check fails on drift\n\
+               from tests/capval/report.json, tests/capval/components.json or\n\
+               tests/capval/diagnostics.json; --out writes all three into DIR\n\
            demo [--json]\n\
                Verify, encode and execute the flagship accepted module and the\n\
                flagship linked component\n\n\
@@ -99,7 +101,20 @@ fn command_campaign(args: Vec<String>, root: &Path) -> ExitCode {
                 component_path.display()
             ));
         }
+        let diagnostics = catalog();
+        let diagnostics_path = root.join("tests/capval/diagnostics.json");
+        let committed: Catalog = match read_committed(&diagnostics_path, "diagnostic catalog") {
+            Ok(value) => value,
+            Err(message) => return fail(message),
+        };
+        if committed != diagnostics {
+            return fail(format!(
+                "committed diagnostic catalog {} differs from a fresh build; regenerate with `--out tests/capval`",
+                diagnostics_path.display()
+            ));
+        }
     }
+    let diagnostics = catalog();
     if let Some(dir) = out_dir {
         if let Err(error) = fs::create_dir_all(&dir) {
             return fail(format!("cannot create {}: {error}", dir.display()));
@@ -113,6 +128,10 @@ fn command_campaign(args: Vec<String>, root: &Path) -> ExitCode {
                 "components.json",
                 serde_json::to_string_pretty(&components).unwrap_or_default(),
             ),
+            (
+                "diagnostics.json",
+                serde_json::to_string_pretty(&diagnostics).unwrap_or_default(),
+            ),
         ] {
             let path = dir.join(name);
             if let Err(error) = fs::write(&path, text) {
@@ -125,6 +144,7 @@ fn command_campaign(args: Vec<String>, root: &Path) -> ExitCode {
             "schema": "lbm-capval-campaign/1",
             "module_report": report,
             "component_report": components,
+            "diagnostic_catalog": diagnostics,
         });
         println!(
             "{}",
