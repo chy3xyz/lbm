@@ -12,6 +12,7 @@ use lbm_capval::codec::{encode, encode_component};
 use lbm_capval::codes::{Catalog, catalog};
 use lbm_capval::component_campaign::{ComponentReport, component_demo, run_component_campaign};
 use lbm_capval::eval::{ComponentOutcome, RecordingHost, execute, execute_component};
+use lbm_capval::fuzz::{FuzzConfig, run_campaign as run_fuzz_campaign, seed_inputs};
 use lbm_capval::link::{LinkedComponent, link};
 use lbm_capval::verify::verify;
 use lbm_hash::sha256;
@@ -366,6 +367,88 @@ fn command_demo(args: Vec<String>) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+fn command_fuzz(args: Vec<String>) -> ExitCode {
+    let mut config = FuzzConfig::default();
+    let mut seeds_dir: Option<PathBuf> = None;
+    let mut json = false;
+    let mut iter = args.into_iter();
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--json" => json = true,
+            "--iterations" => match string_arg(&mut iter, "--iterations") {
+                Ok(value) => match value.parse::<u64>() {
+                    Ok(iterations) => config.iterations = iterations,
+                    Err(_) => return fail("--iterations needs a non-negative integer"),
+                },
+                Err(message) => return fail(message),
+            },
+            "--seed" => match string_arg(&mut iter, "--seed") {
+                Ok(value) => {
+                    let hex = value.strip_prefix("0x").unwrap_or(&value);
+                    match u64::from_str_radix(hex, 16) {
+                        Ok(seed) => config.base_seed = seed,
+                        Err(_) => return fail("--seed needs a hexadecimal u64 (0x...)"),
+                    }
+                }
+                Err(message) => return fail(message),
+            },
+            "--seeds" => match string_arg(&mut iter, "--seeds") {
+                Ok(value) => seeds_dir = Some(PathBuf::from(value)),
+                Err(message) => return fail(message),
+            },
+            other => return fail(format!("unknown fuzz option: {other}")),
+        }
+    }
+    if let Some(dir) = seeds_dir {
+        if let Err(error) = fs::create_dir_all(&dir) {
+            return fail(format!("cannot create {}: {error}", dir.display()));
+        }
+        for (index, input) in seed_inputs().iter().enumerate() {
+            let path = dir.join(format!("seed-{index:03}.bin"));
+            if let Err(error) = fs::write(&path, input) {
+                return fail(format!("cannot write {}: {error}", path.display()));
+            }
+        }
+        println!(
+            "capval fuzz seeds: {} written to {}",
+            seed_inputs().len(),
+            dir.display()
+        );
+        return ExitCode::SUCCESS;
+    }
+    match run_fuzz_campaign(&config) {
+        Ok(stats) => {
+            if json {
+                println!(
+                    "{}",
+                    json!({
+                        "status": "prototype-non-normative",
+                        "draft": DRAFT_VERSION,
+                        "base_seed": format!("0x{:016x}", config.base_seed),
+                        "iterations": stats.iterations,
+                        "modules_decoded": stats.modules_decoded,
+                        "modules_verified": stats.modules_verified,
+                        "components_decoded": stats.components_decoded,
+                        "executed": stats.executed,
+                    })
+                );
+            } else {
+                println!(
+                    "capval fuzz: PASS seed=0x{:016x} iterations={} modules_decoded={} modules_verified={} components_decoded={} executed={}",
+                    config.base_seed,
+                    stats.iterations,
+                    stats.modules_decoded,
+                    stats.modules_verified,
+                    stats.components_decoded,
+                    stats.executed
+                );
+            }
+            ExitCode::SUCCESS
+        }
+        Err(failure) => fail(failure),
+    }
+}
+
 fn main() -> ExitCode {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let mut root = PathBuf::from(".");
@@ -388,6 +471,7 @@ fn main() -> ExitCode {
     match command.as_str() {
         "campaign" => command_campaign(rest.to_vec(), &root),
         "demo" => command_demo(rest.to_vec()),
+        "fuzz" => command_fuzz(rest.to_vec()),
         "-h" | "--help" | "help" => {
             usage();
             ExitCode::SUCCESS

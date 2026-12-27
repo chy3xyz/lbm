@@ -40,6 +40,7 @@ members = [
     "crates/lbm-vectors",
     "crates/lbm-delegation",
     "crates/lbm-capval",
+    "crates/lbm-schema",
     "crates/lbm-shadow",
     "crates/lbm-soak",
     "crates/lbm-live-trust",
@@ -103,3 +104,4 @@ lbm-compat = { path = "crates/lbm-compat", version = "0.1.0" }
 lbm-vectors = { path = "crates/lbm-vectors", version = "0.1.0" }
 lbm-delegation = { path = "crates/lbm-delegation", version = "0.1.0" }
 lbm-capval = { path = "crates/lbm-capval", version = "0.1.0" }
+lbm-schema = { path = "crates/lbm-schema", version = "0.1.0" }

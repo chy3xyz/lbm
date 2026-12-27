@@ -26,3 +26,9 @@ cargo test --workspace
 
 echo "==> lbm-fuzz campaign"
 cargo run -q -p lbm-fuzz -- --iterations 20000
+
+echo "==> lbm-capval prototype fuzz campaign"
+cargo run -q -p lbm-capval -- fuzz --iterations 20000
+
+echo "==> lbm-schema JSON Schema validation"
+cargo run -q -p lbm-schema -- --root .

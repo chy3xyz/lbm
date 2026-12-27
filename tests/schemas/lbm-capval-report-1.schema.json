@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "lbm-capval-report/1",
+  "title": "0.2 capability-values prototype module campaign report",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "status", "draft", "total", "accepted", "rejected", "runtime_rejected", "codec_roundtrip", "codec_rejected", "cases", "fixtures", "codec_checks"],
+  "properties": {
+    "schema": {"const": "lbm-capval-report/1"},
+    "status": {"const": "prototype-non-normative"},
+    "draft": {"const": "0.2.0-draft"},
+    "total": {"$ref": "#/$defs/count"},
+    "accepted": {"$ref": "#/$defs/count"},
+    "rejected": {"$ref": "#/$defs/count"},
+    "runtime_rejected": {"$ref": "#/$defs/count"},
+    "codec_roundtrip": {"$ref": "#/$defs/count"},
+    "codec_rejected": {"$ref": "#/$defs/count"},
+    "cases": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/case"}},
+    "fixtures": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/fixture"}},
+    "codec_checks": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/codec_check"}}
+  },
+  "$defs": {
+    "count": {"type": "integer", "minimum": 0},
+    "case": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["case", "outcome", "stage", "code"],
+      "properties": {
+        "case": {"type": "string", "minLength": 1},
+        "outcome": {"enum": ["accept", "reject", "runtime-reject"]},
+        "stage": {"enum": ["verify", "run"]},
+        "code": {"type": "string", "minLength": 1}
+      }
+    },
+    "fixture": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fixture", "proto_bytes", "proto_hash"],
+      "properties": {
+        "fixture": {"type": "string", "minLength": 1},
+        "proto_bytes": {"type": "integer", "minimum": 1},
+        "proto_hash": {"type": "string", "minLength": 64, "maxLength": 64}
+      }
+    },
+    "codec_check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["check", "code"],
+      "properties": {
+        "check": {"type": "string", "minLength": 1},
+        "code": {"type": "string", "minLength": 1}
+      }
+    }
+  }
+}

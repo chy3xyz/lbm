@@ -935,6 +935,43 @@ fn capability_values_draft_is_recorded() {
             "lbm-capval/src/lib.rs must cover {needle:?}"
         );
     }
+    let capval_fuzz = read("crates/lbm-capval/src/fuzz.rs");
+    for needle in [
+        "pub fn check_input",
+        "pub fn run_campaign",
+        "pub fn seed_inputs",
+        "INVALID_RUNTIME_STATE",
+    ] {
+        assert!(
+            capval_fuzz.contains(needle),
+            "lbm-capval/src/fuzz.rs must cover {needle:?}"
+        );
+    }
+    assert!(read("fuzz/fuzz_targets/capval_codec.rs").contains("check_input"));
+    assert!(read("fuzz/Cargo.toml").contains("capval_codec"));
+    assert!(read("scripts/fuzz-targets.sh").contains("capval_codec"));
+    let schema = read("crates/lbm-schema/src/lib.rs");
+    for needle in [
+        "#![forbid(unsafe_code)]",
+        "#![deny(missing_docs)]",
+        "lbm-schema-report/1",
+        "https://json-schema.org/draft/2020-12/schema",
+        "pub const ARTIFACTS",
+    ] {
+        assert!(
+            schema.contains(needle),
+            "lbm-schema/src/lib.rs must cover {needle:?}"
+        );
+    }
+    let schema_guide = read("docs/guide/JSON-SCHEMA.md");
+    for needle in ["tests/schemas/", "lbm-schema", "not a specification change"] {
+        assert!(
+            schema_guide.contains(needle),
+            "docs/guide/JSON-SCHEMA.md must cover {needle:?}"
+        );
+    }
+    assert!(read("README.md").contains("docs/guide/JSON-SCHEMA.md"));
+    assert!(read("README.md").contains("`schema.rs`"));
     let codes = read("crates/lbm-capval/src/codes.rs");
     for needle in [
         "CAP_USE_AFTER_MOVE",
@@ -1455,11 +1492,11 @@ fn production_evidence_tooling_is_recorded() {
     }
     let changelog = read("CHANGELOG.md");
     assert!(changelog.contains("Production-validation evidence tooling (ADR-031)"));
-    assert!(changelog.contains("422 total"));
+    assert!(changelog.contains("431 total"));
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("ADR-031"));
     assert!(roadmap.contains("Production validation evidence tooling (ADR-031)"));
-    assert!(roadmap.contains("422 passing"));
+    assert!(roadmap.contains("431 passing"));
     let gate_doc = read("docs/security/RELEASE-GATE.md");
     for needle in [
         "Optional evidence promotion",
@@ -1597,11 +1634,11 @@ fn trust_hardening_batch_is_recorded() {
 
     let readme = read("README.md");
     assert!(readme.contains("ADR-032"));
-    assert!(readme.contains("422 tests"));
+    assert!(readme.contains("431 tests"));
     let changelog = read("CHANGELOG.md");
     assert!(changelog.contains("0.1.1 trust-hardening batch (ADR-032)"));
-    assert!(changelog.contains("422 total"));
+    assert!(changelog.contains("431 total"));
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("0.1.1 trust-hardening batch (ADR-032)"));
-    assert!(roadmap.contains("422 passing"));
+    assert!(roadmap.contains("431 passing"));
 }

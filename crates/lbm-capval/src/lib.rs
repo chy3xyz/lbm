@@ -27,6 +27,7 @@ pub mod codec;
 pub mod codes;
 pub mod component_campaign;
 pub mod eval;
+pub mod fuzz;
 pub mod ir;
 pub mod link;
 pub mod verify;

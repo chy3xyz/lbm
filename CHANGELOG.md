@@ -10,6 +10,26 @@ with every entry.
 
 ### Added
 
+- **JSON Schema validation of committed exports.** New dependency-free
+  `lbm-schema` crate (`lbm-schema-report/1`) validates five machine-readable
+  artifacts against Draft 2020-12 subset schemas in `tests/schemas/`:
+  `lbm-vectors/1`, `lbm-cli/1` (from a captured `lbm-cli version --json`
+  envelope), `lbm-capval-report/1`, `lbm-capval-components/1` and
+  `lbm-capval-diagnostics/1`. The manifest is checked for uniqueness and
+  `$schema`/`$id`/`schema` consistency; `lbm-schema --root .` runs in
+  `scripts/check.sh` and CI. The 0.2 prototype schemas complement, rather than
+  modify, the 0.1 golden vector corpus (`docs/guide/JSON-SCHEMA.md`).
+- **Deterministic fuzzing for the 0.2 capability-values prototype (ADR-030).**
+  `lbm-capval::fuzz` adds a dependency-free xorshift64* campaign over mutated
+  canonical module/component encodings (`lbm-capval fuzz [--iterations N]
+  [--seed 0xHEX] [--seeds DIR]`). Every input is checked for panic freedom,
+  exact canonical re-encoding, hash agreement and deterministic execution,
+  while accepting cataloged runtime rejections and rejecting defensive
+  `INVALID_RUNTIME_STATE`. A sixth cargo-fuzz target `capval_codec` shares
+  `check_input` with 20 generated seeds; `scripts/fuzz-targets.sh` runs it in
+  the smoke suite while the 72-hour ADR-023 TCB gate stays on the five 0.1
+  targets. `scripts/check.sh` runs 20k prototype iterations; workspace test
+  count is 431 total.
 - **Exported diagnostic catalog for the 0.2 capability-values prototype
   (ADR-030).** `lbm-capval::codes` now declares every diagnostic once in a
   `DIAGNOSTICS` table (code, reporting layers among `verify`/`link`/`run`/

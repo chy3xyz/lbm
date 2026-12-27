@@ -117,7 +117,11 @@ golden vectors or compat tooling.
   8 corrupted component encodings (`tests/capval/components.json`,
   `lbm-capval-components/1`); `codes::DIAGNOSTICS` is the single declaration
   table for the 67 diagnostic codes (code, reporting stages, summary) and is
-  exported as `tests/capval/diagnostics.json` (`lbm-capval-diagnostics/1`).
+  exported as `tests/capval/diagnostics.json` (`lbm-capval-diagnostics/1`),
+  with schemas for all three reports in `tests/schemas/` checked by `lbm-schema`;
+  `fuzz` / `capval_codec` provide deterministic and coverage-guided fuzzing of
+  the prototype byte boundary (canonical re-encoding, hashes, deterministic
+  execution), separate from the 72-hour 0.1 TCB gate.
 
 ## Findings
 

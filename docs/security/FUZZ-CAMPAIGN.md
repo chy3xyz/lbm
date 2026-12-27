@@ -19,6 +19,12 @@ ADR-023 and `docs/ROADMAP-production.md` exit criterion 3 require:
 4. `cargo audit`, `cargo deny check` and SBOM validation clean (CI `security`
    job already enforces these).
 
+A sixth cargo-fuzz target, `capval_codec`, covers the non-normative 0.2
+prototype byte boundary via `lbm_capval::fuzz::check_input`. It runs in the
+`./scripts/fuzz-targets.sh` smoke suite but is **excluded** from the ADR-023
+72-hour TCB gate and from `scripts/fuzz-campaign.sh`; prototype findings do not
+promote or block the 0.1 production evidence.
+
 The campaign is sequential by default (about 15 days of wall-clock time on one
 runner). With `--parallel` and one core per target it completes in about 72
 hours wall-clock; the gate still requires 72 hours **per target**, not 72 hours

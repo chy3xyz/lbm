@@ -320,8 +320,12 @@ committed; regenerate before relying on them.
 | `tests/shadow/report.json`, `tests/shadow/corpus.jsonl` | `lbm-shadow-report/1` | **Synthetic fixture, not gate evidence:** 40 records → 34 unique plans (16 accepted, 18 rejected, 0 malformed plans, 0 malformed records, 6 duplicates), `provenance: synthetic`, `captured_unique_plans: 0`, `sanitized: false`, `gate_eligible: false` | `cargo run -q -p lbm-shadow -- run --corpus tests/shadow/corpus.jsonl --out tests/shadow` |
 | `docs/TRANSPARENCY.md` | generated snapshot | Aggregate of the reports above plus waivers and open work | `cargo run -p lbm-flywheel -- --root . --transparency` |
 
-`tests/capval/*` is the non-normative 0.2 draft prototype and is listed for
-completeness only; it is out of the 0.1 review scope unless separately scoped.
+| `tests/schemas/*.schema.json`, `tests/schemas/examples/lbm-cli-1.json` | `lbm-schema-report/1` | Draft 2020-12 subset schemas for `lbm-vectors/1`, `lbm-cli/1` and the three `lbm-capval` exports; `lbm-schema --root .` checks manifest uniqueness and document shape | `cargo run -q -p lbm-schema -- --root .` |
+
+`tests/capval/*`, `tests/schemas/lbm-capval-*`, `lbm-capval fuzz` and
+`capval_codec` are the non-normative 0.2 draft prototype and are listed for
+completeness only; they are out of the 0.1 review scope and the 72-hour TCB
+gate unless separately scoped.
 
 `tests/shadow/report.json` is the path `stage1-real-traffic` reads, but the
 committed file exercises the pipeline only: `lbm-shadow` never executes a plan
@@ -355,7 +359,7 @@ checklist row gets a verdict and every finding is reproducible.
 | Document and design review | Compare specs ([BINARY-0.1.md](../specification/BINARY-0.1.md), [VERIFIER-0.1.md](../specification/VERIFIER-0.1.md), [EFFECT-0.1.md](../specification/EFFECT-0.1.md), [RESOURCE-0.1.md](../specification/RESOURCE-0.1.md), [EVIDENCE-0.1.md](../specification/EVIDENCE-0.1.md), [SCP-0.1.md](../specification/SCP-0.1.md), [REGISTRY-0.1.md](../specification/REGISTRY-0.1.md), [PROOF-0.1.md](../specification/PROOF-0.1.md), [FUZZ-0.1.md](../specification/FUZZ-0.1.md)), the ADRs and the architecture docs against the code | Findings where an invariant stated in a spec, ADR or doc is not enforced by code or test |
 | Targeted manual review | Walk checklist rows 1–10 ([SECURITY-REVIEW-CHECKLIST.md](SECURITY-REVIEW-CHECKLIST.md) §2): each area's questions, evidence to request and pass condition | One written verdict per row: pass / findings / not reviewed |
 | Adversarial testing | Hand-crafted malformed modules, capsules, policies, registry images and delegation tokens; planner-based bypass attempts; broker path, symlink and network probes; CLI/MCP argument injection attempts | Reproducer per attempt with observed vs expected |
-| Differential / fuzzing | Run the five cargo-fuzz targets (`./scripts/fuzz-targets.sh <seconds>`), `./scripts/fuzz-campaign.sh` for a reviewer-chosen duration, `lbm-differential`, `lbm-fuzz` | Any crash or divergence is a finding with its artifact; record duration and toolchain |
+| Differential / fuzzing | Run the five TCB cargo-fuzz targets plus the `capval_codec` prototype target (`./scripts/fuzz-targets.sh <seconds>`), `./scripts/fuzz-campaign.sh` for a reviewer-chosen duration, `lbm-differential`, `lbm-fuzz`, `lbm-capval fuzz` | Any crash or divergence is a finding with its artifact; record duration and toolchain |
 | Reproduction harness | Every finding must reproduce from the record alone on the pinned commit and recorded toolchain; every fix is verified by a test that fails on the old commit and passes on the new one | Reproducer command in each finding record; retest note per fix |
 
 The authoritative per-area questions, evidence requests, severity rubric,

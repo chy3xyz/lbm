@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "lbm-cli/1",
+  "title": "CLI JSON envelope",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "command", "ok", "data", "error"],
+  "properties": {
+    "schema": {"const": "lbm-cli/1"},
+    "command": {"type": "string", "minLength": 1},
+    "ok": {"type": "boolean"},
+    "data": {"type": ["object", "null"]},
+    "error": {"type": ["string", "null"]}
+  },
+  "anyOf": [
+    {
+      "properties": {
+        "ok": {"const": true},
+        "error": {"const": null},
+        "data": {"type": "object"}
+      }
+    },
+    {
+      "properties": {
+        "ok": {"const": false},
+        "error": {"type": "string", "minLength": 1},
+        "data": {"type": ["object", "null"]}
+      }
+    }
+  ]
+}

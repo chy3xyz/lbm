@@ -330,6 +330,7 @@ dependencies = [
  "lbm-release-proof",
  "lbm-resource",
  "lbm-runtime",
+ "lbm-schema",
  "lbm-scp",
  "lbm-sdk",
  "lbm-slo",
@@ -662,6 +663,15 @@ dependencies = [
  "lbm-interpreter",
  "lbm-ir",
  "lbm-verifier",
+ "thiserror",
+]
+
+[[package]]
+name = "lbm-schema"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
  "thiserror",
 ]
 

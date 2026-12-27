@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "lbm-vectors/1",
+  "title": "Golden conformance vectors",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "format_version", "abi_version", "generator", "counts", "digest", "vectors"],
+  "properties": {
+    "schema": {"const": "lbm-vectors/1"},
+    "format_version": {"type": "string", "minLength": 1},
+    "abi_version": {"type": "integer", "minimum": 1},
+    "generator": {"const": "lbm-vectors"},
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["execute", "parse", "plan", "verify"],
+      "properties": {
+        "execute": {"$ref": "#/$defs/count"},
+        "parse": {"$ref": "#/$defs/count"},
+        "plan": {"$ref": "#/$defs/count"},
+        "verify": {"$ref": "#/$defs/count"}
+      }
+    },
+    "digest": {"type": "string", "minLength": 64, "maxLength": 64},
+    "vectors": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/vector"}}
+  },
+  "$defs": {
+    "count": {"type": "integer", "minimum": 0},
+    "vector": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "family", "description", "input", "expect"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "family": {"enum": ["parse", "plan", "verify", "execute"]},
+        "description": {"type": "string"},
+        "input": {"type": "object"},
+        "policy": {"type": "object"},
+        "expect": {"type": "object"}
+      }
+    }
+  }
+}

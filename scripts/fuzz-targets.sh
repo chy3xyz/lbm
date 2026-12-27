@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Coverage-guided fuzzing smoke run for every cargo-fuzz target.
 #
+# The first five are the 0.1 TCB targets of the ADR-023 release gate;
+# capval_codec is an additional non-normative 0.2 prototype target and is
+# deliberately excluded from the 72-hour gate (scripts/fuzz-campaign.sh).
+#
 # Each target runs against a scratch copy of the committed seed corpus
 # (`fuzz/corpus/<target>/seed-*.bin`) so libFuzzer's newly discovered inputs
 # never dirty the committed corpus. Requires cargo-fuzz + a nightly toolchain:
@@ -21,7 +25,7 @@ fi
 TOOLCHAIN="${LBM_FUZZ_TOOLCHAIN:-nightly}"
 SCRATCH="${LBM_FUZZ_SCRATCH:-target/fuzz-corpus}"
 
-for target in parser verifier runtime capsule registry; do
+for target in parser verifier runtime capsule registry capval_codec; do
   corpus="$SCRATCH/$target"
   rm -rf "$corpus"
   mkdir -p "$corpus"

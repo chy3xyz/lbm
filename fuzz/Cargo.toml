@@ -13,6 +13,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 lbm-fuzz = { path = "../crates/lbm-fuzz" }
+lbm-capval = { path = "../crates/lbm-capval" }
 
 [[bin]]
 name = "parser"
@@ -50,3 +51,10 @@ doc = false
 bench = false
 
 [workspace]
+
+[[bin]]
+name = "capval_codec"
+path = "fuzz_targets/capval_codec.rs"
+test = false
+doc = false
+bench = false
