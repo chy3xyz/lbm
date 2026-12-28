@@ -245,11 +245,11 @@ fn campaign_matches_committed_report() {
     assert_eq!(fresh.schema, REPORT_SCHEMA);
     assert_eq!(fresh.status, REPORT_STATUS);
     assert_eq!(fresh.draft, DRAFT_VERSION);
-    assert_eq!(fresh.total, 96);
-    assert_eq!(fresh.accepted, 20);
-    assert_eq!(fresh.rejected, 65);
+    assert_eq!(fresh.total, 100);
+    assert_eq!(fresh.accepted, 23);
+    assert_eq!(fresh.rejected, 66);
     assert_eq!(fresh.runtime_rejected, 11);
-    assert_eq!(fresh.codec_roundtrip, 20);
+    assert_eq!(fresh.codec_roundtrip, 23);
     assert_eq!(fresh.codec_rejected, 14);
     let case = |name: &str| {
         fresh
@@ -388,7 +388,11 @@ fn campaign_matches_committed_report() {
         case("loop_derives_outer_capability").code,
         "CAP_MOVED_IN_LOOP"
     );
-    assert_eq!(case("return_inside_loop").code, "RETURN_IN_LOOP");
+    assert_eq!(
+        case("loop_return_moves_frozen_capability").code,
+        "CAP_MOVED_IN_LOOP"
+    );
+    assert_eq!(case("carried_capability_widens").code, "CAP_EFFECT_BOUND");
     assert_eq!(case("use_after_branch_move").code, "CAP_USE_AFTER_MOVE");
     assert_eq!(case("loop_bound_exceeds_limit").code, "LIMIT_EXCEEDED");
     assert_eq!(case("nesting_exceeds_limit").code, "LIMIT_EXCEEDED");
@@ -416,7 +420,7 @@ fn campaign_matches_committed_report() {
     for check in &fresh.codec_checks {
         assert_ne!(check.code, "UNEXPECTED_OK", "codec check {}", check.check);
     }
-    assert_eq!(fresh.fixtures.len(), 20);
+    assert_eq!(fresh.fixtures.len(), 23);
     for fixture in &fresh.fixtures {
         assert_eq!(fixture.proto_hash.len(), 64);
     }
@@ -1025,8 +1029,8 @@ fn structured_control_flow_ownership_and_budget() {
     assert_eq!(outcome.emitted, vec![b"r".to_vec(), b"r".to_vec()]);
     assert_eq!(host.calls().len(), 2);
 
-    // Loop verifier rejections: moving an entry capability, returning from
-    // inside a body, non-bool condition, escaping branch local, count limit.
+    // Loop verifier rejections: moving an entry capability, returning a frozen
+    // capability, non-bool condition, escaping branch local, count limit.
     let moved = proto(
         vec![emit_grant(0, 0, 0, "")],
         vec![run_fn(vec![
@@ -1039,14 +1043,32 @@ fn structured_control_flow_ownership_and_budget() {
     assert_eq!(codes(&moved, &emit_policy), vec!["CAP_MOVED_IN_LOOP"]);
 
     let returned = proto(
-        Vec::new(),
-        vec![run_fn(vec![
-            loop_stmt(1, vec![cbytes(1, b"x"), Stmt::Return { values: vec![1] }]),
-            cbytes(2, b"ok"),
-            Stmt::Return { values: vec![2] },
-        ])],
+        vec![emit_grant(0, 0, 0, "")],
+        vec![
+            run_fn(vec![
+                Stmt::CapRef { dst: 1, grant: 0 },
+                Stmt::Call {
+                    dsts: vec![2],
+                    function: 1,
+                    args: vec![1],
+                },
+                Stmt::Drop { value: 2 },
+                cbytes(3, b"ok"),
+                Stmt::Return { values: vec![3] },
+            ]),
+            Function {
+                name: "leak".into(),
+                params: vec![Type::Cap(EffectSet::PURE)],
+                returns: vec![Type::Cap(EffectSet::PURE)],
+                effects: EffectSet::PURE,
+                body: vec![
+                    loop_stmt(1, vec![Stmt::Return { values: vec![0] }]),
+                    Stmt::Return { values: vec![0] },
+                ],
+            },
+        ],
     );
-    assert_eq!(codes(&returned, &empty_policy), vec!["RETURN_IN_LOOP"]);
+    assert_eq!(codes(&returned, &emit_policy), vec!["CAP_MOVED_IN_LOOP"]);
 
     let bad_cond = proto(
         Vec::new(),
@@ -1655,6 +1677,119 @@ fn break_exits_loops_early_with_carried_results() {
 }
 
 #[test]
+fn early_return_from_loops_and_carried_bound_monotonicity() {
+    let plain = proto(
+        Vec::new(),
+        vec![run_fn(vec![
+            loop_stmt(
+                3,
+                vec![cbytes(1, b"found"), Stmt::Return { values: vec![1] }],
+            ),
+            cbytes(2, b"ok"),
+            Stmt::Return { values: vec![2] },
+        ])],
+    );
+    assert!(verify(&plain, &policy(&[])).is_empty());
+    let outcome = execute(&plain, &mut RecordingHost::new(), 7).expect("execute plain");
+    assert_eq!(outcome.returned, b"found");
+
+    let nested = proto(
+        Vec::new(),
+        vec![run_fn(vec![
+            cbool(1, true),
+            carried_loop(
+                3,
+                vec![carry(1, 2, 3)],
+                vec![
+                    if_stmt(
+                        2,
+                        vec![cbytes(4, b"hit"), Stmt::Return { values: vec![4] }],
+                        vec![],
+                    ),
+                    cont(&[2]),
+                ],
+            ),
+            cbytes(5, b"ok"),
+            Stmt::Return { values: vec![5] },
+        ])],
+    );
+    assert!(verify(&nested, &policy(&[])).is_empty());
+    let outcome = execute(&nested, &mut RecordingHost::new(), 7).expect("execute nested");
+    assert_eq!(outcome.returned, b"hit");
+
+    let freeze = proto(
+        vec![emit_grant(0, 0, 0, "")],
+        vec![
+            run_fn(vec![
+                Stmt::CapRef { dst: 1, grant: 0 },
+                Stmt::Call {
+                    dsts: vec![2],
+                    function: 1,
+                    args: vec![1],
+                },
+                Stmt::Drop { value: 2 },
+                cbytes(3, b"ok"),
+                Stmt::Return { values: vec![3] },
+            ]),
+            Function {
+                name: "leak".into(),
+                params: vec![Type::Cap(EffectSet::PURE)],
+                returns: vec![Type::Cap(EffectSet::PURE)],
+                effects: EffectSet::PURE,
+                body: vec![
+                    loop_stmt(1, vec![Stmt::Return { values: vec![0] }]),
+                    Stmt::Return { values: vec![0] },
+                ],
+            },
+        ],
+    );
+    assert_eq!(
+        codes(&freeze, &policy(&["OUTPUT_EMIT"])),
+        vec!["CAP_MOVED_IN_LOOP"]
+    );
+
+    let narrow = proto(
+        vec![
+            read_grant("repo/data", 0, 0, DELEGATION_ALLOWED),
+            emit_grant(0, 0, 0, ""),
+        ],
+        vec![run_fn(vec![
+            Stmt::CapRef { dst: 1, grant: 0 },
+            carried_loop(
+                2,
+                vec![carry(1, 2, 3)],
+                vec![Stmt::CapRef { dst: 4, grant: 1 }, cont(&[4])],
+            ),
+            Stmt::Drop { value: 3 },
+            cbytes(5, b"ok"),
+            Stmt::Return { values: vec![5] },
+        ])],
+    );
+    assert!(verify(&narrow, &policy(&["OUTPUT_EMIT", "FILE_READ"])).is_empty());
+    let outcome = execute(&narrow, &mut RecordingHost::new(), 7).expect("execute narrow");
+    assert_eq!(outcome.returned, b"ok");
+
+    let widen = proto(
+        vec![emit_grant(0, 0, 0, ""), read_grant("repo/data", 0, 0, 0)],
+        vec![run_fn(vec![
+            Stmt::CapRef { dst: 1, grant: 0 },
+            carried_loop(
+                2,
+                vec![carry(1, 2, 3)],
+                vec![Stmt::CapRef { dst: 4, grant: 1 }, cont(&[4])],
+            ),
+            Stmt::Drop { value: 3 },
+            cbytes(5, b"ok"),
+            Stmt::Return { values: vec![5] },
+        ])],
+    );
+    assert_eq!(
+        codes(&widen, &policy(&["OUTPUT_EMIT", "FILE_READ"])),
+        vec!["CAP_EFFECT_BOUND"]
+    );
+}
+
+#[test]
 fn diagnostic_catalog_matches_campaigns_and_spec() {
     use lbm_capval::codes::{CATALOG_SCHEMA, Catalog, DIAGNOSTICS, DiagnosticSpec, Stage, catalog};
 
@@ -1663,7 +1798,7 @@ fn diagnostic_catalog_matches_campaigns_and_spec() {
     assert_eq!(exported.status, REPORT_STATUS);
     assert_eq!(exported.draft, DRAFT_VERSION);
     assert_eq!(exported.code_count, DIAGNOSTICS.len());
-    assert_eq!(exported.code_count, 67);
+    assert_eq!(exported.code_count, 66);
     let committed: Catalog = serde_json::from_str(
         &fs::read_to_string(repo_root().join("tests/capval/diagnostics.json"))
             .expect("read committed diagnostic catalog"),

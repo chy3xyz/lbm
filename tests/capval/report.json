@@ -2,11 +2,11 @@
   "schema": "lbm-capval-report/1",
   "status": "prototype-non-normative",
   "draft": "0.2.0-draft",
-  "total": 96,
-  "accepted": 20,
-  "rejected": 65,
+  "total": 100,
+  "accepted": 23,
+  "rejected": 66,
   "runtime_rejected": 11,
-  "codec_roundtrip": 20,
+  "codec_roundtrip": 23,
   "codec_rejected": 14,
   "cases": [
     {
@@ -194,6 +194,24 @@
       "outcome": "runtime-reject",
       "stage": "run",
       "code": "CAPABILITY_EXPIRED"
+    },
+    {
+      "case": "loop_early_return",
+      "outcome": "accept",
+      "stage": "run",
+      "code": "OK"
+    },
+    {
+      "case": "loop_early_return_in_branch",
+      "outcome": "accept",
+      "stage": "run",
+      "code": "OK"
+    },
+    {
+      "case": "carried_capability_narrows",
+      "outcome": "accept",
+      "stage": "run",
+      "code": "OK"
     },
     {
       "case": "use_after_move",
@@ -412,10 +430,16 @@
       "code": "CAP_MOVED_IN_LOOP"
     },
     {
-      "case": "return_inside_loop",
+      "case": "loop_return_moves_frozen_capability",
       "outcome": "reject",
       "stage": "verify",
-      "code": "RETURN_IN_LOOP"
+      "code": "CAP_MOVED_IN_LOOP"
+    },
+    {
+      "case": "carried_capability_widens",
+      "outcome": "reject",
+      "stage": "verify",
+      "code": "CAP_EFFECT_BOUND"
     },
     {
       "case": "use_after_branch_move",
@@ -686,6 +710,21 @@
       "fixture": "break_carried_loop_early",
       "proto_bytes": 293,
       "proto_hash": "38770236ade4fa80797f26ef54e3287077083faa299dc723d592af9ef98666ef"
+    },
+    {
+      "fixture": "loop_early_return",
+      "proto_bytes": 127,
+      "proto_hash": "ea6e51fa9ee13ccffeb1849736d4241a274589b106d4b276df49d50ed2fa6e6b"
+    },
+    {
+      "fixture": "loop_early_return_in_branch",
+      "proto_bytes": 170,
+      "proto_hash": "3dce4746e6b2c5893d7c78468581d627a0cfe5b7eab7c9e4da3ba9abae4c1de4"
+    },
+    {
+      "fixture": "carried_capability_narrows",
+      "proto_bytes": 302,
+      "proto_hash": "9c90ae914b13b2a28354a848a9f7a4203480a4a1528cbec548955ca27dc4e08c"
     }
   ],
   "codec_checks": [

@@ -547,11 +547,8 @@ impl<H: ProtoHost> Interpreter<'_, H> {
                         'plain: for _ in 0..*count {
                             match self.exec_block(body, env, depth + 1)? {
                                 None => {}
-                                Some(Control::Return(_)) => {
-                                    return Err(RunError::new(
-                                        RETURN_IN_LOOP,
-                                        "Return executed inside a loop body",
-                                    ));
+                                Some(Control::Return(values)) => {
+                                    return Ok(Some(Control::Return(values)));
                                 }
                                 Some(Control::Break(values)) => {
                                     if !values.is_empty() {
@@ -587,11 +584,8 @@ impl<H: ProtoHost> Interpreter<'_, H> {
                             }
                             if let Some(control) = self.exec_block(rest, env, depth + 1)? {
                                 match control {
-                                    Control::Return(_) => {
-                                        return Err(RunError::new(
-                                            RETURN_IN_LOOP,
-                                            "Return executed inside a loop body",
-                                        ));
+                                    Control::Return(values) => {
+                                        return Ok(Some(Control::Return(values)));
                                     }
                                     Control::Break(values) => {
                                         if values.len() != carries.len() {

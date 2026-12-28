@@ -3,6 +3,7 @@
 Status: proposed (exploratory prototype only)
 Snapshot: 2026-12-24
 Related: ADR-022 (P2 deferral), ADR-029 (host-side delegation chains),
+ADR-033 (0.2 semantic baseline, which refines the decisions recorded here),
 `docs/specification/CAP-VALUES-0.2-DRAFT.md`
 
 ## Context
@@ -21,7 +22,7 @@ capability values can be added without losing the static guarantees that make
 non-normative prototype crate (prototype IR, verifier, component linker,
 interpreter, prototype encoding including structured control flow with branch
 result bindings, loop-carried bindings and early loop exit, hash-pinned
-component linking, 96-case module campaign and 21-case component campaign). It
+component linking, 100-case module campaign and 21-case component campaign). It
 does not change the 0.1 module format, verifier, runtime, pinned hashes,
 golden vectors or compat tooling.
 
@@ -66,8 +67,9 @@ golden vectors or compat tooling.
   `IMPORT_NOT_RESOLVED`) with imported calls checked against resolved
   signatures from `verify_with_imports`, and control-flow ownership: lexical
   block scopes (`VALUE_OUT_OF_SCOPE`), affine branch joins, divergent `Return`
-  branches, capability-invariant loops (`CAP_MOVED_IN_LOOP`), no `Return` in
-  loops (`RETURN_IN_LOOP`), carried-loop bindings with a final top-level
+  branches, capability-invariant loops (`CAP_MOVED_IN_LOOP`), early `Return`
+  from loops guarded against frozen-entry capability escape
+  (`CAP_MOVED_IN_LOOP`), carried-loop bindings with a final top-level
   `continue` (`CONTINUE_REQUIRED`, `CONTINUE_MISPLACED`, `CONTINUE_ARITY`,
   carried capability ownership and effect-bound checks), early loop exit with
   `break` (`BREAK_MISPLACED`, `BREAK_ARITY`, `STATEMENT_AFTER_BREAK`; break
@@ -109,14 +111,14 @@ golden vectors or compat tooling.
   (`LBM02LNK`) list the root hash and length-prefixed canonical module
   sections, and decoding enforces canonical module bytes, resolvable imports
   and canonical link order.
-* `campaign` / `component_campaign`: 96 module cases (20 accepted, 11
-  runtime-rejected, 65 verify-rejected), 20 pinned accepted module fixtures
+* `campaign` / `component_campaign`: 100 module cases (23 accepted, 11
+  runtime-rejected, 66 verify-rejected), 23 pinned accepted module fixtures
   and 14 corrupted module encodings (`tests/capval/report.json`,
   `lbm-capval-report/1`); 21 component cases (4 accepted, 5 runtime-rejected,
   12 rejected: 9 verify and 3 link), 4 pinned accepted component fixtures and
   8 corrupted component encodings (`tests/capval/components.json`,
   `lbm-capval-components/1`); `codes::DIAGNOSTICS` is the single declaration
-  table for the 67 diagnostic codes (code, reporting stages, summary) and is
+  table for the 66 diagnostic codes (code, reporting stages, summary) and is
   exported as `tests/capval/diagnostics.json` (`lbm-capval-diagnostics/1`),
   with schemas for all three reports in `tests/schemas/` checked by `lbm-schema`;
   `fuzz` / `capval_codec` provide deterministic and coverage-guided fuzzing of
@@ -174,7 +176,8 @@ golden vectors or compat tooling.
    continuing branch is consumed after the join (a `Return`-ing branch
    diverges and is excluded); capability-invariant loops, where entry
    capabilities may only be borrowed inside the body (`CAP_MOVED_IN_LOOP`)
-   and `Return` is rejected (`RETURN_IN_LOOP`); and carried loops, where each
+   and `Return` may exit the function only if it does not move a frozen
+   loop-entry capability (`CAP_MOVED_IN_LOOP`); and carried loops, where each
    carried `init` is moved into the loop, the per-iteration `binding` owns
    the carried capability, a final top-level `continue` hands the next
    iteration its state, and the `result` bindings appear after the loop.
@@ -203,10 +206,10 @@ golden vectors or compat tooling.
    100000-step interpreter budget (`STEP_LIMIT`). This is sound but
    deliberately restrictive: carries are an explicit fixed tuple rather than
    general SSA phi nodes, branch results join only by union, early loop exit
-   is only `break` (no early `Return` and no general `while` condition), and
-   carried capability bounds do not vary across iterations. Whether 0.2
-   should keep these restrictions or adopt a region/borrow discipline is
-   still open.
+   is `break` or early function `Return` (no separate `while` construct), and
+   carried capability bounds are monotone non-increasing (narrowing allowed,
+   widening rejected). ADR-033 decides these semantic choices and defers a
+   region/borrow discipline; the prototype implements them.
 7. **Hash-pinned imports make the component graph acyclic by construction
    and keep handles self-describing.** An import pins
    `(proto_hash, exported function)`; because the pin is inside the importing
@@ -257,9 +260,9 @@ golden vectors or compat tooling.
 The repository gains a runnable prototype, committed module and component
 reports and a draft specification chapter, without touching the 0.1 trust
 boundary. Users who see `lbm-capval` must treat it as a draft experiment.
-Promotion requires: a complete 0.2 specification (richer control flow,
-memory/bytes interop, ownership transfer across calls, error semantics,
-component/package resolution beyond pinned hashes), demand evidence from real
+Promotion requires: a complete 0.2 specification built on the semantic
+baseline decided in ADR-033 (concrete memory/bytes interop, ownership transfer
+across calls, component/package resolution beyond pinned hashes), demand evidence from real
 programs, a new format version with migration, regenerated fixtures/vectors
 and the existing security gates. Until then, the production-relevant
 capability story remains 0.1 static grants plus host-side delegation

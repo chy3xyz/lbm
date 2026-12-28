@@ -121,7 +121,6 @@ diagnostic_codes! {
     CONDITION_TYPE: [Verify] "Diagnosed when an `if` condition is not a bool value.",
     VALUE_OUT_OF_SCOPE: [Verify] "Diagnosed when a value defined inside a branch or loop body is used after that block ends.",
     CAP_MOVED_IN_LOOP: [Verify] "Diagnosed when a capability that was live on loop entry is moved inside the loop body; loop-invariant capabilities may only be borrowed there.",
-    RETURN_IN_LOOP: [Verify, Run] "Diagnosed when a `Return` appears inside a loop body; a loop must complete its static iteration count.",
     CONTINUE_REQUIRED: [Verify, Run] "Diagnosed when a `loop` declares carried bindings but its body does not end in `continue`.",
     CONTINUE_MISPLACED: [Verify, Run] "Diagnosed when `continue` appears anywhere other than as the final top-level statement of a loop body that declares carried bindings.",
     CONTINUE_ARITY: [Verify, Run] "Diagnosed when `continue` passes a different number of values than the loop declares carried bindings.",

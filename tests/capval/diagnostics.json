@@ -2,7 +2,7 @@
   "schema": "lbm-capval-diagnostics/1",
   "status": "prototype-non-normative",
   "draft": "0.2.0-draft",
-  "code_count": 67,
+  "code_count": 66,
   "codes": [
     {
       "code": "CAP_USE_AFTER_MOVE",
@@ -240,14 +240,6 @@
         "verify"
       ],
       "summary": "Diagnosed when a capability that was live on loop entry is moved inside the loop body; loop-invariant capabilities may only be borrowed there."
-    },
-    {
-      "code": "RETURN_IN_LOOP",
-      "stages": [
-        "verify",
-        "run"
-      ],
-      "summary": "Diagnosed when a `Return` appears inside a loop body; a loop must complete its static iteration count."
     },
     {
       "code": "CONTINUE_REQUIRED",

@@ -166,8 +166,12 @@ pub enum Stmt {
         /// Capability value to discard.
         value: ValueId,
     },
-    /// Return from the function (must be the final statement of the
-    /// function body or of an `if` branch; forbidden inside a loop body).
+    /// Return from the function (must be the final statement of a block).
+    ///
+    /// Allowed inside a loop body or an `if` branch nested in a loop, where
+    /// it exits the function immediately without binding loop results. A
+    /// capability frozen on entry to an enclosing loop cannot be returned
+    /// (`CAP_MOVED_IN_LOOP`).
     Return {
         /// Returned values, matching the function's return types.
         values: Vec<ValueId>,
@@ -218,7 +222,8 @@ pub enum Stmt {
     /// binds the break values to `Carry::result` instead. Capabilities live on
     /// loop entry that are not carried stay frozen and borrow-only. Values
     /// defined inside the body are local to each iteration. `Return` is
-    /// forbidden inside the body.
+    /// allowed inside the body and exits the enclosing function immediately,
+    /// provided it does not move a frozen loop-entry capability.
     Loop {
         /// Static iteration count; must not exceed `MAX_LOOP_ITERATIONS`.
         count: u32,

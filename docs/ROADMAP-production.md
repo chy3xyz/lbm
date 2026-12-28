@@ -107,23 +107,27 @@ is committed by this batch.
 proposed and not accepted): typed `cap<E>` values, affine ownership, structured
 `if`/`else` with optional branch result bindings (`yield`, plain types join
 exactly and capability bounds join to their union), capability-invariant
-bounded loops, loop-carried bindings with a trailing `continue` and early
-loop exit with `break` (explicit `(init, binding, result)` tuples, nested
-carries allowed, not general phi joins), static derivation with fail-closed
-runtime fallback, root-pooled
+bounded loops, loop-carried bindings with a trailing `continue`, early
+loop exit with `break` and early `Return` from loops (explicit
+`(init, binding, result)` tuples with monotone non-increasing carried
+capability bounds, nested carries allowed, not general phi joins), static
+derivation with fail-closed runtime fallback, root-pooled
 quotas, hash-pinned components (imports pin `(proto_hash, exported function)`,
 the linker verifies every reachable module and capability handles keep their
 defining module and root pool across boundaries) and prototype encodings
-(`docs/specification/CAP-VALUES-0.2-DRAFT.md`; 96-case module campaign,
-21-case component campaign with committed reports, and the exported
-`lbm-capval-diagnostics/1` catalog of 67 codes with reporting stages, plus
+(`docs/specification/CAP-VALUES-0.2-DRAFT.md`, ADR-033; 100-case module
+campaign, 21-case component campaign with committed reports, and the exported
+`lbm-capval-diagnostics/1` catalog of 66 codes with reporting stages, plus
 `lbm-capval fuzz` and the `capval_codec` cargo-fuzz target; the shared
 `lbm-schema` validator checks five committed exports against JSON Schemas in
 `tests/schemas/`). The 0.1 module format,
-verifier, runtime and pinned hashes are unchanged; loop result joins beyond
-carried bindings, early `Return` from loops, general `while` conditions,
-in-runtime dynamic delegation, package resolution beyond hash pins and P2-3
-bindings remain out of scope.
+verifier, runtime and pinned hashes are unchanged; ADR-033 decides the §10
+semantic baseline (structured carries rather than general phi or a separate
+`while`, early `Return` guarded by loop-entry frozen-capability checks,
+union-only branch joins, monotone carried bounds, fail-closed runtime
+derivation and exact hash-pinned signatures). General phi joins, a
+region/borrow discipline, in-runtime dynamic delegation, package resolution
+beyond hash pins and P2-3 bindings remain out of scope.
 
 ## Milestones
 

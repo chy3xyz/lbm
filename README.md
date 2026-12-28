@@ -43,11 +43,11 @@ ship AI-produced programs inside a real trust boundary.
 * 🧬 **0.2 draft prototype** — `lbm-capval` explores first-class, affine
   capability values (`cap<E>`) passed across functions and hash-pinned module
   boundaries: structured `if`/bounded-loop control flow including loop-carried
-  capability bindings, early loop exit with `break` and branch result joins
-  with `yield`, a component linker
+  capability bindings, early loop exit with `break`, early `Return` from loops
+  and branch result joins with `yield`, a component linker
   (imports/exports, transitive verification, shared lineage-root quotas) and
   static derivation with fail-closed runtime fallback; non-normative, 0.1
-  unchanged (ADR-030).
+  unchanged (ADR-030, ADR-033).
 * 🔒 **Verify before you run** — only `VerifiedModule` values are executable;
   the runtime re-hashes bytes and re-checks the policy on every execution.
 * 🎯 **Capability-based security** — deny-all by default; grants carry scope,
@@ -303,7 +303,7 @@ separate cargo-fuzz crate under `fuzz/` (excluded from the workspace).
 | `lbm-vectors` | P2-5 golden conformance vectors: generates, drift-checks and replays `tests/vectors/vectors.json` (parse/plan/verify/execute) for third-party implementations (`docs/guide/GOLDEN-VECTORS.md`, ADR-028) |
 | `lbm-schema` | dependency-free JSON Schema (Draft 2020-12 subset) validator for five committed machine-readable exports (`tests/schemas/`, `docs/guide/JSON-SCHEMA.md`) |
 | `lbm-delegation` | P2-4 capability delegation chains: signed, attenuating host-side tokens with `TrustStore`-anchored roots, per-hop delegatee key pinning, `DELEGATION_ALLOWED` policy bit, revocation/window/binding checks, CLI and a 22-case campaign (`docs/guide/DELEGATION.md`, ADR-029) |
-| `lbm-capval` | non-normative 0.2 draft prototype: `cap<E>` capability values, affine ownership, `if`/bounded-loop control flow with branch result bindings (`yield`, capability-bound union joins), loop-carried bindings with `continue` and early loop exit with `break`, hash-pinned cross-module components (imports/exports, transitive linking, shared lineage-root pools), static derivation with runtime fallback, prototype encodings (`LBM02PRT` modules, `LBM02LNK` components, ABI 6) 96-case module plus 21-case component campaigns and the exported `lbm-capval-diagnostics/1` catalog (`docs/specification/CAP-VALUES-0.2-DRAFT.md`, ADR-030) |
+| `lbm-capval` | non-normative 0.2 draft prototype: `cap<E>` capability values, affine ownership, `if`/bounded-loop control flow with branch result bindings (`yield`, capability-bound union joins), loop-carried bindings with `continue`, early loop exit with `break` and early `Return` from loops, hash-pinned cross-module components (imports/exports, transitive linking, shared lineage-root pools), static derivation with runtime fallback, prototype encodings (`LBM02PRT` modules, `LBM02LNK` components, ABI 6) 100-case module plus 21-case component campaigns and the exported `lbm-capval-diagnostics/1` catalog (`docs/specification/CAP-VALUES-0.2-DRAFT.md`, ADR-030, ADR-033) |
 | `lbm-shadow` | shadow verification gateway: runs untrusted `ProgramPlan` JSONL through the deny-all gateway path without executing (zero host calls), records acceptance/rejection, label errors, rejection-code histogram, latency percentiles and a computed `gate_eligible` flag for a sanitized captured corpus (`tests/shadow/report.json`, `docs/guide/SHADOW-GATEWAY.md`, ADR-031) |
 | `lbm-soak` | sustained soak harness: continuous verify/execute/registry workload with RSS, latency, cache and drift sampling; `gate_eligible` only at 604,800 measured seconds with clean drift and RSS growth inside the limit (`scripts/soak.sh`, `docs/guide/SOAK.md`, ADR-031) |
 | `lbm-live-trust` | live release trust evidence: checksum verification plus `cosign verify-blob` and `gh attestation verify` for every signed artifact of a real tagged release, emitting `lbm-live-release-trust/1` (`scripts/live-release-trust.sh`, `docs/guide/LIVE-RELEASE-TRUST.md`, ADR-031) |
@@ -607,6 +607,7 @@ dependency to `lbm-verifier`, `lbm-ir` or `lbm-interpreter`.
 | `docs/decisions/ADR-028-golden-vectors.md` | P2-5 in-repository golden conformance vectors, drift and replay |
 | `docs/decisions/ADR-029-capability-delegation.md` | P2-4 additive host-side signed, attenuating delegation chains |
 | `docs/decisions/ADR-030-capability-values-draft.md` | proposed 0.2 draft prototype for capability values and hash-pinned components (non-normative, 0.1 unchanged) |
+| `docs/decisions/ADR-033-0.2-semantic-baseline.md` | proposed semantic decisions for 0.2 draft §10 (control flow, derivation, quota, cross-module and migration baseline) |
 | `docs/decisions/ADR-031-production-evidence-tooling.md` | production-validation evidence tooling: shadow gateway, soak harness, live release-trust capture, gate promotion rules and review/pilot documents |
 | `docs/operations/KEY-MANAGEMENT.md` | trust-store rotation/overlap, revocation and host signing key procedure |
 
@@ -708,7 +709,7 @@ pure-Rust structural checks.
 * `compat.rs` — P2-6 unknown-tag classification, negotiation and framing rejection
 * `vectors.rs` — golden vectors drift, replay, tamper rejection and digest stability
 * `delegation.rs` — P2-4 delegation chains: campaign report, attenuation, policy bits, trust anchoring, revocation/windows and module binding
-* `capval.rs` — 0.2 draft prototype: campaign snapshot, affine ownership/escapes, effect bounds, static/runtime derivation rules, lifecycle/quotas, control-flow ownership including branch result joins/yield, nested loop-carried bindings, early loop exit with `break`, step budget and prototype codec
+* `capval.rs` — 0.2 draft prototype: campaign snapshot, affine ownership/escapes, effect bounds, static/runtime derivation rules, lifecycle/quotas, control-flow ownership including branch result joins/yield, nested loop-carried bindings, early loop exit with `break`, early `Return` from loops, carried bound monotonicity, step budget and prototype codec
 * `capval_component.rs` — 0.2 draft prototype: component campaign snapshot, hash-pinned imports/exports, cross-module capability flow and shared root pools, link/verify/runtime rejection paths and component codec
 * `schema.rs` — JSON Schema validation of committed exports, manifest uniqueness and `$schema`/`$id`/`schema` self-description
 
@@ -779,7 +780,7 @@ multi-tenant single-node registry service (ADR-024) and
 `lbm-delegation` provides an additive, host-side capability delegation
 protocol with signed attenuating chains (ADR-029). P2-7 (MCP, ADR-026),
 P2-5 golden vectors (ADR-028), P2-6 analysis tooling (ADR-027) and the
-non-normative 0.2 capability-values prototype `lbm-capval` (ADR-030, proposed;
+non-normative 0.2 capability-values prototype `lbm-capval` (ADR-030 and ADR-033, proposed;
 no 0.1 format change, including a hash-pinned cross-module component
 prototype) are also delivered; language bindings (P2-3), external
 standardisation and a P2-6 format revision remain deferred by ADR-022. The

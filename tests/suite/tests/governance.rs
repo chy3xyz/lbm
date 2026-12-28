@@ -983,7 +983,6 @@ fn capability_values_draft_is_recorded() {
         "CONDITION_TYPE",
         "VALUE_OUT_OF_SCOPE",
         "CAP_MOVED_IN_LOOP",
-        "RETURN_IN_LOOP",
         "CONTINUE_REQUIRED",
         "CONTINUE_MISPLACED",
         "CONTINUE_ARITY",
@@ -1107,7 +1106,7 @@ fn capability_values_draft_is_recorded() {
         "\"schema\": \"lbm-capval-diagnostics/1\"",
         "\"status\": \"prototype-non-normative\"",
         "\"draft\": \"0.2.0-draft\"",
-        "\"code_count\": 67",
+        "\"code_count\": 66",
         "\"code\": \"CAP_USE_AFTER_MOVE\"",
         "\"code\": \"MALFORMED\"",
         "\"stages\"",
@@ -1122,10 +1121,13 @@ fn capability_values_draft_is_recorded() {
         "\"schema\": \"lbm-capval-report/1\"",
         "\"status\": \"prototype-non-normative\"",
         "\"draft\": \"0.2.0-draft\"",
-        "\"total\": 96",
-        "\"accepted\": 20",
-        "\"rejected\": 65",
+        "\"total\": 100",
+        "\"accepted\": 23",
+        "\"rejected\": 66",
         "\"runtime_rejected\": 11",
+        "\"case\": \"loop_early_return\"",
+        "\"case\": \"loop_return_moves_frozen_capability\"",
+        "\"case\": \"carried_capability_widens\"",
         "\"case\": \"runtime_derive_widening_via_param\"",
         "\"case\": \"loop_carried_derive_each_iteration\"",
         "\"case\": \"continue_arity\"",
@@ -1183,7 +1185,7 @@ fn capability_values_draft_is_recorded() {
         "CAP_DERIVE_WIDENS",
         "Loop invariance",
         "CAP_MOVED_IN_LOOP",
-        "RETURN_IN_LOOP",
+        "Early `Return` from loops",
         "VALUE_OUT_OF_SCOPE",
         "STEP_LIMIT",
         "Loop-carried values",
@@ -1198,14 +1200,14 @@ fn capability_values_draft_is_recorded() {
         "BREAK_MISPLACED",
         "BREAK_ARITY",
         "STATEMENT_AFTER_BREAK",
-        "96-case report",
+        "100-case report",
         "21-case component campaign",
         "lbm-capval-diagnostics/1",
         "tests/capval/diagnostics.json",
         "call.import",
         "IMPORT_MODULE_MISSING",
         "IMPORT_NOT_RESOLVED",
-        "Open questions for a real 0.2",
+        "Semantic decisions for a real 0.2 (ADR-033)",
         "lbm-capval -- --root . campaign --check",
     ] {
         assert!(
@@ -1222,7 +1224,7 @@ fn capability_values_draft_is_recorded() {
         "Promotion requires",
         "IMPORT_CYCLE",
         "21-case component",
-        "96-case",
+        "100-case",
         "CONTINUE_MISPLACED",
         "YIELD_REQUIRED",
         "BREAK_MISPLACED",
@@ -1235,6 +1237,31 @@ fn capability_values_draft_is_recorded() {
     assert!(read("CHANGELOG.md").contains("cross-module components"));
     assert!(read("docs/ROADMAP-production.md").contains("ADR-030"));
     assert!(read(".github/workflows/ci.yml").contains("lbm-capval"));
+
+    let semantic = read("docs/decisions/ADR-033-0.2-semantic-baseline.md");
+    for needle in [
+        "Status: proposed",
+        "D1.",
+        "D2.",
+        "D3.",
+        "D4.",
+        "D5.",
+        "D6.",
+        "D7.",
+        "D8.",
+        "D9.",
+        "D10.",
+        "D11.",
+        "CAP_MOVED_IN_LOOP",
+        "monotone non-increasing",
+        "no checked failure values",
+        "66 codes",
+    ] {
+        assert!(semantic.contains(needle), "ADR-033 must cover {needle:?}");
+    }
+    assert!(read("README.md").contains("ADR-033"));
+    assert!(read("CHANGELOG.md").contains("0.2 semantic baseline (ADR-033)"));
+    assert!(read("docs/ROADMAP-production.md").contains("ADR-033"));
 }
 
 #[test]

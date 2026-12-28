@@ -17,8 +17,9 @@
 //!   from the join.
 //! * Loops without carried values are capability-invariant: capabilities live
 //!   on loop entry are frozen inside the body and may only be borrowed by
-//!   `cap.call` (`CAP_MOVED_IN_LOOP`). `Return` is rejected inside loop
-//!   bodies (`RETURN_IN_LOOP`). A `Break` exits the innermost loop early: in
+//!   `cap.call` (`CAP_MOVED_IN_LOOP`). `Return` is allowed inside loop bodies
+//!   but cannot move a frozen loop-entry capability out (`CAP_MOVED_IN_LOOP`).
+//!   A `Break` exits the innermost loop early: in
 //!   an invariant loop it carries no values.
 //! * A loop may declare carried bindings `(init, binding, result)`.
 //!   Capability initialisers are moved into the loop; each iteration owns the
@@ -576,15 +577,6 @@ impl<'a> FunctionCheck<'a> {
                 self.move_cap(flow, *value, diags);
             }
             Stmt::Return { values } => {
-                if self.loop_depth > 0 {
-                    self.push(
-                        diags,
-                        RETURN_IN_LOOP,
-                        "Return is not allowed inside a loop body; use break to exit early",
-                    );
-                    flow.term = Some(Terminator::Return);
-                    return;
-                }
                 self.check_return(values, flow, diags);
             }
             Stmt::Break { values } => {
@@ -979,8 +971,9 @@ impl<'a> FunctionCheck<'a> {
         self.block_depth -= 1;
         // The outer path continues: moved initialisers stay consumed, entry
         // capabilities that were not carried stay live (only borrows were
-        // allowed), body locals are out of scope and a body Return was already
-        // rejected as RETURN_IN_LOOP. The loop result bindings are defined;
+        // allowed) and body locals are out of scope. An early `Return` in the
+        // body exited the function on that path; a frozen loop-entry capability
+        // cannot be returned (CAP_MOVED_IN_LOOP). The loop result bindings are defined;
         // a break binds the break values to them instead of the final
         // continued state.
         for (_, result, ty) in &declared {
@@ -1408,6 +1401,18 @@ impl<'a> FunctionCheck<'a> {
             let Some(ty) = self.lookup_live(*value, flow, diags) else {
                 continue;
             };
+            // Early `Return` leaves every enclosing loop at once; a capability
+            // frozen on entry to any of them cannot be moved out.
+            if ty.is_cap() && self.frozen.iter().any(|set| set.contains(value)) {
+                self.push(
+                    diags,
+                    CAP_MOVED_IN_LOOP,
+                    format!(
+                        "returned capability v{value} is live on loop entry and cannot be moved out by Return"
+                    ),
+                );
+                continue;
+            }
             let Some(expected) = self.function.returns.get(index).copied() else {
                 continue;
             };

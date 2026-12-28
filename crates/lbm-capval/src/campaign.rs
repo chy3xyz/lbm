@@ -1,9 +1,9 @@
 //! Deterministic campaign for the 0.2 capability-values prototype.
 //!
-//! The campaign builds 96 small prototype modules: 20 that verify and execute,
+//! The campaign builds 100 small prototype modules: 23 that verify and execute,
 //! 11 that verify but fail closed at run time (lifecycle, quotas, runtime
 //! derivation guards, loop quota exhaustion and an expired branch-result
-//! capability), and 65 that the verifier rejects. It also pins the prototype
+//! capability), and 66 that the verifier rejects. It also pins the prototype
 //! encoding of the accepted modules and exercises 14 corrupted encodings.
 //! `tests/capval/report.json` is the committed snapshot checked by the suite
 //! and CI.
@@ -1062,14 +1062,88 @@ fn case_loop_derives_outer_capability() -> PrototypeModule {
     )
 }
 
-fn case_return_inside_loop() -> PrototypeModule {
+fn case_loop_early_return() -> PrototypeModule {
     module(
         Vec::new(),
         EffectSet::PURE,
         vec![run(vec![
-            loop_stmt(1, vec![cbytes(1, b"x"), ret(&[1])]),
+            loop_stmt(3, vec![cbytes(1, b"found"), ret(&[1])]),
             cbytes(2, b"ok"),
             ret(&[2]),
+        ])],
+    )
+}
+
+fn case_loop_early_return_in_branch() -> PrototypeModule {
+    module(
+        Vec::new(),
+        EffectSet::PURE,
+        vec![run(vec![
+            cbool(1, true),
+            carried_loop(
+                3,
+                vec![carry(1, 2, 3)],
+                vec![
+                    if_stmt(2, vec![cbytes(4, b"hit"), ret(&[4])], vec![]),
+                    cont(&[2]),
+                ],
+            ),
+            cbytes(5, b"ok"),
+            ret(&[5]),
+        ])],
+    )
+}
+
+fn case_loop_return_moves_frozen_capability() -> PrototypeModule {
+    module(
+        vec![emit_grant(1, 0, 0, "")],
+        EffectSet::PURE,
+        vec![
+            run(vec![
+                cref(1, 0),
+                call(&[2], 1, &[1]),
+                dropv(2),
+                cbytes(3, b"ok"),
+                ret(&[3]),
+            ]),
+            helper(
+                "leak",
+                vec![cap(EffectSet::PURE)],
+                vec![cap(EffectSet::PURE)],
+                EffectSet::PURE,
+                vec![loop_stmt(1, vec![ret(&[0])]), ret(&[0])],
+            ),
+        ],
+    )
+}
+
+fn case_carried_capability_narrows() -> PrototypeModule {
+    module(
+        vec![
+            read_grant("repo/data", 0, 0, DELEGATION_ALLOWED),
+            emit_grant(0, 0, 0, ""),
+        ],
+        EffectSet::FS_READ,
+        vec![run(vec![
+            cref(1, 0),
+            carried_loop(2, vec![carry(1, 2, 3)], vec![cref(4, 1), cont(&[4])]),
+            dropv(3),
+            cbytes(5, b"ok"),
+            ret(&[5]),
+        ])],
+    )
+}
+
+fn case_carried_capability_widens() -> PrototypeModule {
+    module(
+        vec![emit_grant(0, 0, 0, ""), read_grant("repo/data", 0, 0, 0)],
+        EffectSet::FS_READ,
+        vec![run(vec![
+            cref(1, 0),
+            carried_loop(2, vec![carry(1, 2, 3)], vec![cref(4, 1), cont(&[4])]),
+            dropv(3),
+            cbytes(5, b"ok"),
+            ret(&[5]),
         ])],
     )
 }
@@ -2191,6 +2265,33 @@ pub fn run_campaign() -> Report {
         &mut if_result_expired_host,
         7,
     );
+    push_run_case(
+        &mut cases,
+        &mut accepted_modules,
+        "loop_early_return",
+        case_loop_early_return(),
+        &policy_for(&[]),
+        &mut RecordingHost::new(),
+        7,
+    );
+    push_run_case(
+        &mut cases,
+        &mut accepted_modules,
+        "loop_early_return_in_branch",
+        case_loop_early_return_in_branch(),
+        &policy_for(&[]),
+        &mut RecordingHost::new(),
+        7,
+    );
+    push_run_case(
+        &mut cases,
+        &mut accepted_modules,
+        "carried_capability_narrows",
+        case_carried_capability_narrows(),
+        &policy_for(&["OUTPUT_EMIT", "FILE_READ"]),
+        &mut RecordingHost::new(),
+        7,
+    );
 
     // Verifier rejections.
     let pure = EffectSet::PURE;
@@ -2444,9 +2545,15 @@ pub fn run_campaign() -> Report {
     );
     push_verify_case(
         &mut cases,
-        "return_inside_loop",
-        case_return_inside_loop(),
-        &policy_for(&[]),
+        "loop_return_moves_frozen_capability",
+        case_loop_return_moves_frozen_capability(),
+        &policy_for(&emit),
+    );
+    push_verify_case(
+        &mut cases,
+        "carried_capability_widens",
+        case_carried_capability_widens(),
+        &policy_for(&["OUTPUT_EMIT", "FILE_READ"]),
     );
     push_verify_case(
         &mut cases,

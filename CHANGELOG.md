@@ -10,6 +10,20 @@ with every entry.
 
 ### Added
 
+- **0.2 semantic baseline (ADR-033).** New ADR decides the §10 semantic
+  questions in `CAP-VALUES-0.2-DRAFT.md`: structured carries rather than
+  general phi or a separate `while`, early `Return` from loops with a
+  frozen-entry capability escape check, union-only branch capability joins,
+  monotone non-increasing carried capability bounds, fail-closed runtime
+  derivation with a uniform `DELEGATION_ALLOWED` gate, lineage-root quota
+  inheritance, exact hash-pinned cross-module signatures, capability
+  non-serialisability and a new-format migration boundary. In the
+  non-normative `lbm-capval` prototype, `Stmt::Return` is now allowed inside
+  loops (`CAP_MOVED_IN_LOOP` replaces `RETURN_IN_LOOP` for frozen-entry
+  escape), and the campaign pins early-return and carried-bound narrowing /
+  widening cases: 100 module cases (23 accepted, 11 runtime-rejected, 66
+  verify-rejected), 23 pinned fixtures and 66 cataloged diagnostic codes.
+  0.1 format, verifier, runtime and pinned hashes are unchanged.
 - **JSON Schema validation of committed exports.** New dependency-free
   `lbm-schema` crate (`lbm-schema-report/1`) validates five machine-readable
   artifacts against Draft 2020-12 subset schemas in `tests/schemas/`:
