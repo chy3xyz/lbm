@@ -1,0 +1,1092 @@
+//! Unit tests for the fuel-only interpreter and execution evidence.
+
+use lbm_sc_core::{
+    ABI_VERSION, AuthorityEntry, FORMAT_VERSION, HarmonyConstraint, HarmonyEvidence, HarmonyStatus,
+    MAGIC, MAX_DEPTH, ProvenanceEntry, ScBlock, ScBudget, ScCapabilityGrant, ScEffectTable,
+    ScError, ScFunction, ScHash, ScHeader, ScInstr, ScModule, ScOp, ScTrap, ScType, ScValue,
+    SemanticContract, SemanticDomain, SemanticTypeEntry, TypeDescriptor, compute_evidence_binding,
+    decode_module, encode_sections, encode_value, sha256_domain,
+};
+use lbm_sc_verifier::{VerifiedModule, VerifyPolicy, verify_module};
+
+use crate::evidence::{EVIDENCE_HASH_DOMAIN, OUTPUTS_HASH_DOMAIN, canonical_evidence_json};
+use crate::{
+    DenyAllHost, ExecutionEvidence, Host, RUNTIME_VERSION, RunOutcome, RunResult, RunStatus,
+    evidence_digest, run,
+};
+
+const GET: &str = "GET";
+
+fn policy() -> VerifyPolicy {
+    VerifyPolicy {
+        allowed_capabilities: vec![GET.to_string(), "PUT".to_string()],
+        allowed_effects: u64::MAX,
+        max_fuel: 1_000_000,
+        max_memory: 1_048_576,
+    }
+}
+
+fn minimal_image() -> Vec<u8> {
+    let mut header = Vec::new();
+    header.extend_from_slice(&1u32.to_le_bytes());
+    header.push(b'm');
+    header.extend_from_slice(&[0u8; 32]);
+    header.extend_from_slice(&0u32.to_le_bytes());
+
+    let mut functions = Vec::new();
+    functions.extend_from_slice(&1u32.to_le_bytes());
+    functions.extend_from_slice(&4u32.to_le_bytes());
+    functions.extend_from_slice(b"main");
+    functions.extend_from_slice(&0u32.to_le_bytes());
+    functions.extend_from_slice(&1u32.to_le_bytes());
+    functions.push(0x02);
+    functions.extend_from_slice(&1u32.to_le_bytes());
+    functions.extend_from_slice(&0u32.to_le_bytes());
+    functions.extend_from_slice(&1u32.to_le_bytes());
+    functions.push(0x20);
+    functions.push(0x00);
+
+    let budget = ScBudget::default();
+    let mut budget_bytes = Vec::new();
+    for value in [
+        budget.fuel,
+        budget.memory,
+        budget.timeout,
+        budget.input,
+        budget.output,
+        budget.capcalls,
+    ] {
+        budget_bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    let mut contract_bytes = [0u8; 32].to_vec();
+    for _ in 0..5 {
+        contract_bytes.extend_from_slice(&0u32.to_le_bytes());
+    }
+    let content = vec![
+        (1, header),
+        (2, 0u32.to_le_bytes().to_vec()),
+        (3, 0u32.to_le_bytes().to_vec()),
+        (4, functions),
+        (5, contract_bytes.clone()),
+        (6, budget_bytes),
+        (
+            7,
+            [8u64.to_le_bytes().as_slice(), &0u32.to_le_bytes()].concat(),
+        ),
+    ];
+    let mut binding = Vec::new();
+    binding.extend_from_slice(&[0u8; 32]);
+    binding.extend_from_slice(&sha256_domain("LBM02SC-CONTRACT-V0.1", &contract_bytes));
+    binding.extend_from_slice(&sha256_domain(
+        "LBM02SC-MODULE-V0.1",
+        &encode_sections(&content).expect("minimal content"),
+    ));
+    let mut all = content;
+    all.push((8, binding));
+    let mut image = MAGIC.to_vec();
+    image.push(FORMAT_VERSION.len() as u8);
+    image.extend_from_slice(FORMAT_VERSION.as_bytes());
+    image.extend_from_slice(&ABI_VERSION.to_le_bytes());
+    image.extend_from_slice(&encode_sections(&all).expect("minimal sections"));
+    image
+}
+
+fn type_table() -> Vec<TypeDescriptor> {
+    vec![
+        TypeDescriptor::Struct {
+            name: "Pair".into(),
+            fields: vec![("a".into(), ScType::U64), ("b".into(), ScType::U64)],
+        },
+        TypeDescriptor::Enum {
+            name: "OptionU64".into(),
+            variants: vec![("None".into(), None), ("Some".into(), Some(ScType::U64))],
+        },
+        TypeDescriptor::Enum {
+            name: "ResultU64".into(),
+            variants: vec![
+                ("Ok".into(), Some(ScType::U64)),
+                ("Err".into(), Some(ScType::Bytes)),
+            ],
+        },
+        TypeDescriptor::Alias {
+            name: "Word".into(),
+            ty: ScType::U64,
+        },
+    ]
+}
+
+fn contract() -> SemanticContract {
+    SemanticContract {
+        ksir_hash: [0xA1; 32],
+        semantic_type_registry: vec![SemanticTypeEntry {
+            node_id: "n1".into(),
+            domain: SemanticDomain::Material,
+            type_id: "Material/Word".into(),
+            type_index: 3,
+        }],
+        harmony_relations: (1..=7)
+            .map(|h| HarmonyEvidence {
+                relation_id: format!("H{h}"),
+                kind: format!("H{h}"),
+                endpoints: vec!["n1".into(), "n2".into()],
+                status: HarmonyStatus::Valid,
+                evidence: "verified".into(),
+                span: None,
+            })
+            .collect(),
+        harmony_constraints: vec![HarmonyConstraint {
+            expression: "H1".into(),
+            status: HarmonyStatus::Valid,
+            span: None,
+        }],
+        provenance: vec![ProvenanceEntry {
+            node_id: "n1".into(),
+            origin: "source.k".into(),
+            span: None,
+        }],
+        authority: vec![AuthorityEntry {
+            node_id: "n1".into(),
+            declared: "explicit".into(),
+            authorized_by: Some("operator".into()),
+        }],
+    }
+}
+
+fn instr(op: ScOp) -> ScInstr {
+    ScInstr { op, span: None }
+}
+
+fn base_module() -> ScModule {
+    let mut m = decode_module(&minimal_image()).expect("minimal canonical image");
+    m.header = ScHeader {
+        module_name: "runtime.fixture".into(),
+        source_hash: [0x11; 32],
+        entry_function: 0,
+    };
+    m.type_table = type_table();
+    m.constant_pool = vec![
+        ScValue::U64(10),                                                           // 0
+        ScValue::U64(3),                                                            // 1
+        ScValue::Bool(true),                                                        // 2
+        ScValue::Bool(false),                                                       // 3
+        ScValue::Bytes(b"abc".to_vec()),                                            // 4
+        ScValue::Struct(0, vec![ScValue::U64(7), ScValue::U64(9)]),                 // 5
+        ScValue::Enum(1, 1, Some(Box::new(ScValue::U64(42)))),                      // 6
+        ScValue::Enum(1, 0, None),                                                  // 7
+        ScValue::Tuple(vec![ScValue::U64(4), ScValue::Bool(true)]),                 // 8
+        ScValue::Array(3, vec![ScValue::U64(1), ScValue::U64(2), ScValue::U64(3)]), // 9
+        ScValue::U64(0),                                                            // 10
+        ScValue::Bytes(b"xyz".to_vec()),                                            // 11
+        ScValue::U64(1),                                                            // 12
+    ];
+    m.functions = vec![ScFunction {
+        name: "main".into(),
+        params: vec![],
+        returns: vec![ScType::U64],
+        blocks: vec![ScBlock {
+            input_types: vec![],
+            instructions: vec![
+                instr(ScOp::Const { index: 0 }),
+                instr(ScOp::Const { index: 1 }),
+                instr(ScOp::AddU64),
+                instr(ScOp::Return),
+            ],
+        }],
+    }];
+    m.contract = contract();
+    m.budget = ScBudget {
+        fuel: 1_000_000,
+        memory: 65536,
+        capcalls: 4,
+        ..ScBudget::default()
+    };
+    m.effects = ScEffectTable {
+        effects: 0b101,
+        grants: vec![
+            ScCapabilityGrant {
+                name: "read".into(),
+                operation: GET.into(),
+                resource: "kv/items".into(),
+                quota: 3,
+                revocation_id: "rev-1".into(),
+                expiry: 9999,
+            },
+            ScCapabilityGrant {
+                name: "write".into(),
+                operation: "PUT".into(),
+                resource: "kv/items".into(),
+                quota: 1,
+                revocation_id: "rev-2".into(),
+                expiry: 9999,
+            },
+        ],
+    };
+    m
+}
+
+fn verified(f: impl FnOnce(&mut ScModule)) -> VerifiedModule {
+    let mut m = base_module();
+    f(&mut m);
+    m.evidence_binding = compute_evidence_binding(&m).expect("canonical module");
+    verify_module(&m, &policy()).expect("verified module")
+}
+
+fn block(instructions: Vec<ScInstr>) -> ScBlock {
+    ScBlock {
+        input_types: vec![],
+        instructions,
+    }
+}
+
+fn execute(f: impl FnOnce(&mut ScModule), inputs: &[ScValue], host: &mut dyn Host) -> RunOutcome {
+    let vm = verified(f);
+    run(&vm, inputs, host, [0x77; 32])
+}
+
+fn assert_trap(outcome: &RunOutcome, trap: ScTrap) {
+    assert_eq!(outcome.result.status, RunStatus::Trapped(trap));
+    assert!(outcome.result.outputs.is_empty());
+    assert_eq!(outcome.evidence.status, format!("TRAPPED({})", trap.code()));
+    assert_eq!(outcome.evidence.outputs_count, 0);
+}
+
+#[derive(Default)]
+struct RecordingHost {
+    calls: Vec<(u32, Vec<u8>)>,
+    response: Vec<u8>,
+    trap: Option<ScTrap>,
+}
+
+impl Host for RecordingHost {
+    fn invoke_capability(
+        &mut self,
+        index: u32,
+        arg: &ScValue,
+        _module: &ScModule,
+    ) -> Result<ScValue, ScTrap> {
+        let ScValue::Bytes(raw) = arg else {
+            return Err(ScTrap::TypeMismatch);
+        };
+        self.calls.push((index, raw.clone()));
+        if let Some(trap) = self.trap {
+            return Err(trap);
+        }
+        Ok(ScValue::Bytes(self.response.clone()))
+    }
+}
+
+#[test]
+fn public_api_contract_versions_and_signatures() {
+    assert_eq!(RUNTIME_VERSION, "0.2.0");
+    let _: fn(&ExecutionEvidence) -> ScHash = evidence_digest;
+    let _: fn(&VerifiedModule, &[ScValue], &mut dyn Host, ScHash) -> RunOutcome = run;
+    let _: fn(ScTrap) -> &'static str = ScTrap::code;
+    let mut host = DenyAllHost;
+    assert_eq!(
+        host.invoke_capability(0, &ScValue::Bytes(vec![]), &base_module()),
+        Err(ScTrap::TypeMismatch)
+    );
+}
+
+#[test]
+fn scalar_arithmetic_full_flow() {
+    let outcome = execute(
+        |m| {
+            m.functions[0].blocks[0].instructions = vec![
+                instr(ScOp::Const { index: 0 }), // 10
+                instr(ScOp::Const { index: 1 }), // 3
+                instr(ScOp::AddU64),             // 13
+                instr(ScOp::Const { index: 1 }), // 3
+                instr(ScOp::SubU64),             // 10
+                instr(ScOp::Const { index: 1 }), // 3
+                instr(ScOp::MulU64),             // 30
+                instr(ScOp::Const { index: 1 }), // 3
+                instr(ScOp::DivU64),             // 10
+                instr(ScOp::Const { index: 1 }), // 3
+                instr(ScOp::RemU64),             // 1
+                instr(ScOp::Return),
+            ];
+        },
+        &[],
+        &mut DenyAllHost,
+    );
+    assert_eq!(outcome.result.status, RunStatus::Returned);
+    assert_eq!(outcome.result.outputs, vec![ScValue::U64(1)]);
+}
+
+#[test]
+fn divide_by_zero_traps_with_sc_t006() {
+    let outcome = execute(
+        |m| {
+            m.functions[0].blocks[0].instructions = vec![
+                instr(ScOp::Const { index: 0 }),
+                instr(ScOp::Const { index: 10 }),
+                instr(ScOp::DivU64),
+                instr(ScOp::Return),
+            ];
+        },
+        &[],
+        &mut DenyAllHost,
+    );
+    assert_trap(&outcome, ScTrap::DivideByZero);
+
+    let outcome = execute(
+        |m| {
+            m.functions[0].blocks[0].instructions = vec![
+                instr(ScOp::Const { index: 0 }),
+                instr(ScOp::Const { index: 10 }),
+                instr(ScOp::RemU64),
+                instr(ScOp::Return),
+            ];
+        },
+        &[],
+        &mut DenyAllHost,
+    );
+    assert_trap(&outcome, ScTrap::DivideByZero);
+}
+
+#[test]
+fn comparisons_and_boolean_logic() {
+    let outcome = execute(
+        |m| {
+            m.functions[0].returns = vec![ScType::Bool; 7];
+            m.functions[0].blocks[0].instructions = vec![
+                instr(ScOp::Const { index: 0 }),
+                instr(ScOp::Const { index: 1 }),
+                instr(ScOp::LtU64),
+                instr(ScOp::Const { index: 0 }),
+                instr(ScOp::Const { index: 1 }),
+                instr(ScOp::LeU64),
+                instr(ScOp::Const { index: 0 }),
+                instr(ScOp::Const { index: 1 }),
+                instr(ScOp::GtU64),
+                instr(ScOp::Const { index: 0 }),
+                instr(ScOp::Const { index: 1 }),
+                instr(ScOp::GeU64),
+                instr(ScOp::Const { index: 2 }),
+                instr(ScOp::Const { index: 3 }),
+                instr(ScOp::AndBool),
+                instr(ScOp::Const { index: 2 }),
+                instr(ScOp::Const { index: 3 }),
+                instr(ScOp::OrBool),
+                instr(ScOp::Const { index: 3 }),
+                instr(ScOp::NotBool),
+                instr(ScOp::Return),
+            ];
+        },
+        &[],
+        &mut DenyAllHost,
+    );
+    assert_eq!(
+        outcome.result.outputs,
+        vec![
+            ScValue::Bool(false),
+            ScValue::Bool(false),
+            ScValue::Bool(true),
+            ScValue::Bool(true),
+            ScValue::Bool(false),
+            ScValue::Bool(true),
+            ScValue::Bool(true),
+        ]
+    );
+}
+
+#[test]
+fn eq_and_ne_use_canonical_bytes_for_bool_and_structured_values() {
+    let outcome = execute(
+        |m| {
+            m.functions[0].returns = vec![ScType::Bool; 3];
+            m.functions[0].blocks[0].instructions = vec![
+                instr(ScOp::Const { index: 2 }),
+                instr(ScOp::Const { index: 2 }),
+                instr(ScOp::Eq),
+                instr(ScOp::Const { index: 5 }),
+                instr(ScOp::Const { index: 5 }),
+                instr(ScOp::Eq),
+                instr(ScOp::Const { index: 5 }),
+                instr(ScOp::Const { index: 5 }),
+                instr(ScOp::Ne),
+                instr(ScOp::Return),
+            ];
+        },
+        &[],
+        &mut DenyAllHost,
+    );
+    assert_eq!(
+        outcome.result.outputs,
+        vec![
+            ScValue::Bool(true),
+            ScValue::Bool(true),
+            ScValue::Bool(false)
+        ]
+    );
+}
+
+#[test]
+fn hash_sha256_pinned_vector() {
+    let outcome = execute(
+        |m| {
+            m.functions[0].returns = vec![ScType::Hash256];
+            m.functions[0].blocks[0].instructions = vec![
+                instr(ScOp::Const { index: 4 }), // Bytes("abc")
+                instr(ScOp::HashSha256),
+                instr(ScOp::Return),
+            ];
+        },
+        &[],
+        &mut DenyAllHost,
+    );
+    let mut expected = [0u8; 32];
+    expected.copy_from_slice(
+        &hex::decode("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad").unwrap(),
+    );
+    assert_eq!(outcome.result.outputs, vec![ScValue::Hash256(expected)]);
+}
+
+#[test]
+fn capcall_denied_by_default_host() {
+    let outcome = execute(
+        |m| {
+            m.functions[0].returns = vec![ScType::Bytes];
+            m.functions[0].blocks[0].instructions = vec![
+                instr(ScOp::Const { index: 4 }),
+                instr(ScOp::CapCall { index: 0 }),
+                instr(ScOp::Return),
+            ];
+        },
+        &[],
+        &mut DenyAllHost,
+    );
+    assert_trap(&outcome, ScTrap::TypeMismatch);
+}
+
+#[test]
+fn capcall_delegates_to_host_and_decrements_quota() {
+    let mut host = RecordingHost {
+        response: b"ok".to_vec(),
+        ..RecordingHost::default()
+    };
+    let outcome = execute(
+        |m| {
+            m.functions[0].returns = vec![ScType::Bytes];
+            m.functions[0].blocks[0].instructions = vec![
+                instr(ScOp::Const { index: 4 }),
+                instr(ScOp::CapCall { index: 0 }),
+                instr(ScOp::Pop),
+                instr(ScOp::Const { index: 11 }),
+                instr(ScOp::CapCall { index: 0 }),
+                instr(ScOp::Pop),
+                instr(ScOp::Const { index: 4 }),
+                instr(ScOp::CapCall { index: 0 }),
+                instr(ScOp::Return),
+            ];
+        },
+        &[],
+        &mut host,
+    );
+    assert_eq!(outcome.result.status, RunStatus::Returned);
+    assert_eq!(outcome.result.outputs, vec![ScValue::Bytes(b"ok".to_vec())]);
+    assert_eq!(host.calls.len(), 3);
+    assert_eq!(host.calls[0], (0, b"abc".to_vec()));
+    assert_eq!(host.calls[1], (0, b"xyz".to_vec()));
+}
+
+#[test]
+fn capcall_quota_exhaustion_traps_budget() {
+    let mut host = RecordingHost {
+        response: b"ok".to_vec(),
+        ..RecordingHost::default()
+    };
+    let outcome = execute(
+        |m| {
+            m.functions[0].returns = vec![ScType::Bytes];
+            let mut instrs = Vec::new();
+            for _ in 0..4 {
+                instrs.push(instr(ScOp::Const { index: 4 }));
+                instrs.push(instr(ScOp::CapCall { index: 0 }));
+                instrs.push(instr(ScOp::Pop));
+            }
+            instrs.push(instr(ScOp::Const { index: 4 }));
+            instrs.push(instr(ScOp::Return));
+            m.functions[0].blocks[0].instructions = instrs;
+        },
+        &[],
+        &mut host,
+    );
+    assert_trap(&outcome, ScTrap::BudgetExhausted);
+    assert_eq!(host.calls.len(), 3);
+}
+
+#[test]
+fn host_trap_propagates() {
+    let mut host = RecordingHost {
+        trap: Some(ScTrap::OutOfBounds),
+        ..RecordingHost::default()
+    };
+    let outcome = execute(
+        |m| {
+            m.functions[0].returns = vec![ScType::Bytes];
+            m.functions[0].blocks[0].instructions = vec![
+                instr(ScOp::Const { index: 4 }),
+                instr(ScOp::CapCall { index: 0 }),
+                instr(ScOp::Return),
+            ];
+        },
+        &[],
+        &mut host,
+    );
+    assert_trap(&outcome, ScTrap::OutOfBounds);
+}
+
+#[test]
+fn host_returning_wrong_type_traps_type_mismatch() {
+    struct BadHost;
+    impl Host for BadHost {
+        fn invoke_capability(
+            &mut self,
+            _index: u32,
+            _arg: &ScValue,
+            _module: &ScModule,
+        ) -> Result<ScValue, ScTrap> {
+            Ok(ScValue::U64(1))
+        }
+    }
+    let outcome = execute(
+        |m| {
+            m.functions[0].returns = vec![ScType::Bytes];
+            m.functions[0].blocks[0].instructions = vec![
+                instr(ScOp::Const { index: 4 }),
+                instr(ScOp::CapCall { index: 0 }),
+                instr(ScOp::Return),
+            ];
+        },
+        &[],
+        &mut BadHost,
+    );
+    assert_trap(&outcome, ScTrap::TypeMismatch);
+}
+
+#[test]
+fn struct_pack_and_get_flow() {
+    let outcome = execute(
+        |m| {
+            m.functions[0].blocks[0].instructions = vec![
+                instr(ScOp::Const { index: 0 }),
+                instr(ScOp::Const { index: 1 }),
+                instr(ScOp::StructPack { type_index: 0 }),
+                instr(ScOp::StructGet {
+                    type_index: 0,
+                    field_index: 1,
+                }),
+                instr(ScOp::Return),
+            ];
+        },
+        &[],
+        &mut DenyAllHost,
+    );
+    assert_eq!(outcome.result.outputs, vec![ScValue::U64(3)]);
+}
+
+#[test]
+fn enum_make_case_payload_option_sugar() {
+    let outcome = execute(
+        |m| {
+            m.functions[0].blocks[0].instructions = vec![
+                instr(ScOp::Const { index: 0 }),
+                instr(ScOp::EnumMake {
+                    type_index: 1,
+                    variant_index: 1,
+                }), // Some(10)
+                instr(ScOp::EnumCase { type_index: 1 }),
+                instr(ScOp::Pop),
+                instr(ScOp::EnumPayload {
+                    type_index: 1,
+                    variant_index: 1,
+                }),
+                instr(ScOp::Return),
+            ];
+        },
+        &[],
+        &mut DenyAllHost,
+    );
+    assert_eq!(outcome.result.outputs, vec![ScValue::U64(10)]);
+}
+
+#[test]
+fn enum_case_on_none_variant() {
+    let outcome = execute(
+        |m| {
+            m.functions[0].returns = vec![ScType::Enum(1), ScType::U64];
+            m.functions[0].blocks[0].instructions = vec![
+                instr(ScOp::EnumMake {
+                    type_index: 1,
+                    variant_index: 0,
+                }),
+                instr(ScOp::EnumCase { type_index: 1 }),
+                instr(ScOp::Return),
+            ];
+        },
+        &[],
+        &mut DenyAllHost,
+    );
+    assert_eq!(
+        outcome.result.outputs,
+        vec![ScValue::Enum(1, 0, None), ScValue::U64(0)]
+    );
+}
+
+#[test]
+fn result_sugar_and_invalid_case_trap() {
+    // Ok(10) then EnumPayload for Err(Bytes) traps InvalidCase (SC-T005).
+    let outcome = execute(
+        |m| {
+            m.functions[0].returns = vec![ScType::Bytes];
+            m.functions[0].blocks[0].instructions = vec![
+                instr(ScOp::Const { index: 0 }),
+                instr(ScOp::EnumMake {
+                    type_index: 2,
+                    variant_index: 0,
+                }), // Result::Ok(10)
+                instr(ScOp::EnumPayload {
+                    type_index: 2,
+                    variant_index: 1,
+                }), // expects Err
+                instr(ScOp::Return),
+            ];
+        },
+        &[],
+        &mut DenyAllHost,
+    );
+    assert_trap(&outcome, ScTrap::InvalidCase);
+
+    // Actual Err(Bytes) projects cleanly.
+    let outcome = execute(
+        |m| {
+            m.functions[0].returns = vec![ScType::Bytes];
+            m.functions[0].blocks[0].instructions = vec![
+                instr(ScOp::Const { index: 4 }),
+                instr(ScOp::EnumMake {
+                    type_index: 2,
+                    variant_index: 1,
+                }),
+                instr(ScOp::EnumPayload {
+                    type_index: 2,
+                    variant_index: 1,
+                }),
+                instr(ScOp::Return),
+            ];
+        },
+        &[],
+        &mut DenyAllHost,
+    );
+    assert_eq!(
+        outcome.result.outputs,
+        vec![ScValue::Bytes(b"abc".to_vec())]
+    );
+}
+
+#[test]
+fn tuple_pack_and_get_flow() {
+    let outcome = execute(
+        |m| {
+            m.functions[0].returns = vec![ScType::Bool];
+            m.functions[0].blocks[0].instructions = vec![
+                instr(ScOp::Const { index: 0 }),
+                instr(ScOp::Const { index: 2 }),
+                instr(ScOp::TuplePack { count: 2 }),
+                instr(ScOp::TupleGet { index: 1 }),
+                instr(ScOp::Return),
+            ];
+        },
+        &[],
+        &mut DenyAllHost,
+    );
+    assert_eq!(outcome.result.outputs, vec![ScValue::Bool(true)]);
+}
+
+#[test]
+fn array_new_get_set_has_functional_free_copy_semantics() {
+    let prefix = vec![
+        instr(ScOp::Const { index: 0 }),  // 10
+        instr(ScOp::Const { index: 1 }),  // 3
+        instr(ScOp::Const { index: 10 }), // 0
+        instr(ScOp::ArrayNew {
+            elem_type_index: 3,
+            len: 3,
+        }), // [10, 3, 0]
+    ];
+    let original = execute(
+        |m| {
+            let mut instrs = prefix.clone();
+            instrs.extend([
+                instr(ScOp::Dup),
+                instr(ScOp::Const { index: 12 }), // 1 (index)
+                instr(ScOp::Const { index: 0 }),  // 10 (new elem)
+                instr(ScOp::ArraySet { elem_type_index: 3 }),
+                instr(ScOp::Pop), // drop updated copy
+                instr(ScOp::Const { index: 12 }),
+                instr(ScOp::ArrayGet { elem_type_index: 3 }),
+                instr(ScOp::Return),
+            ]);
+            m.functions[0].blocks[0].instructions = instrs;
+        },
+        &[],
+        &mut DenyAllHost,
+    );
+    assert_eq!(original.result.outputs, vec![ScValue::U64(3)]);
+
+    let updated = execute(
+        |m| {
+            let mut instrs = prefix.clone();
+            instrs.extend([
+                instr(ScOp::Const { index: 12 }), // 1 (index)
+                instr(ScOp::Const { index: 0 }),  // 10 (new elem)
+                instr(ScOp::ArraySet { elem_type_index: 3 }),
+                instr(ScOp::Const { index: 12 }),
+                instr(ScOp::ArrayGet { elem_type_index: 3 }),
+                instr(ScOp::Return),
+            ]);
+            m.functions[0].blocks[0].instructions = instrs;
+        },
+        &[],
+        &mut DenyAllHost,
+    );
+    assert_eq!(updated.result.outputs, vec![ScValue::U64(10)]);
+}
+
+#[test]
+fn array_get_out_of_bounds_traps_sc_t001() {
+    let outcome = execute(
+        |m| {
+            m.functions[0].blocks[0].instructions = vec![
+                instr(ScOp::Const { index: 9 }),
+                instr(ScOp::Const { index: 0 }), // index 10
+                instr(ScOp::ArrayGet { elem_type_index: 3 }),
+                instr(ScOp::Return),
+            ];
+        },
+        &[],
+        &mut DenyAllHost,
+    );
+    assert_trap(&outcome, ScTrap::OutOfBounds);
+}
+
+#[test]
+fn array_set_out_of_bounds_traps_sc_t001() {
+    let outcome = execute(
+        |m| {
+            m.functions[0].blocks[0].instructions = vec![
+                instr(ScOp::Const { index: 9 }),
+                instr(ScOp::Const { index: 0 }),
+                instr(ScOp::Const { index: 0 }), // index 10
+                instr(ScOp::ArraySet { elem_type_index: 3 }),
+                instr(ScOp::Pop),
+                instr(ScOp::Const { index: 0 }),
+                instr(ScOp::Return),
+            ];
+        },
+        &[],
+        &mut DenyAllHost,
+    );
+    assert_trap(&outcome, ScTrap::OutOfBounds);
+}
+
+#[test]
+fn depth_overflow_on_oversized_input_traps_sc_t002() {
+    let mut deep = ScValue::U64(1);
+    for _ in 1..=MAX_DEPTH {
+        deep = ScValue::Tuple(vec![deep]);
+    }
+    let outcome = execute(
+        |m| {
+            m.functions[0].params = vec![ScType::U64];
+            m.functions[0].returns = vec![ScType::U64];
+            m.functions[0].blocks[0].input_types = vec![ScType::U64];
+            m.functions[0].blocks[0].instructions = vec![instr(ScOp::Return)];
+        },
+        &[deep],
+        &mut DenyAllHost,
+    );
+    assert_trap(&outcome, ScTrap::DepthOverflow);
+}
+
+#[test]
+fn fuel_budget_exhaustion_traps_sc_t003_and_meters_consumed() {
+    let outcome = execute(
+        |m| {
+            m.budget.fuel = 2;
+        },
+        &[],
+        &mut DenyAllHost,
+    );
+    assert_trap(&outcome, ScTrap::BudgetExhausted);
+    assert_eq!(outcome.result.fuel_consumed, 2);
+}
+
+#[test]
+fn memory_budget_exhaustion_traps_sc_t003() {
+    let outcome = execute(
+        |m| {
+            m.budget.memory = 17; // enough for one U64 (9 bytes), not two (18)
+        },
+        &[],
+        &mut DenyAllHost,
+    );
+    assert_trap(&outcome, ScTrap::BudgetExhausted);
+    assert_eq!(outcome.result.memory_peak, 9);
+}
+
+#[test]
+fn structured_operations_charge_size_based_extra_fuel() {
+    let plain = execute(
+        |m| {
+            m.budget.fuel = 100;
+        },
+        &[],
+        &mut DenyAllHost,
+    );
+    let structured = execute(
+        |m| {
+            m.budget.fuel = 100;
+            m.functions[0].blocks[0].instructions = vec![
+                instr(ScOp::Const { index: 0 }),
+                instr(ScOp::Const { index: 1 }),
+                instr(ScOp::StructPack { type_index: 0 }),
+                instr(ScOp::Pop),
+                instr(ScOp::Const { index: 0 }),
+                instr(ScOp::Return),
+            ];
+        },
+        &[],
+        &mut DenyAllHost,
+    );
+    assert_eq!(plain.result.status, RunStatus::Returned);
+    assert_eq!(structured.result.status, RunStatus::Returned);
+    assert!(
+        structured.result.fuel_consumed > plain.result.fuel_consumed,
+        "structured fuel {} should exceed plain fuel {}",
+        structured.result.fuel_consumed,
+        plain.result.fuel_consumed
+    );
+}
+
+#[test]
+fn jump_and_branch_if_control_flow() {
+    let make = |cond: u32| {
+        move |m: &mut ScModule| {
+            m.functions[0].blocks = vec![
+                block(vec![
+                    instr(ScOp::Const { index: cond }),
+                    instr(ScOp::BranchIf { target: 2 }),
+                ]),
+                block(vec![instr(ScOp::Const { index: 1 }), instr(ScOp::Return)]),
+                block(vec![instr(ScOp::Jump { target: 3 })]),
+                block(vec![instr(ScOp::Const { index: 0 }), instr(ScOp::Return)]),
+            ];
+        }
+    };
+    let taken = execute(make(2), &[], &mut DenyAllHost);
+    assert_eq!(taken.result.outputs, vec![ScValue::U64(10)]);
+    let fallthrough = execute(make(3), &[], &mut DenyAllHost);
+    assert_eq!(fallthrough.result.outputs, vec![ScValue::U64(3)]);
+}
+
+#[test]
+fn fuel_and_memory_metering_is_deterministic() {
+    let a = execute(|_| {}, &[], &mut DenyAllHost);
+    let b = execute(|_| {}, &[], &mut DenyAllHost);
+    assert_eq!(a.result, b.result);
+    assert_eq!(a.evidence, b.evidence);
+    // Peak stack is two U64 values (9 canonical bytes each).
+    assert_eq!(a.result.memory_peak, 18);
+    assert_eq!(a.result.fuel_consumed, 4);
+}
+
+#[test]
+fn evidence_fields_and_status_returned() {
+    let vm = verified(|_| {});
+    let outcome = run(&vm, &[], &mut DenyAllHost, [0x99; 32]);
+    assert_eq!(outcome.result.status, RunStatus::Returned);
+    assert_eq!(outcome.evidence.abi_version, ABI_VERSION);
+    assert_eq!(
+        outcome.evidence.verifier_version,
+        lbm_sc_verifier::VERIFIER_VERSION
+    );
+    assert_eq!(outcome.evidence.module_hash, vm.report().module_hash);
+    assert_eq!(
+        outcome.evidence.semantic_contract_hash,
+        vm.report().semantic_contract_hash
+    );
+    assert_eq!(outcome.evidence.policy_hash, [0x99; 32]);
+    assert_eq!(outcome.evidence.status, "RETURNED");
+    assert_eq!(outcome.evidence.emitted_count, 0);
+    assert_eq!(outcome.evidence.outputs_count, 1);
+    assert_eq!(outcome.evidence.timestamp, 0);
+}
+
+#[test]
+fn outputs_digest_matches_concatenated_canonical_encoding() {
+    let outcome = execute(|_| {}, &[], &mut DenyAllHost);
+    let expected = sha256_domain(
+        OUTPUTS_HASH_DOMAIN,
+        &encode_value(&ScValue::U64(13), &[]).unwrap(),
+    );
+    assert_eq!(outcome.evidence.outputs_digest, expected);
+    assert_eq!(
+        evidence_digest(&outcome.evidence),
+        sha256_domain(
+            EVIDENCE_HASH_DOMAIN,
+            canonical_evidence_json(&outcome.evidence).as_bytes()
+        )
+    );
+}
+
+#[test]
+fn evidence_digest_is_deterministic_and_tamper_sensitive() {
+    let outcome = execute(|_| {}, &[], &mut DenyAllHost);
+    let original = outcome.evidence.clone();
+    let digest = evidence_digest(&original);
+    assert_eq!(digest, evidence_digest(&original));
+    assert!(
+        canonical_evidence_json(&original).starts_with("{\"abi_version\":2,\"emitted_count\":0,")
+    );
+
+    let mut mutated = original.clone();
+    mutated.abi_version = 1;
+    assert_ne!(digest, evidence_digest(&mutated));
+    let mut mutated = original.clone();
+    mutated.module_hash[0] ^= 1;
+    assert_ne!(digest, evidence_digest(&mutated));
+    let mut mutated = original.clone();
+    mutated.policy_hash[0] ^= 1;
+    assert_ne!(digest, evidence_digest(&mutated));
+    let mut mutated = original.clone();
+    mutated.semantic_contract_hash[0] ^= 1;
+    assert_ne!(digest, evidence_digest(&mutated));
+    let mut mutated = original.clone();
+    mutated.status.push('!');
+    assert_ne!(digest, evidence_digest(&mutated));
+    let mut mutated = original.clone();
+    mutated.outputs_digest[0] ^= 1;
+    assert_ne!(digest, evidence_digest(&mutated));
+    let mut mutated = original.clone();
+    mutated.emitted_count += 1;
+    assert_ne!(digest, evidence_digest(&mutated));
+    let mut mutated = original.clone();
+    mutated.fuel_consumed += 1;
+    assert_ne!(digest, evidence_digest(&mutated));
+    let mut mutated = original.clone();
+    mutated.memory_peak += 1;
+    assert_ne!(digest, evidence_digest(&mutated));
+    let mut mutated = original.clone();
+    mutated.outputs_count += 1;
+    assert_ne!(digest, evidence_digest(&mutated));
+    let mut mutated = original.clone();
+    mutated.timestamp += 1;
+    assert_ne!(digest, evidence_digest(&mutated));
+    let mut mutated = original.clone();
+    mutated.verifier_version = "0.1.0";
+    assert_ne!(digest, evidence_digest(&mutated));
+}
+
+#[test]
+fn evidence_status_matches_trap_code() {
+    let outcome = execute(
+        |m| {
+            m.functions[0].blocks[0].instructions = vec![
+                instr(ScOp::Const { index: 9 }),
+                instr(ScOp::Const { index: 0 }),
+                instr(ScOp::ArrayGet { elem_type_index: 3 }),
+                instr(ScOp::Return),
+            ];
+        },
+        &[],
+        &mut DenyAllHost,
+    );
+    assert_eq!(outcome.evidence.status, "TRAPPED(SC-T001)");
+}
+
+#[test]
+fn runtime_validates_inputs_against_entry_signature() {
+    let outcome = execute(
+        |m| {
+            m.functions[0].params = vec![ScType::U64];
+            m.functions[0].blocks[0].input_types = vec![ScType::U64];
+            m.functions[0].blocks[0].instructions = vec![instr(ScOp::Return)];
+        },
+        &[ScValue::Bool(true)],
+        &mut DenyAllHost,
+    );
+    assert_trap(&outcome, ScTrap::TypeMismatch);
+
+    let outcome = execute(
+        |m| {
+            m.functions[0].params = vec![ScType::U64];
+            m.functions[0].blocks[0].input_types = vec![ScType::U64];
+            m.functions[0].blocks[0].instructions = vec![instr(ScOp::Return)];
+        },
+        &[ScValue::U64(1), ScValue::U64(2)],
+        &mut DenyAllHost,
+    );
+    assert_trap(&outcome, ScTrap::TypeMismatch);
+}
+
+#[test]
+fn input_byte_budget_is_enforced() {
+    let outcome = execute(
+        |m| {
+            m.budget.input = 1;
+            m.functions[0].params = vec![ScType::U64];
+            m.functions[0].blocks[0].input_types = vec![ScType::U64];
+            m.functions[0].blocks[0].instructions = vec![instr(ScOp::Return)];
+        },
+        &[ScValue::U64(5)],
+        &mut DenyAllHost,
+    );
+    assert_trap(&outcome, ScTrap::BudgetExhausted);
+}
+
+#[test]
+fn nested_depth_boundary_32_executes() {
+    let mut ty = ScType::U64;
+    let mut value = ScValue::U64(7);
+    for _ in 1..MAX_DEPTH {
+        ty = ScType::Tuple(vec![ty]);
+        value = ScValue::Tuple(vec![value]);
+    }
+    let outcome = execute(
+        |m| {
+            m.functions[0].params = vec![ty.clone()];
+            m.functions[0].returns = vec![ty];
+            m.functions[0].blocks[0].input_types = m.functions[0].params.clone();
+            m.functions[0].blocks[0].instructions = vec![instr(ScOp::Return)];
+        },
+        &[value.clone()],
+        &mut DenyAllHost,
+    );
+    assert_eq!(outcome.result.status, RunStatus::Returned);
+    assert_eq!(outcome.result.outputs, vec![value]);
+}
+
+#[test]
+fn arbitrary_garbage_never_panics() {
+    let mut state = 0x1234_5678_9ABC_DEF0u64;
+    for _ in 0..64 {
+        let mut bytes = Vec::new();
+        for _ in 0..32 {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            bytes.push((state >> 33) as u8);
+        }
+        assert!(decode_module(&bytes).is_err());
+    }
+    assert_eq!(encode_value(&ScValue::Unit, &[]), Ok(vec![0x00]));
+    assert_eq!(ScError::InvalidMagic.to_string(), "invalid LBM02SC magic");
+    let _: RunResult = RunResult {
+        status: RunStatus::Returned,
+        outputs: vec![],
+        fuel_consumed: 0,
+        memory_peak: 0,
+    };
+}

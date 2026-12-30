@@ -1,0 +1,287 @@
+//! Independent TCB CLI for `LBM02SC` (ABI 2) Semantic Contract binaries.
+//!
+//! Deliberately knows nothing about KnotLang, KSIR or frozen `LBM0`:
+//! `verify`, `inspect` and `run` operate solely on canonical `LBM02SC` bytes.
+
+use std::env;
+use std::fs;
+use std::process::ExitCode;
+
+use lbm_sc_core::{ABI_VERSION, MAGIC, ScHash, ScValue, decode_module, sha256_domain};
+use lbm_sc_runtime::{DenyAllHost, ExecutionEvidence, RunStatus, evidence_digest, run};
+use lbm_sc_verifier::{VERIFIER_VERSION, VerifyPolicy, verify};
+
+const POLICY_HASH_DOMAIN: &str = "LBM02SC-POLICY-V0.1";
+
+fn policy_hash(policy: &VerifyPolicy) -> ScHash {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&policy.allowed_effects.to_le_bytes());
+    bytes.extend_from_slice(
+        &u32::try_from(policy.allowed_capabilities.len())
+            .unwrap_or(u32::MAX)
+            .to_le_bytes(),
+    );
+    for capability in &policy.allowed_capabilities {
+        let len = u32::try_from(capability.len()).unwrap_or(u32::MAX);
+        bytes.extend_from_slice(&len.to_le_bytes());
+        bytes.extend_from_slice(capability.as_bytes());
+    }
+    bytes.extend_from_slice(&policy.max_fuel.to_le_bytes());
+    bytes.extend_from_slice(&policy.max_memory.to_le_bytes());
+    sha256_domain(POLICY_HASH_DOMAIN, &bytes)
+}
+
+fn parse_inputs(values: &[String]) -> Result<Vec<ScValue>, String> {
+    let mut inputs = Vec::with_capacity(values.len());
+    for value in values {
+        let parsed = value
+            .parse::<u64>()
+            .map_err(|_| format!("invalid --input value `{value}`: expected u64"))?;
+        inputs.push(ScValue::U64(parsed));
+    }
+    Ok(inputs)
+}
+
+fn default_policy() -> VerifyPolicy {
+    VerifyPolicy::default()
+}
+
+fn reject_legacy(bytes: &[u8]) -> Result<(), String> {
+    if bytes.starts_with(MAGIC) {
+        Ok(())
+    } else if bytes.starts_with(b"LBM0") {
+        Err(
+            "unsupported-format: frozen LBM0 (ABI 1) binaries are rejected by the LBM 0.2 TCB"
+                .to_string(),
+        )
+    } else {
+        Err("unsupported-format: input does not begin with `LBM02SC\\0`".to_string())
+    }
+}
+
+fn verify_command(path: &str) -> Result<String, String> {
+    let bytes = fs::read(path).map_err(|err| format!("cannot read {path}: {err}"))?;
+    reject_legacy(&bytes)?;
+    let policy = default_policy();
+    let verified = verify(&bytes, &policy).map_err(|failures| failures.join("; "))?;
+    let report = verified.report();
+    Ok(format!(
+        "{{\"accepted\":{},\"abi_version\":{},\"module_hash\":\"{}\",\"semantic_contract_hash\":\"{}\",\"verifier_version\":\"{}\"}}",
+        report.accepted,
+        ABI_VERSION,
+        hex::encode(report.module_hash),
+        hex::encode(report.semantic_contract_hash),
+        VERIFIER_VERSION,
+    ))
+}
+
+fn inspect_command(path: &str) -> Result<String, String> {
+    let bytes = fs::read(path).map_err(|err| format!("cannot read {path}: {err}"))?;
+    reject_legacy(&bytes)?;
+    let module = decode_module(&bytes).map_err(|err| format!("decode failed: {err}"))?;
+    let functions: Vec<String> = module
+        .functions
+        .iter()
+        .map(|f| {
+            format!(
+                "{{\"name\":\"{}\",\"params\":{},\"returns\":{},\"blocks\":{}}}",
+                f.name.replace('\\', "\\\\").replace('"', "\\\""),
+                f.params.len(),
+                f.returns.len(),
+                f.blocks.len()
+            )
+        })
+        .collect();
+    Ok(format!(
+        "{{\"abi_version\":{},\"module_name\":\"{}\",\"entry_function\":{},\"type_count\":{},\"constant_count\":{},\"function_count\":{},\"functions\":[{}],\"module_hash\":\"{}\",\"semantic_contract_hash\":\"{}\",\"semantic_type_entries\":{},\"harmony_relations\":{},\"harmony_constraints\":{},\"provenance\":{},\"authority\":{},\"effects\":\"{:x}\",\"grants\":{},\"fuel\":{},\"memory\":{}}}",
+        ABI_VERSION,
+        module
+            .header
+            .module_name
+            .replace('\\', "\\\\")
+            .replace('"', "\\\""),
+        module.header.entry_function,
+        module.type_table.len(),
+        module.constant_pool.len(),
+        module.functions.len(),
+        functions.join(","),
+        hex::encode(module.evidence_binding.module_hash),
+        hex::encode(module.evidence_binding.semantic_contract_hash),
+        module.contract.semantic_type_registry.len(),
+        module.contract.harmony_relations.len(),
+        module.contract.harmony_constraints.len(),
+        module.contract.provenance.len(),
+        module.contract.authority.len(),
+        module.effects.effects,
+        module.effects.grants.len(),
+        module.budget.fuel,
+        module.budget.memory,
+    ))
+}
+
+fn run_command(path: &str, input: Option<&String>) -> Result<String, String> {
+    let bytes = fs::read(path).map_err(|err| format!("cannot read {path}: {err}"))?;
+    reject_legacy(&bytes)?;
+    let inputs = match input {
+        Some(value) if value.is_empty() => Vec::new(),
+        Some(value) => parse_inputs(&value.split(',').map(str::to_string).collect::<Vec<_>>())?,
+        None => Vec::new(),
+    };
+    let policy = default_policy();
+    let verified = verify(&bytes, &policy).map_err(|failures| failures.join("; "))?;
+    let p_hash = policy_hash(&policy);
+    let mut host = DenyAllHost;
+    let outcome = run(&verified, &inputs, &mut host, p_hash);
+    let ev = outcome.evidence;
+    let digest = evidence_digest(&ev);
+    let outputs: Vec<String> = outcome.result.outputs.iter().map(format_sc_value).collect();
+    let ok = outcome.result.status == RunStatus::Returned;
+    Ok(format!(
+        "{{\"ok\":{ok},\"outputs\":[{}],\"evidence\":{},\"evidence_digest\":\"{}\"}}",
+        outputs.join(","),
+        evidence_json(&ev),
+        hex::encode(digest),
+    ))
+}
+
+/// Canonical evidence JSON with the same fixed field order as the TCB runtime.
+fn evidence_json(ev: &ExecutionEvidence) -> String {
+    format!(
+        "{{\"abi_version\":{},\"emitted_count\":{},\"fuel_consumed\":{},\"memory_peak\":{},\"module_hash\":\"{}\",\"outputs_count\":{},\"outputs_digest\":\"{}\",\"policy_hash\":\"{}\",\"semantic_contract_hash\":\"{}\",\"status\":\"{}\",\"timestamp\":{},\"verifier_version\":\"{}\"}}",
+        ev.abi_version,
+        ev.emitted_count,
+        ev.fuel_consumed,
+        ev.memory_peak,
+        hex::encode(ev.module_hash),
+        ev.outputs_count,
+        hex::encode(ev.outputs_digest),
+        hex::encode(ev.policy_hash),
+        hex::encode(ev.semantic_contract_hash),
+        ev.status,
+        ev.timestamp,
+        ev.verifier_version,
+    )
+}
+
+fn format_sc_value(value: &ScValue) -> String {
+    match value {
+        ScValue::Unit => "null".to_string(),
+        ScValue::Bool(v) => v.to_string(),
+        ScValue::U64(v) => v.to_string(),
+        ScValue::Bytes(v) => format!("\"{}\"", hex::encode(v)),
+        ScValue::Hash256(v) => format!("\"{}\"", hex::encode(v)),
+        ScValue::Tuple(items) => {
+            let inner: Vec<String> = items.iter().map(format_sc_value).collect();
+            format!("[{}]", inner.join(","))
+        }
+        ScValue::Array(_, items) => {
+            let inner: Vec<String> = items.iter().map(format_sc_value).collect();
+            format!("[{}]", inner.join(","))
+        }
+        ScValue::Struct(_, fields) => {
+            let inner: Vec<String> = fields.iter().map(format_sc_value).collect();
+            format!("[{}]", inner.join(","))
+        }
+        ScValue::Enum(type_index, variant_index, payload) => format!(
+            "{{\"type_index\":{type_index},\"variant_index\":{variant_index},\"payload\":{}}}",
+            payload
+                .as_ref()
+                .map(|v| format_sc_value(v))
+                .unwrap_or_else(|| "null".to_string())
+        ),
+    }
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = env::args().skip(1).collect();
+    let result = match args.as_slice() {
+        [command, path, rest @ ..] if rest.is_empty() && command == "verify" => {
+            verify_command(path)
+        }
+        [command, path, rest @ ..] if rest.is_empty() && command == "inspect" => {
+            inspect_command(path)
+        }
+        [command, path, rest @ ..] if command == "run" => {
+            let mut input = None;
+            let mut index = 0;
+            while index < rest.len() {
+                if rest[index] == "--input" {
+                    index += 1;
+                    let Some(value) = rest.get(index) else {
+                        return fail("--input requires a comma-separated u64 list");
+                    };
+                    input = Some(value.clone());
+                } else {
+                    return fail(&format!("unknown option `{}`", rest[index]));
+                }
+                index += 1;
+            }
+            run_command(path, input.as_ref())
+        }
+        _ => Err(
+            "usage: lbm-sc-cli <verify|inspect|run> <file.lbm02sc> [--input <u64,..>]".to_string(),
+        ),
+    };
+    match result {
+        Ok(json) => {
+            println!("{json}");
+            ExitCode::SUCCESS
+        }
+        Err(message) => fail(&message),
+    }
+}
+
+fn fail(message: &str) -> ExitCode {
+    eprintln!("lbm-sc-cli: {message}");
+    ExitCode::FAILURE
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lbm_sc_runtime::evidence_digest;
+
+    #[test]
+    fn rejects_frozen_lbm0_and_unknown_magic() {
+        let err = reject_legacy(b"LBM0\x02\x00").expect_err("LBM0 must be rejected");
+        assert!(err.contains("unsupported-format"));
+        assert!(err.contains("LBM0"));
+        let err = reject_legacy(b"NOPE").expect_err("unknown magic must be rejected");
+        assert!(err.contains("unsupported-format"));
+        assert!(reject_legacy(MAGIC).is_ok());
+    }
+
+    #[test]
+    fn inputs_and_policy_hash_are_deterministic() {
+        assert_eq!(
+            parse_inputs(&["3".to_string(), "42".to_string()]).unwrap(),
+            vec![ScValue::U64(3), ScValue::U64(42)]
+        );
+        assert!(parse_inputs(&["nope".to_string()]).is_err());
+        let policy = default_policy();
+        assert_eq!(policy_hash(&policy), policy_hash(&policy));
+    }
+
+    #[test]
+    fn evidence_json_matches_tcb_digest_definition() {
+        let ev = ExecutionEvidence {
+            abi_version: 2,
+            module_hash: [1u8; 32],
+            policy_hash: [2u8; 32],
+            verifier_version: "0.2.0",
+            semantic_contract_hash: [3u8; 32],
+            status: "RETURNED".to_string(),
+            outputs_digest: [4u8; 32],
+            emitted_count: 0,
+            fuel_consumed: 12,
+            memory_peak: 34,
+            outputs_count: 1,
+            timestamp: 0,
+        };
+        let parsed: serde_json::Value = serde_json::from_str(&evidence_json(&ev)).unwrap();
+        assert_eq!(parsed["abi_version"], 2);
+        assert_eq!(parsed["status"], "RETURNED");
+        assert_eq!(parsed["semantic_contract_hash"], hex::encode([3u8; 32]));
+        assert_eq!(evidence_digest(&ev).len(), 32);
+    }
+}

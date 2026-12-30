@@ -5,12 +5,14 @@
 use std::process::ExitCode;
 
 use knot_compiler::{
-    COMPILER_VERSION, CompilationError, CompilerConfig, LANGUAGE_VERSION, LoadedModules,
-    ModuleLimits, SourceMap, analyze_loaded, compile_loaded, load_modules_with_sources,
+    COMPILER_VERSION, CompilationArtifact, CompilationError, CompilerConfig, LANGUAGE_VERSION,
+    LoadedModules, ModuleLimits, SourceMap, analyze_loaded, compile_loaded,
+    load_modules_with_sources,
 };
 use knot_diagnostics::{CATALOG, Diagnostic, DiagnosticCode};
-use knot_harmony::HarmonyStatus;
-use knot_ksir::{KSIR_VERSION, ksir_hash_hex};
+use knot_harmony::{HarmonyResult, HarmonyStatus};
+use knot_ksir::{KSIR_VERSION, KsirModule, ksir_hash_hex};
+use knot_lowering::TargetVersion;
 use lbm_canonical::CodecLimits;
 use lbm_capability::DenyAllHost;
 use lbm_core::{SPEC_VERSION_MAJOR, SPEC_VERSION_MINOR};
@@ -18,6 +20,14 @@ use lbm_interpreter::ExecutionConfig;
 use lbm_ir::CapabilityGrant;
 use lbm_parser::ParserConfig;
 use lbm_runtime::Runtime;
+use lbm_sc_core::{MAGIC as SC_MAGIC, ScHash, ScValue, sha256_domain};
+use lbm_sc_runtime::{
+    DenyAllHost as ScDenyAllHost, ExecutionEvidence, RunStatus,
+    evidence_digest as sc_evidence_digest, run as sc_run,
+};
+use lbm_sc_verifier::{
+    VERIFIER_VERSION as SC_VERIFIER_VERSION, VerifyPolicy as ScVerifyPolicy, verify as sc_verify,
+};
 use lbm_verifier::{VerifiedModule, VerifyPolicy, verify};
 use serde_json::{Value as Json, json};
 
@@ -25,7 +35,14 @@ use serde_json::{Value as Json, json};
 const MAX_INPUTS: usize = 64;
 /// Upper bound on `--grant` options and comma-separated grants (§9.3, §11.2).
 const MAX_GRANTS: usize = 64;
-const VALUE_FLAGS: &[&str] = &["--out", "--effect", "--input", "--grant", "--module-path"];
+const VALUE_FLAGS: &[&str] = &[
+    "--out",
+    "--effect",
+    "--input",
+    "--grant",
+    "--module-path",
+    "--target",
+];
 
 /// Uniform CLI failure, rendered into the §10.3 JSON envelope by `main`.
 struct CliError {
@@ -155,6 +172,7 @@ fn print_help() {
         "  --module-path <dir>  search directory for `import \"name\"` -> `<dir>/name.knot` (repeatable, max {}; default: entry file directory)",
         knot_compiler::MAX_MODULE_PATHS
     );
+    println!("  --target <lbm01|lbm02-sc>  target ABI (default lbm01; aliases 0.1 / 0.2)");
 }
 
 fn version_string() -> String {
@@ -216,12 +234,17 @@ fn validate_options(args: &[String]) -> Result<(), String> {
     while let Some(arg) = iter.next() {
         match arg.as_str() {
             "--json" | "--version" | "-V" => {}
-            "--out" | "--effect" | "--input" | "--grant" | "--module-path" => {
+            "--out" | "--effect" | "--input" | "--grant" | "--module-path" | "--target" => {
                 let value = iter
                     .next()
                     .ok_or_else(|| format!("missing value for `{arg}`"))?;
                 if value.starts_with("--") || value.is_empty() {
                     return Err(format!("missing value for `{arg}`"));
+                }
+                if arg == "--target" && parse_target(value).is_none() {
+                    return Err(format!(
+                        "unknown target `{value}` (expected lbm01, lbm02-sc, 0.1 or 0.2)"
+                    ));
                 }
                 if arg == "--input" {
                     input_options += 1;
@@ -276,8 +299,24 @@ fn positional(args: &[String], max: usize) -> Result<Vec<String>, String> {
     Ok(result)
 }
 
+fn parse_target(value: &str) -> Option<TargetVersion> {
+    match value {
+        "lbm01" | "0.1" => Some(TargetVersion::Lbm01),
+        "lbm02-sc" | "0.2" => Some(TargetVersion::Lbm02Sc),
+        _ => None,
+    }
+}
+
 fn config_from(command: &str, args: &[String]) -> Result<CompilerConfig, CliError> {
     let mut config = CompilerConfig::default();
+    if let Some(raw) = take_option(args, "--target") {
+        config.target = parse_target(&raw).ok_or_else(|| {
+            CliError::new(
+                command,
+                format!("unknown target `{raw}` (expected lbm01, lbm02-sc, 0.1 or 0.2)"),
+            )
+        })?;
+    }
     for effect in take_options(args, "--effect") {
         let bits = knot_types_effect(&effect)
             .ok_or_else(|| CliError::new(command, format!("unknown effect `{effect}`")))?;
@@ -360,7 +399,198 @@ fn knot_types_effect(name: &str) -> Option<lbm_core::EffectSet> {
 }
 
 fn is_lbm_binary(bytes: &[u8]) -> bool {
-    bytes.starts_with(b"LBM0")
+    bytes.starts_with(b"LBM0") && !is_sc_binary(bytes)
+}
+
+const SC_POLICY_HASH_DOMAIN: &str = "LBM02SC-POLICY-V0.1";
+
+fn is_sc_binary(bytes: &[u8]) -> bool {
+    bytes.starts_with(SC_MAGIC)
+}
+
+fn sc_policy(config: &CompilerConfig) -> ScVerifyPolicy {
+    knot_compiler::sc_policy_from(&config.policy)
+}
+
+fn sc_policy_hash(policy: &ScVerifyPolicy) -> ScHash {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&policy.allowed_effects.to_le_bytes());
+    bytes.extend_from_slice(
+        &u32::try_from(policy.allowed_capabilities.len())
+            .unwrap_or(u32::MAX)
+            .to_le_bytes(),
+    );
+    for capability in &policy.allowed_capabilities {
+        bytes.extend_from_slice(
+            &u32::try_from(capability.len())
+                .unwrap_or(u32::MAX)
+                .to_le_bytes(),
+        );
+        bytes.extend_from_slice(capability.as_bytes());
+    }
+    bytes.extend_from_slice(&policy.max_fuel.to_le_bytes());
+    bytes.extend_from_slice(&policy.max_memory.to_le_bytes());
+    sha256_domain(SC_POLICY_HASH_DOMAIN, &bytes)
+}
+
+fn hex_sc(hash: &ScHash) -> String {
+    hex::encode(hash)
+}
+
+fn sc_verifier_diagnostic_json(failure: String) -> Json {
+    json!({
+        "code": DiagnosticCode::K1001.as_str(),
+        "category": "verification",
+        "severity": "error",
+        "message": failure,
+        "span": Json::Null,
+        "related": [],
+        "help": Json::Null,
+    })
+}
+
+/// Reject a binary whose magic contradicts the explicitly requested target.
+fn explicit_target_magic_check(
+    command: &str,
+    args: &[String],
+    bytes: &[u8],
+) -> Result<(), CliError> {
+    let Some(raw) = take_option(args, "--target") else {
+        return Ok(());
+    };
+    let Some(target) = parse_target(&raw) else {
+        return Ok(());
+    };
+    if target == TargetVersion::Lbm02Sc && is_lbm_binary(bytes) {
+        return Err(CliError::new(
+            command,
+            "unsupported-format: frozen LBM0 (ABI 1) binary rejected by the LBM 0.2 verifier; use --target lbm01",
+        ));
+    }
+    if target == TargetVersion::Lbm01 && is_sc_binary(bytes) {
+        return Err(CliError::new(
+            command,
+            "unsupported-format: LBM02SC (ABI 2) binary rejected by the LBM 0.1 verifier; use --target lbm02-sc",
+        ));
+    }
+    Ok(())
+}
+
+fn sc_analysis_json(ksir: Option<&KsirModule>, harmony: Option<&HarmonyResult>) -> Json {
+    json!({
+        "ksir": ksir.map(|k| json!({
+            "hash": ksir_hash_hex(k),
+            "target_abi": k.header.target_abi,
+            "materials": k.materials.len(),
+            "symbols": k.symbols.len(),
+            "meanings": k.meanings.len(),
+            "relations": k.relations.len(),
+            "constraints": k.constraints.len(),
+            "functions": k.functions.iter().map(|f| f.name.clone()).collect::<Vec<_>>(),
+        })),
+        "harmony": harmony.map(|h| json!({
+            "passed": h.passed,
+            "has_undetermined": h.has_undetermined,
+            "statuses": h.statuses.iter().map(|(c, s)| json!({
+                "check": c.as_str(), "status": s.as_str(),
+            })).collect::<Vec<_>>(),
+        })),
+    })
+}
+
+/// Structured Stage A summary shared by `check`, `build`, `explain`, `inspect`.
+fn sc_artifact_json(artifact: &CompilationArtifact) -> Json {
+    let analysis = sc_analysis_json(
+        artifact.ksir.as_ref(),
+        artifact.evidence_metadata.harmony.as_ref(),
+    );
+    let semantic_contract_hash = artifact
+        .semantic_contract_hash
+        .map(|hash| hex_sc(&hash))
+        .unwrap_or_default();
+    json!({
+        "abi_version": 2,
+        "module_hash": hex(&artifact.binary_hash),
+        "semantic_contract_hash": semantic_contract_hash,
+        "ksir": analysis["ksir"],
+        "harmony": analysis["harmony"],
+    })
+}
+
+fn sc_verify_bytes(
+    command: &str,
+    bytes: &[u8],
+    policy: &ScVerifyPolicy,
+) -> Result<lbm_sc_verifier::VerifiedModule, CliError> {
+    sc_verify(bytes, policy).map_err(|failures| {
+        CliError::with_json_diagnostics(
+            command,
+            "LBM 0.2 verification failed",
+            failures
+                .into_iter()
+                .map(sc_verifier_diagnostic_json)
+                .collect(),
+        )
+    })
+}
+
+fn sc_evidence_json(evidence: &ExecutionEvidence) -> Json {
+    json!({
+        "abi_version": evidence.abi_version,
+        "module_hash": hex_sc(&evidence.module_hash),
+        "semantic_contract_hash": hex_sc(&evidence.semantic_contract_hash),
+        "policy_hash": hex_sc(&evidence.policy_hash),
+        "verifier_version": evidence.verifier_version,
+        "status": evidence.status,
+        "outputs_digest": hex_sc(&evidence.outputs_digest),
+        "emitted_count": evidence.emitted_count,
+        "fuel_consumed": evidence.fuel_consumed,
+        "memory_peak": evidence.memory_peak,
+        "outputs_count": evidence.outputs_count,
+        "timestamp": evidence.timestamp,
+    })
+}
+
+fn sc_value_json(value: &ScValue) -> Json {
+    match value {
+        ScValue::Unit => Json::Null,
+        ScValue::Bool(v) => json!(v),
+        ScValue::U64(v) => json!(v),
+        ScValue::Bytes(v) => json!(hex::encode(v)),
+        ScValue::Hash256(v) => json!(hex_sc(v)),
+        ScValue::Tuple(items) => Json::Array(items.iter().map(sc_value_json).collect()),
+        ScValue::Array(_, items) => Json::Array(items.iter().map(sc_value_json).collect()),
+        ScValue::Struct(_, fields) => Json::Array(fields.iter().map(sc_value_json).collect()),
+        ScValue::Enum(type_index, variant_index, payload) => json!({
+            "type_index": type_index,
+            "variant_index": variant_index,
+            "payload": payload.as_ref().map(|v| sc_value_json(v)).unwrap_or(Json::Null),
+        }),
+    }
+}
+
+fn sc_run_verified(
+    verified: &lbm_sc_verifier::VerifiedModule,
+    policy: &ScVerifyPolicy,
+    inputs: &[u64],
+) -> Json {
+    let sc_inputs: Vec<ScValue> = inputs.iter().copied().map(ScValue::U64).collect();
+    let mut host = ScDenyAllHost;
+    let outcome = sc_run(verified, &sc_inputs, &mut host, sc_policy_hash(policy));
+    let digest = sc_evidence_digest(&outcome.evidence);
+    let ok = outcome.result.status == RunStatus::Returned;
+    json!({
+        "command": "run",
+        "ok": ok,
+        "abi_version": 2,
+        "compiler_version": COMPILER_VERSION,
+        "status": format!("{:?}", outcome.result.status),
+        "outputs": outcome.result.outputs.iter().map(sc_value_json).collect::<Vec<_>>(),
+        "fuel_consumed": outcome.result.fuel_consumed,
+        "memory_peak": outcome.result.memory_peak,
+        "evidence_digest": hex_sc(&digest),
+        "evidence": sc_evidence_json(&outcome.evidence),
+    })
 }
 
 fn compilation_failure(
@@ -570,7 +800,7 @@ fn cmd_check(args: &[String], json: bool) -> CliResult {
                     .collect()
             })
             .unwrap_or_default();
-        emit(json!({
+        let mut body = json!({
             "command": "check",
             "ok": true,
             "compiler_version": COMPILER_VERSION,
@@ -579,7 +809,18 @@ fn cmd_check(args: &[String], json: bool) -> CliResult {
             "diagnostics": diagnostics.iter().map(|d| diagnostic_json_with(d, Some(sources))).collect::<Vec<_>>(),
             "harmony": statuses,
             "ksir_hash": ksir.as_ref().map(ksir_hash_hex),
-        }));
+        });
+        if config.target == TargetVersion::Lbm02Sc {
+            let artifact = compile_loaded(&loaded, &config)
+                .map_err(|error| compilation_failure("check", error, Some(sources)))?;
+            let sc = sc_artifact_json(&artifact);
+            body["abi_version"] = sc["abi_version"].clone();
+            body["module_hash"] = sc["module_hash"].clone();
+            body["semantic_contract_hash"] = sc["semantic_contract_hash"].clone();
+            body["ksir_summary"] = sc["ksir"].clone();
+            body["harmony_summary"] = sc["harmony"].clone();
+        }
+        emit(body);
     }
     Ok(())
 }
@@ -596,11 +837,16 @@ fn cmd_build(args: &[String], json: bool) -> CliResult {
     let loaded = load_entry("build", path, args)?;
     let artifact = compile_loaded(&loaded, &config)
         .map_err(|error| compilation_failure("build", error, Some(&loaded.sources)))?;
-    let out_path = take_option(args, "--out").unwrap_or_else(|| format!("{path}.lbm"));
+    let default_ext = if config.target == TargetVersion::Lbm02Sc {
+        ".lbm02sc"
+    } else {
+        ".lbm"
+    };
+    let out_path = take_option(args, "--out").unwrap_or_else(|| format!("{path}{default_ext}"));
     std::fs::write(&out_path, &artifact.binary)
         .map_err(|error| CliError::new("build", format!("cannot write `{out_path}`: {error}")))?;
     if json {
-        emit(json!({
+        let mut body = json!({
             "command": "build",
             "ok": true,
             "compiler_version": COMPILER_VERSION,
@@ -611,14 +857,24 @@ fn cmd_build(args: &[String], json: bool) -> CliResult {
             "binary_hash": hex(&artifact.binary_hash),
             "bytes": artifact.binary.len(),
             "harmony_passed": artifact.evidence_metadata.harmony.as_ref().map(|h| h.passed),
-            "verified": artifact.evidence_metadata.verification.is_some(),
+            "verified": artifact.evidence_metadata.verification.is_some()
+                || artifact.evidence_metadata.sc_verification.is_some(),
             "semantic_mappings": artifact
                 .evidence_metadata
                 .lowering
                 .as_ref()
                 .map(|m| m.semantic_mapping.len())
                 .unwrap_or(0),
-        }));
+        });
+        if config.target == TargetVersion::Lbm02Sc {
+            let sc = sc_artifact_json(&artifact);
+            body["abi_version"] = sc["abi_version"].clone();
+            body["module_hash"] = sc["module_hash"].clone();
+            body["semantic_contract_hash"] = sc["semantic_contract_hash"].clone();
+            body["ksir_summary"] = sc["ksir"].clone();
+            body["harmony_summary"] = sc["harmony"].clone();
+        }
+        emit(body);
     } else {
         println!("built: {out_path} ({} bytes)", artifact.binary.len());
         println!("binary_hash: {}", hex(&artifact.binary_hash));
@@ -730,7 +986,7 @@ fn cmd_explain(args: &[String], json: bool) -> CliResult {
         return Err(error);
     }
     if json {
-        emit(json!({
+        let mut body = json!({
             "command": "explain",
             "ok": true,
             "compiler_version": COMPILER_VERSION,
@@ -747,7 +1003,18 @@ fn cmd_explain(args: &[String], json: bool) -> CliResult {
             "harmony": harmony.as_ref().map(|h| h.statuses.iter().map(|(c, s)| json!({
                 "check": c.as_str(), "status": s.as_str(),
             })).collect::<Vec<_>>()),
-        }));
+        });
+        if config.target == TargetVersion::Lbm02Sc {
+            let artifact = compile_loaded(&loaded, &config)
+                .map_err(|error| compilation_failure("explain", error, Some(sources)))?;
+            let sc = sc_artifact_json(&artifact);
+            body["abi_version"] = sc["abi_version"].clone();
+            body["module_hash"] = sc["module_hash"].clone();
+            body["semantic_contract_hash"] = sc["semantic_contract_hash"].clone();
+            body["ksir_summary"] = sc["ksir"].clone();
+            body["harmony_summary"] = sc["harmony"].clone();
+        }
+        emit(body);
     }
     Ok(())
 }
@@ -763,6 +1030,54 @@ fn cmd_inspect(args: &[String], json: bool) -> CliResult {
     let config = config_from("inspect", args)?;
     let bytes = std::fs::read(path)
         .map_err(|error| CliError::new("inspect", format!("cannot read `{path}`: {error}")))?;
+    explicit_target_magic_check("inspect", args, &bytes)?;
+    if is_sc_binary(&bytes) {
+        use lbm_sc_core::decode_module;
+        let module = decode_module(&bytes).map_err(|error| {
+            CliError::with_json_diagnostics(
+                "inspect",
+                format!("LBM02SC decode failed: {error}"),
+                vec![sc_verifier_diagnostic_json(format!("V1: {error}"))],
+            )
+        })?;
+        if json {
+            emit(json!({
+                "command": "inspect", "ok": true, "compiler_version": COMPILER_VERSION,
+                "kind": "lbm02sc_binary", "file": path,
+                "magic": "LBM02SC0", "abi_version": 2,
+                "module_hash": hex_sc(&module.evidence_binding.module_hash),
+                "semantic_contract_hash": hex_sc(&module.evidence_binding.semantic_contract_hash),
+                "ksir_hash": hex_sc(&module.contract.ksir_hash),
+                "module_name": module.header.module_name,
+                "type_count": module.type_table.len(),
+                "constant_count": module.constant_pool.len(),
+                "entry_function": module.header.entry_function,
+                "functions": module.functions.iter().map(|f| json!({
+                    "name": f.name, "params": f.params.len(), "returns": f.returns.len(),
+                    "blocks": f.blocks.len(),
+                })).collect::<Vec<_>>(),
+                "semantic_type_entries": module.contract.semantic_type_registry.len(),
+                "harmony_relations": module.contract.harmony_relations.len(),
+                "harmony_constraints": module.contract.harmony_constraints.len(),
+                "provenance": module.contract.provenance.len(),
+                "authority": module.contract.authority.len(),
+                "effects": format!("{:x}", module.effects.effects),
+                "grants": module.effects.grants.len(),
+            }));
+        } else {
+            println!("LBM02SC binary: {} (ABI 2)", module.header.module_name);
+            println!(
+                "module_hash:            {}",
+                hex_sc(&module.evidence_binding.module_hash)
+            );
+            println!(
+                "semantic_contract_hash: {}",
+                hex_sc(&module.evidence_binding.semantic_contract_hash)
+            );
+            println!("functions:              {}", module.functions.len());
+        }
+        return Ok(());
+    }
     if is_lbm_binary(&bytes) {
         let parsed =
             lbm_parser::parse_module(&bytes, &ParserConfig::default()).map_err(|error| {
@@ -822,6 +1137,44 @@ fn cmd_inspect(args: &[String], json: bool) -> CliResult {
     let loaded = load_entry("inspect", path, args)?;
     let artifact = compile_loaded(&loaded, &config)
         .map_err(|error| compilation_failure("inspect", error, Some(&loaded.sources)))?;
+    if let Some(module) = artifact.sc_module() {
+        let sc = sc_artifact_json(&artifact);
+        if json {
+            emit(json!({
+                "command": "inspect", "ok": true, "compiler_version": COMPILER_VERSION,
+                "kind": "knot_source", "file": path,
+                "magic": "LBM02SC0", "abi_version": 2,
+                "module_hash": sc["module_hash"],
+                "semantic_contract_hash": sc["semantic_contract_hash"],
+                "ksir_hash": hex(&artifact.ksir_hash),
+                "ksir_summary": sc["ksir"],
+                "harmony_summary": sc["harmony"],
+                "module_name": module.header.module_name,
+                "type_count": module.type_table.len(),
+                "constant_count": module.constant_pool.len(),
+                "entry_function": module.header.entry_function,
+                "functions": module.functions.iter().map(|f| json!({
+                    "name": f.name, "params": f.params.len(), "returns": f.returns.len(),
+                    "blocks": f.blocks.len(),
+                })).collect::<Vec<_>>(),
+                "semantic_type_entries": module.contract.semantic_type_registry.len(),
+                "harmony_relations": module.contract.harmony_relations.len(),
+                "harmony_constraints": module.contract.harmony_constraints.len(),
+                "provenance": module.contract.provenance.len(),
+                "authority": module.contract.authority.len(),
+                "effects": format!("{:x}", module.effects.effects),
+                "grants": module.effects.grants.len(),
+            }));
+        } else {
+            println!("KSIR hash:              {}", hex(&artifact.ksir_hash));
+            println!("module_hash:            {}", sc["module_hash"]);
+            println!("semantic_contract_hash: {}", sc["semantic_contract_hash"]);
+            println!("STAGE A module:         {}", module.header.module_name);
+            println!("types:                  {}", module.type_table.len());
+            println!("functions:              {}", module.functions.len());
+        }
+        return Ok(());
+    }
     let canonical = artifact
         .canonical()
         .ok_or_else(|| CliError::new("inspect", "inspection could not parse generated binary"))?;
@@ -898,11 +1251,38 @@ fn cmd_verify(args: &[String], json: bool) -> CliResult {
     }
     let bytes = std::fs::read(path)
         .map_err(|error| CliError::new("verify", format!("cannot read `{path}`: {error}")))?;
+    explicit_target_magic_check("verify", args, &bytes)?;
+    if is_sc_binary(&bytes) {
+        let policy = sc_policy(&config);
+        let verified = sc_verify_bytes("verify", &bytes, &policy)?;
+        let report = verified.report();
+        if json {
+            emit(json!({
+                "command": "verify", "ok": true, "compiler_version": COMPILER_VERSION,
+                "file": path, "abi_version": 2,
+                "module_hash": hex_sc(&report.module_hash),
+                "semantic_contract_hash": hex_sc(&report.semantic_contract_hash),
+                "policy_hash": hex_sc(&sc_policy_hash(&policy)),
+                "verifier_version": SC_VERIFIER_VERSION,
+                "accepted": report.accepted,
+                "diagnostics": [],
+            }));
+        } else {
+            println!("LBM 0.2 verification: OK");
+            println!("module_hash:            {}", hex_sc(&report.module_hash));
+            println!(
+                "semantic_contract_hash: {}",
+                hex_sc(&report.semantic_contract_hash)
+            );
+            println!("verifier_version:       {}", SC_VERIFIER_VERSION);
+        }
+        return Ok(());
+    }
     if !is_lbm_binary(&bytes) {
         return Err(CliError::new(
             "verify",
             format!(
-                "`{path}` is not an LBM0 binary; `verify` accepts only LBM Binary (compile source with `knot build` first)"
+                "`{path}` is not an LBM0 or LBM02SC binary; `verify` accepts only LBM Binary (compile source with `knot build` first)"
             ),
         ));
     }
@@ -949,6 +1329,39 @@ fn cmd_run(args: &[String], json: bool) -> CliResult {
     let config = config_from("run", args)?;
     let bytes = std::fs::read(path)
         .map_err(|error| CliError::new("run", format!("cannot read `{path}`: {error}")))?;
+    explicit_target_magic_check("run", args, &bytes)?;
+    let sc_bytes = if is_sc_binary(&bytes) {
+        Some(bytes.clone())
+    } else if config.target == TargetVersion::Lbm02Sc && std::str::from_utf8(&bytes).is_ok() {
+        let loaded = load_entry("run", path, args)?;
+        let artifact = compile_loaded(&loaded, &config)
+            .map_err(|error| compilation_failure("run", error, Some(&loaded.sources)))?;
+        Some(artifact.binary)
+    } else {
+        None
+    };
+    if let Some(sc_bytes) = sc_bytes {
+        let policy = sc_policy(&config);
+        let verified = sc_verify_bytes("run", &sc_bytes, &policy)?;
+        let inputs = parse_u64_inputs(&take_option(args, "--input").unwrap_or_default())
+            .map_err(|error| CliError::new("run", error))?;
+        let mut body = sc_run_verified(&verified, &policy, &inputs);
+        body["file"] = json!(path);
+        if json {
+            emit(body);
+        } else {
+            println!("run: {:?}", body["status"]);
+            println!("outputs: {}", body["outputs"]);
+            println!("fuel:    {}", body["fuel_consumed"]);
+            println!("memory:  {}", body["memory_peak"]);
+            println!("evidence_digest: {}", body["evidence_digest"]);
+            println!("module_hash:     {}", body["evidence"]["module_hash"]);
+            println!("policy_hash:     {}", body["evidence"]["policy_hash"]);
+            println!("outputs_digest:  {}", body["evidence"]["outputs_digest"]);
+            println!("verifier:        {}", body["evidence"]["verifier_version"]);
+        }
+        return Ok(());
+    }
     let verified = if is_lbm_binary(&bytes) {
         verified_from_bytes("run", &bytes, &config.policy)?
     } else {
@@ -1011,7 +1424,7 @@ fn cmd_run(args: &[String], json: bool) -> CliResult {
     Ok(())
 }
 
-fn parse_inputs(text: &str) -> Result<Vec<lbm_interpreter::Value>, String> {
+fn parse_u64_inputs(text: &str) -> Result<Vec<u64>, String> {
     if text.trim().is_empty() {
         return Ok(Vec::new());
     }
@@ -1025,13 +1438,18 @@ fn parse_inputs(text: &str) -> Result<Vec<lbm_interpreter::Value>, String> {
     items
         .iter()
         .map(|item| {
-            let value = item
-                .trim()
+            item.trim()
                 .parse::<u64>()
-                .map_err(|_| format!("invalid u64 input `{item}`"))?;
-            Ok(lbm_interpreter::Value::U64(value))
+                .map_err(|_| format!("invalid u64 input `{item}`"))
         })
         .collect()
+}
+
+fn parse_inputs(text: &str) -> Result<Vec<lbm_interpreter::Value>, String> {
+    Ok(parse_u64_inputs(text)?
+        .into_iter()
+        .map(lbm_interpreter::Value::U64)
+        .collect())
 }
 
 fn hex(hash: &lbm_core::Hash256) -> String {

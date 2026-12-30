@@ -8,6 +8,11 @@
 
 use std::collections::{HashMap, HashSet};
 
+/// Maximum recursive type nesting depth for Stage A executable types (ADR-034 D3).
+pub const STAGE_A_MAX_DEPTH: usize = 32;
+/// Maximum declared length of a Stage A fixed-size array (ADR-034 D3).
+pub const STAGE_A_MAX_ARRAY_LEN: usize = 4096;
+
 use knot_diagnostics::{Diagnostic, DiagnosticCode};
 
 /// Primitive data types supported by the language (§5.2).
@@ -510,6 +515,9 @@ pub struct CapabilityType {
     pub resource: String,
 }
 
+/// Borrowed enum name together with its canonical variant/payload shape.
+pub type EnumVariants<'a> = (&'a str, Vec<(String, Vec<Type>)>);
+
 /// Complete KnotLang type (§5.3).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Type {
@@ -634,6 +642,9 @@ impl Type {
     }
 
     /// True when this type has a safe, exact mapping to LBM 0.1 BSIR (§8.3).
+    ///
+    /// Frozen 0.1 semantics: only scalar values are executable. This method is
+    /// deliberately unchanged by the Stage A extension.
     pub fn is_lbm_executable(&self) -> bool {
         matches!(
             self,
@@ -644,6 +655,88 @@ impl Type {
                     | PrimitiveType::Bytes
             ) | Self::Hash256
         )
+    }
+
+    /// True when this type has a safe, exact mapping to LBM 0.2 Semantic
+    /// Contract Stage A (ADR-034 D2/D3).
+    ///
+    /// Allows `unit`, `bool`, `u64`, `bytes`, `hash256` and recursive
+    /// `Struct` / `Enum` / `Tuple` / `Array` / `Option` / `Result` shapes up to
+    /// [`STAGE_A_MAX_DEPTH`] and [`STAGE_A_MAX_ARRAY_LEN`] without cycles.
+    /// Stage B primitives (`i8`..`i64`, `u8`..`u32`, `f32`, `f64`, executable
+    /// `string`) and `Vector` / `Reference` / `Function` / `Capability` /
+    /// `Semantic` are rejected.
+    pub fn is_stage_a_executable(&self) -> bool {
+        self.stage_a_executable_at(1, &mut HashSet::new())
+    }
+
+    fn stage_a_executable_at(&self, depth: usize, seen: &mut HashSet<*const Type>) -> bool {
+        if depth > STAGE_A_MAX_DEPTH || !seen.insert(std::ptr::from_ref(self)) {
+            return false;
+        }
+        let next = depth + 1;
+        let ok = match self {
+            Self::Primitive(
+                PrimitiveType::Unit
+                | PrimitiveType::Bool
+                | PrimitiveType::U64
+                | PrimitiveType::Bytes,
+            )
+            | Self::Hash256 => true,
+            Self::Tuple(items) => items
+                .iter()
+                .all(|item| item.stage_a_executable_at(next, seen)),
+            Self::Array(inner, len) => {
+                *len <= STAGE_A_MAX_ARRAY_LEN && inner.stage_a_executable_at(next, seen)
+            }
+            Self::Struct(struct_ty) => struct_ty
+                .fields
+                .iter()
+                .all(|(_, ty)| ty.stage_a_executable_at(next, seen)),
+            Self::Enum(enum_ty) => enum_ty.variants.iter().all(|(_, payload)| {
+                payload
+                    .iter()
+                    .all(|ty| ty.stage_a_executable_at(next, seen))
+            }),
+            Self::Option(inner) => inner.stage_a_executable_at(next, seen),
+            Self::Result(ok, err) => {
+                ok.stage_a_executable_at(next, seen) && err.stage_a_executable_at(next, seen)
+            }
+            Self::Vector(_)
+            | Self::Reference(_)
+            | Self::Function(_)
+            | Self::Capability(_)
+            | Self::Semantic(_)
+            | Self::Primitive(_) => false,
+        };
+        seen.remove(&std::ptr::from_ref(self));
+        ok
+    }
+
+    /// Named enum view of `Type::Enum` and the canonical `Option` / `Result`
+    /// enum sugar, in canonical variant order.
+    ///
+    /// `Option<T>` is `Enum("Option", [None, Some(T)])`; `Result<T, E>` is
+    /// `Enum("Result", [Ok(T), Err(E)])`.
+    pub fn enum_variants(&self) -> Option<EnumVariants<'_>> {
+        match self {
+            Self::Enum(enum_ty) => Some((enum_ty.name.as_str(), enum_ty.variants.clone())),
+            Self::Option(inner) => Some((
+                "Option",
+                vec![
+                    ("None".into(), Vec::new()),
+                    ("Some".into(), vec![(**inner).clone()]),
+                ],
+            )),
+            Self::Result(ok, err) => Some((
+                "Result",
+                vec![
+                    ("Ok".into(), vec![(**ok).clone()]),
+                    ("Err".into(), vec![(**err).clone()]),
+                ],
+            )),
+            _ => None,
+        }
     }
 
     /// Stable display name.
@@ -724,8 +817,99 @@ pub enum UnaryOp {
 }
 
 /// Strict type compatibility: no implicit conversions are allowed (§5.5).
+///
+/// Structured types compare by name and recursive structure (`Struct` / `Enum`
+/// by name plus ordered fields/variants, `Tuple` / `Array` by structure).
+/// Canonical `Option<T>` / `Result<T, E>` sugar is compatible with the
+/// corresponding `Type::Enum` enum shape (ADR-034 D2).
 pub fn types_compatible(expected: &Type, actual: &Type) -> bool {
-    expected == actual
+    compatible_at(expected, actual, 0)
+}
+
+fn compatible_at(expected: &Type, actual: &Type, depth: usize) -> bool {
+    if depth > STAGE_A_MAX_DEPTH {
+        return false;
+    }
+    let next = depth + 1;
+    match (expected, actual) {
+        (Type::Primitive(left), Type::Primitive(right)) => left == right,
+        (Type::Hash256, Type::Hash256) => true,
+        (Type::Tuple(left), Type::Tuple(right)) => {
+            left.len() == right.len()
+                && left
+                    .iter()
+                    .zip(right.iter())
+                    .all(|(a, b)| compatible_at(a, b, next))
+        }
+        (Type::Array(left, left_len), Type::Array(right, right_len)) => {
+            left_len == right_len && compatible_at(left, right, next)
+        }
+        (Type::Struct(left), Type::Struct(right)) => {
+            left.name == right.name
+                && left.fields.len() == right.fields.len()
+                && left.fields.iter().zip(right.fields.iter()).all(
+                    |((left_name, left_ty), (right_name, right_ty))| {
+                        left_name == right_name && compatible_at(left_ty, right_ty, next)
+                    },
+                )
+        }
+        (Type::Enum(left), Type::Enum(right)) => {
+            left.name == right.name
+                && left.variants.len() == right.variants.len()
+                && left.variants.iter().zip(right.variants.iter()).all(
+                    |((left_name, left_payload), (right_name, right_payload))| {
+                        left_name == right_name
+                            && left_payload.len() == right_payload.len()
+                            && left_payload
+                                .iter()
+                                .zip(right_payload.iter())
+                                .all(|(a, b)| compatible_at(a, b, next))
+                    },
+                )
+        }
+        (Type::Option(left), Type::Option(right)) => compatible_at(left, right, next),
+        (Type::Result(left_ok, left_err), Type::Result(right_ok, right_err)) => {
+            compatible_at(left_ok, right_ok, next) && compatible_at(left_err, right_err, next)
+        }
+        (Type::Option(inner), Type::Enum(enum_ty)) | (Type::Enum(enum_ty), Type::Option(inner)) => {
+            enum_ty.name == "Option"
+                && enum_ty.variants.len() == 2
+                && enum_ty.variants[0].0 == "None"
+                && enum_ty.variants[0].1.is_empty()
+                && enum_ty.variants[1].0 == "Some"
+                && enum_ty.variants[1].1.len() == 1
+                && compatible_at(inner, &enum_ty.variants[1].1[0], next)
+        }
+        (Type::Result(ok, err), Type::Enum(enum_ty))
+        | (Type::Enum(enum_ty), Type::Result(ok, err)) => {
+            enum_ty.name == "Result"
+                && enum_ty.variants.len() == 2
+                && enum_ty.variants[0].0 == "Ok"
+                && enum_ty.variants[0].1.len() == 1
+                && enum_ty.variants[1].0 == "Err"
+                && enum_ty.variants[1].1.len() == 1
+                && compatible_at(ok, &enum_ty.variants[0].1[0], next)
+                && compatible_at(err, &enum_ty.variants[1].1[0], next)
+        }
+        (Type::Vector(left), Type::Vector(right)) => compatible_at(left, right, next),
+        (Type::Reference(left), Type::Reference(right)) => compatible_at(left, right, next),
+        (Type::Function(left), Type::Function(right)) => {
+            left.params.len() == right.params.len()
+                && left
+                    .params
+                    .iter()
+                    .zip(right.params.iter())
+                    .all(|(a, b)| compatible_at(a, b, next))
+                && compatible_at(&left.returns, &right.returns, next)
+        }
+        (Type::Capability(left), Type::Capability(right)) => {
+            left.operation == right.operation && left.resource == right.resource
+        }
+        (Type::Semantic(left), Type::Semantic(right)) => {
+            left.domain == right.domain && left.type_id == right.type_id
+        }
+        _ => false,
+    }
 }
 
 /// Check a unary operator's operand and result types.
@@ -878,13 +1062,18 @@ pub fn type_error(message: impl Into<String>, span: Option<knot_diagnostics::Spa
 struct TypeExprParser {
     chars: Vec<char>,
     pos: usize,
+    depth: usize,
 }
 
 impl TypeExprParser {
+    /// Maximum recursion depth for untrusted type expression spellings.
+    const MAX_DEPTH: usize = 64;
+
     fn new(text: &str) -> Self {
         Self {
             chars: text.chars().collect(),
             pos: 0,
+            depth: 0,
         }
     }
 
@@ -933,6 +1122,16 @@ impl TypeExprParser {
     }
 
     fn parse_type(&mut self) -> Option<Type> {
+        if self.depth >= Self::MAX_DEPTH {
+            return None;
+        }
+        self.depth += 1;
+        let parsed = self.parse_type_inner();
+        self.depth -= 1;
+        parsed
+    }
+
+    fn parse_type_inner(&mut self) -> Option<Type> {
         self.skip_ws();
         match self.peek()? {
             '&' => {

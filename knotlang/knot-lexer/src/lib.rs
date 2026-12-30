@@ -208,6 +208,8 @@ pub enum Punct {
     Percent,
     /// `::`
     ColonColon,
+    /// `.`
+    Dot,
 }
 
 /// Token payload.
@@ -584,6 +586,7 @@ impl Lexer<'_> {
                 Some(Punct::ColonColon)
             }
             (Some(b':'), _) => Some(Punct::Colon),
+            (Some(b'.'), _) => Some(Punct::Dot),
             (Some(b';'), _) => Some(Punct::Semi),
             (Some(b','), _) => Some(Punct::Comma),
             (Some(b'-'), Some(b'>')) => {

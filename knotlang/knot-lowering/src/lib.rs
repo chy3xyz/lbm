@@ -7,7 +7,10 @@
 //! LBM 0.1 BSIR. Unsupported semantics are rejected explicitly and never
 //! silently downgraded into plain data or comments.
 
+mod sc;
 mod ssa;
+
+pub use sc::STAGE_A_REJECTION;
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
@@ -32,12 +35,17 @@ use lbm_types::{TypeDefinition, TypeKind, TypeTable};
 pub enum TargetVersion {
     /// LBM 0.1 / Magic LBM0 / ABI 1.
     Lbm01,
+    /// LBM 0.2 Semantic Contract / Magic LBM02SC\\0 / ABI 2 (ADR-034 Stage A).
+    Lbm02Sc,
 }
 
 impl TargetVersion {
     /// Numeric ABI version of this target.
     pub const fn abi(self) -> u16 {
-        ABI_VERSION
+        match self {
+            Self::Lbm01 => ABI_VERSION,
+            Self::Lbm02Sc => sc::SC_ABI_VERSION,
+        }
     }
 }
 
@@ -96,6 +104,8 @@ pub struct LoweringContext {
     pub capability_policy: CapabilityPolicy,
     /// Host resource policy.
     pub resource_policy: ResourcePolicy,
+    /// Canonical semantic contract hash of an ABI 2 lowering, when applicable.
+    pub semantic_contract_hash: Option<lbm_sc_core::ScHash>,
 }
 
 impl Default for LoweringContext {
@@ -105,6 +115,7 @@ impl Default for LoweringContext {
             type_map: TypeMap::default(),
             capability_policy: CapabilityPolicy::default(),
             resource_policy: ResourcePolicy::default(),
+            semantic_contract_hash: None,
         }
     }
 }
@@ -133,6 +144,8 @@ pub struct LoweringMetadata {
     pub semantic_mapping: Vec<SemanticMapping>,
     /// Semantic constraints that LBM 0.1 cannot preserve executably (§8.5).
     pub dropped_semantics: Vec<String>,
+    /// Canonical semantic contract hash of an ABI 2 lowering, when applicable.
+    pub semantic_contract_hash: Option<lbm_sc_core::ScHash>,
 }
 
 /// Result of a successful lowering pass.
@@ -185,6 +198,13 @@ pub fn lower_ksir(
             "target LBM ABI does not support the requested structure".into(),
             None,
         ));
+        // ADR-034: structured Stage A expressions must be refused with K301 on
+        // the ABI 1 path, never downgraded to bytes or dropped.
+        for function in &ksir.functions {
+            for stmt in &function.body {
+                reject_stage_a_stmts(stmt, &mut diagnostics);
+            }
+        }
     }
     let module_effects = match EffectSet::from_bits(ksir.effects) {
         Some(effects) => effects,
@@ -358,9 +378,91 @@ pub fn lower_ksir(
         target_abi: ABI_VERSION,
         semantic_mapping,
         dropped_semantics,
+        semantic_contract_hash: context.semantic_contract_hash,
     };
 
     Ok(LoweringResult { module, metadata })
+}
+
+/// ADR-034: emit one `K301` diagnostic per Stage A expression encountered on
+/// the ABI 1 path, naming ADR-034 and `--target lbm02-sc`.
+fn reject_stage_a_stmts(stmt: &KsirStmt, diagnostics: &mut Vec<Diagnostic>) {
+    match stmt {
+        KsirStmt::Let { value, .. } => reject_stage_a_expr(value, diagnostics),
+        KsirStmt::Return { value, .. } => {
+            if let Some(expr) = value {
+                reject_stage_a_expr(expr, diagnostics);
+            }
+        }
+        KsirStmt::If {
+            condition,
+            then_body,
+            else_body,
+            ..
+        } => {
+            reject_stage_a_expr(condition, diagnostics);
+            for inner in then_body.iter().chain(else_body.iter()) {
+                reject_stage_a_stmts(inner, diagnostics);
+            }
+        }
+    }
+}
+
+fn reject_stage_a_expr(expr: &KsirExpr, diagnostics: &mut Vec<Diagnostic>) {
+    if sc::is_stage_a_expr(expr) {
+        diagnostics.push(sc::reject_stage_a(
+            "structured expression",
+            Some(expr.span()),
+        ));
+    }
+    match expr {
+        KsirExpr::StructPack(_, fields, _, _) => {
+            for (_, field) in fields {
+                reject_stage_a_expr(field, diagnostics);
+            }
+        }
+        KsirExpr::StructGet(inner, _, _, _)
+        | KsirExpr::EnumCase(inner, _, _)
+        | KsirExpr::TupleGet(inner, _, _, _)
+        | KsirExpr::Hash(inner, _, _) => reject_stage_a_expr(inner, diagnostics),
+        KsirExpr::EnumMake(_, _, payload, _, _) => {
+            if let Some(payload) = payload {
+                reject_stage_a_expr(payload, diagnostics);
+            }
+        }
+        KsirExpr::EnumPayload(inner, _, _, _, _) | KsirExpr::Unary { expr: inner, .. } => {
+            reject_stage_a_expr(inner, diagnostics)
+        }
+        KsirExpr::TuplePack(items, _, _) | KsirExpr::ArrayNew(items, _, _) => {
+            for item in items {
+                reject_stage_a_expr(item, diagnostics);
+            }
+        }
+        KsirExpr::ArrayGet(items, index, _, _) => {
+            reject_stage_a_expr(items, diagnostics);
+            reject_stage_a_expr(index, diagnostics);
+        }
+        KsirExpr::ArraySet(items, index, value, _, _) => {
+            reject_stage_a_expr(items, diagnostics);
+            reject_stage_a_expr(index, diagnostics);
+            reject_stage_a_expr(value, diagnostics);
+        }
+        KsirExpr::Binary { lhs, rhs, .. } => {
+            reject_stage_a_expr(lhs, diagnostics);
+            reject_stage_a_expr(rhs, diagnostics);
+        }
+        KsirExpr::CapCall { arg, .. } => reject_stage_a_expr(arg, diagnostics),
+        KsirExpr::Call { args, .. } => {
+            for arg in args {
+                reject_stage_a_expr(arg, diagnostics);
+            }
+        }
+        KsirExpr::Int(_, _, _)
+        | KsirExpr::Bool(_, _, _)
+        | KsirExpr::Str(_, _, _)
+        | KsirExpr::Bytes(_, _, _)
+        | KsirExpr::Var(_, _, _) => {}
+    }
 }
 
 /// §8.3 / §9.4: place `main` at BSIR `FunctionId(0)` (the LBM 0.1 entry point)
@@ -835,6 +937,18 @@ fn estimate_expr_fuel(expr: &KsirExpr) -> u64 {
             .iter()
             .map(estimate_expr_fuel)
             .fold(1u64, u64::saturating_add),
+        // ADR-034 Stage A expressions are rejected with K301 before fuel
+        // estimation is reached on the ABI 1 path; never degrade them here.
+        KsirExpr::StructPack(_, _, _, _)
+        | KsirExpr::StructGet(_, _, _, _)
+        | KsirExpr::EnumMake(_, _, _, _, _)
+        | KsirExpr::EnumCase(_, _, _)
+        | KsirExpr::EnumPayload(_, _, _, _, _)
+        | KsirExpr::TuplePack(_, _, _)
+        | KsirExpr::TupleGet(_, _, _, _)
+        | KsirExpr::ArrayNew(_, _, _)
+        | KsirExpr::ArrayGet(_, _, _, _)
+        | KsirExpr::ArraySet(_, _, _, _, _) => 0,
     }
 }
 

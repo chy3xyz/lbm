@@ -239,6 +239,34 @@ fn push_expr_spans(spans: &mut Vec<Span>, expr: &Expr) {
                 push_expr_spans(spans, arg);
             }
         }
+        Expr::StructPack(_, fields, _) => {
+            for (_, value) in fields {
+                push_expr_spans(spans, value);
+            }
+        }
+        Expr::StructGet(expr, _, _) | Expr::TupleGet(expr, _, _) | Expr::EnumCase(expr, _) => {
+            push_expr_spans(spans, expr);
+        }
+        Expr::EnumMake(_, _, payload, _) => {
+            if let Some(payload) = payload {
+                push_expr_spans(spans, payload);
+            }
+        }
+        Expr::EnumPayload(expr, _, _, _) => push_expr_spans(spans, expr),
+        Expr::TuplePack(items, _) | Expr::ArrayNew(items, _) => {
+            for item in items {
+                push_expr_spans(spans, item);
+            }
+        }
+        Expr::ArrayGet(array, index, _) => {
+            push_expr_spans(spans, array);
+            push_expr_spans(spans, index);
+        }
+        Expr::ArraySet(array, index, value, _) => {
+            push_expr_spans(spans, array);
+            push_expr_spans(spans, index);
+            push_expr_spans(spans, value);
+        }
     }
 }
 

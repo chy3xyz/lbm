@@ -30,6 +30,13 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+mod sc;
+pub use sc::{
+    AbiNegotiation, ContainerFormat, LBM01_ABI_VERSION, LBM01_MAGIC, SC_ABI_VERSION,
+    SC_FORMAT_VERSION, SC_MAGIC, ScCompatError, ScHeaderView, ScSectionView, classify_sc_magic,
+    cross_abi_conversion_allowed, negotiate_abi, negotiate_sc_abi, sc_header_view, sc_section_name,
+};
+
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;

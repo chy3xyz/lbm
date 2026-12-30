@@ -17,6 +17,7 @@
 #![deny(missing_docs)]
 
 mod cases;
+mod sc;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -53,6 +54,11 @@ pub const VECTORS_PATH: &str = "tests/vectors/knotlang.json";
 pub const TARGET_ABI: &str = "LBM0/1";
 /// Generator name recorded in the document.
 pub const GENERATOR: &str = "knot-vectors";
+
+pub use sc::{
+    SC_GENERATOR, SC_LANGUAGE_VERSION, SC_REPORT_SCHEMA, SC_TARGET_ABI, SC_VECTORS_PATH,
+    check as check_sc, generate as generate_sc, replay as replay_sc, write as write_sc,
+};
 
 /// Errors raised while generating, checking or replaying KnotLang vectors.
 #[derive(Debug, Error)]

@@ -531,6 +531,26 @@ pub enum Expr {
         /// Source span.
         span: Span,
     },
+    /// `Name { field: expr, ... }` struct construction (Stage A / ABI 2).
+    StructPack(String, Vec<(String, Expr)>, Span),
+    /// `expr.field` named field projection (Stage A / ABI 2).
+    StructGet(Box<Expr>, String, Span),
+    /// `Name::Variant(expr)` or `Name::Variant` enum construction (Stage A / ABI 2).
+    EnumMake(String, String, Option<Box<Expr>>, Span),
+    /// `case_of(expr)` enum variant index (Stage A / ABI 2).
+    EnumCase(Box<Expr>, Span),
+    /// `payload_of(expr, Name::Variant)` enum payload projection (Stage A / ABI 2).
+    EnumPayload(Box<Expr>, String, String, Span),
+    /// `(expr, expr, ...)` tuple construction (Stage A / ABI 2).
+    TuplePack(Vec<Expr>, Span),
+    /// `expr.N` tuple element projection (Stage A / ABI 2).
+    TupleGet(Box<Expr>, u32, Span),
+    /// `[expr, expr, ...]` fixed-size array construction (Stage A / ABI 2).
+    ArrayNew(Vec<Expr>, Span),
+    /// `expr[index]` array element read (Stage A / ABI 2).
+    ArrayGet(Box<Expr>, Box<Expr>, Span),
+    /// `array_set(expr, index, value)` functional array update (Stage A / ABI 2).
+    ArraySet(Box<Expr>, Box<Expr>, Box<Expr>, Span),
 }
 
 impl Expr {
@@ -542,7 +562,17 @@ impl Expr {
             | Self::Str(_, span)
             | Self::Bytes(_, span)
             | Self::Var(_, span)
-            | Self::Hash(_, span) => *span,
+            | Self::Hash(_, span)
+            | Self::StructPack(_, _, span)
+            | Self::StructGet(_, _, span)
+            | Self::EnumMake(_, _, _, span)
+            | Self::EnumCase(_, span)
+            | Self::EnumPayload(_, _, _, span)
+            | Self::TuplePack(_, span)
+            | Self::TupleGet(_, _, span)
+            | Self::ArrayNew(_, span)
+            | Self::ArrayGet(_, _, span)
+            | Self::ArraySet(_, _, _, span) => *span,
             Self::Unary { span, .. }
             | Self::Binary { span, .. }
             | Self::CapCall { span, .. }

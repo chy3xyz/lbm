@@ -814,3 +814,191 @@ fn multi_module_rebuild_is_deterministic_and_dependency_change_changes_hashes() 
 
     let _ = fs::remove_dir_all(&work);
 }
+
+/// Stage A end-to-end program exercising struct, enum, tuple, array, Option
+/// and Result through the full KSIR → ScModule → LBM02SC → verifier → runtime
+/// pipeline. Evaluates to `3 + 4 + 20 + 7 + 0 + 0 = 34`.
+fn stage_a_source() -> &'static str {
+    r#"module "knot.stage_a.demo";
+effect PURE;
+budget fuel 100000 memory 65536 timeout 1000 input 4096 output 4096 capcalls 0;
+
+material Counter { property value: u64; state Ready; effect PURE; }
+symbol CountView { representation Scalar; source Counter; }
+meaning Compute { intent "compute deterministic result"; scope Counter; priority 1; authority Declared; evidence PURE; condition "pure state"; }
+harmony material_symbol Counter -> CountView { mapping "scalar projection"; }
+harmony symbol_meaning CountView -> Compute { condition "declared intent"; }
+harmony material_meaning Counter -> Compute { condition "pure state"; }
+
+type Point { property x: u64; property y: u64; }
+type Shape { Circle(u64); Rect; }
+
+fn main() -> u64 {
+    let p: Point = Point { x: 3, y: 4 };
+    let s: Shape = Shape::Circle(7);
+    let a: [u64; 2] = [10, 20];
+    let t: (u64, bool) = (1, true);
+    let o: Option<u64> = Option::Some(0);
+    let r: Result<u64, unit> = Result::Ok(0);
+    let v: u64 = p.x + p.y + a[1] + payload_of(s, Shape::Circle) + payload_of(o, Option::Some) + payload_of(r, Result::Ok);
+    return v;
+}
+"#
+}
+
+#[test]
+fn stage_a_check_build_inspect_verify_run_end_to_end() {
+    let source = temp_file("stage-a.knot", stage_a_source().as_bytes());
+    let binary = temp_file("stage-a.lbm02sc", b"");
+    let src = source.to_string_lossy().into_owned();
+    let bin = binary.to_string_lossy().into_owned();
+
+    let (ok, stdout, stderr) = run(&["check", "--target", "lbm02-sc", "--json", &src]);
+    assert!(ok, "stage A check failed: {stdout} {stderr}");
+    let checked: serde_json::Value = serde_json::from_str(&stdout).expect("valid JSON");
+    assert_eq!(checked["ok"], true);
+    assert_eq!(checked["abi_version"], 2);
+    assert_eq!(checked["ksir_summary"]["target_abi"], 2);
+    assert_eq!(checked["harmony_summary"]["passed"], true);
+    assert!(checked["module_hash"].is_string());
+    assert!(checked["semantic_contract_hash"].is_string());
+
+    let (ok, stdout, stderr) = run(&[
+        "build", "--target", "lbm02-sc", "--json", "--out", &bin, &src,
+    ]);
+    assert!(ok, "stage A build failed: {stdout} {stderr}");
+    let built: serde_json::Value = serde_json::from_str(&stdout).expect("valid JSON");
+    assert_eq!(built["abi_version"], 2);
+    assert_eq!(built["verified"], true);
+    assert_eq!(built["module_hash"], checked["module_hash"]);
+    assert_eq!(
+        built["semantic_contract_hash"],
+        checked["semantic_contract_hash"]
+    );
+    assert_eq!(built["binary_hash"], checked["module_hash"]);
+    let bytes = fs::read(&binary).expect("LBM02SC binary");
+    assert!(bytes.starts_with(b"LBM02SC\0"));
+
+    let (ok, stdout, stderr) = run(&["inspect", "--target", "lbm02-sc", "--json", &bin]);
+    assert!(ok, "stage A inspect (binary) failed: {stdout} {stderr}");
+    let inspected: serde_json::Value = serde_json::from_str(&stdout).expect("valid JSON");
+    assert_eq!(inspected["abi_version"], 2);
+    assert_eq!(inspected["module_hash"], built["module_hash"]);
+    assert_eq!(
+        inspected["semantic_contract_hash"],
+        built["semantic_contract_hash"]
+    );
+    assert_eq!(inspected["functions"][0]["name"], "main");
+
+    let (ok, stdout, stderr) = run(&["inspect", "--target", "lbm02-sc", "--json", &src]);
+    assert!(ok, "stage A inspect (source) failed: {stdout} {stderr}");
+    let source_inspected: serde_json::Value = serde_json::from_str(&stdout).expect("valid JSON");
+    assert_eq!(source_inspected["abi_version"], 2);
+    assert_eq!(source_inspected["module_hash"], built["module_hash"]);
+
+    let (ok, stdout, stderr) = run(&["verify", "--target", "lbm02-sc", "--json", &bin]);
+    assert!(ok, "stage A verify failed: {stdout} {stderr}");
+    let verified: serde_json::Value = serde_json::from_str(&stdout).expect("valid JSON");
+    assert_eq!(verified["ok"], true);
+    assert_eq!(verified["abi_version"], 2);
+    assert_eq!(verified["module_hash"], built["module_hash"]);
+    assert_eq!(
+        verified["semantic_contract_hash"],
+        built["semantic_contract_hash"]
+    );
+    assert_eq!(verified["verifier_version"], "0.2.0");
+
+    let (ok, stdout, stderr) = run(&["run", "--target", "lbm02-sc", "--json", &bin]);
+    assert!(ok, "stage A run (binary) failed: {stdout} {stderr}");
+    let executed: serde_json::Value = serde_json::from_str(&stdout).expect("valid JSON");
+    assert_eq!(executed["ok"], true);
+    assert_eq!(executed["abi_version"], 2);
+    assert_eq!(executed["outputs"], serde_json::json!([34]));
+    assert_eq!(executed["evidence"]["abi_version"], 2);
+    assert_eq!(executed["evidence"]["status"], "RETURNED");
+    assert_eq!(executed["evidence"]["module_hash"], built["module_hash"]);
+    assert_eq!(
+        executed["evidence"]["semantic_contract_hash"],
+        built["semantic_contract_hash"]
+    );
+    assert!(executed["evidence"]["policy_hash"].is_string());
+    assert!(executed["evidence"]["outputs_digest"].is_string());
+    assert!(executed["evidence_digest"].is_string());
+    assert_eq!(executed["evidence"]["outputs_count"], 1);
+
+    let (ok, stdout, stderr) = run(&["run", "--target", "lbm02-sc", "--json", &src]);
+    assert!(ok, "stage A run (source) failed: {stdout} {stderr}");
+    let from_source: serde_json::Value = serde_json::from_str(&stdout).expect("valid JSON");
+    assert_eq!(from_source["outputs"], serde_json::json!([34]));
+    assert_eq!(from_source["evidence_digest"], executed["evidence_digest"]);
+
+    let _ = fs::remove_file(&source);
+    let _ = fs::remove_file(&binary);
+}
+
+#[test]
+fn stage_a_source_rejected_by_lbm01_target_with_adr034() {
+    let source = temp_file("stage-a-reject.knot", stage_a_source().as_bytes());
+    let src = source.to_string_lossy().into_owned();
+    let failure = assert_failure_envelope(&["build", "--json", &src], "build");
+    let messages: Vec<&str> = failure["diagnostics"]
+        .as_array()
+        .expect("diagnostics array")
+        .iter()
+        .map(|d| d["message"].as_str().unwrap_or(""))
+        .collect();
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.contains("K301") || m.contains("ADR-034"))
+            && failure["error"].as_str().unwrap_or("").contains("ADR-034"),
+        "expected ADR-034 K301 rejection, got {failure}"
+    );
+    assert!(
+        failure.to_string().contains("--target lbm02-sc"),
+        "expected --target lbm02-sc hint, got {failure}"
+    );
+    let _ = fs::remove_file(&source);
+}
+
+#[test]
+fn cross_abi_binaries_are_rejected_by_magic_dispatch() {
+    let source = temp_file("stage-a-magic.knot", stage_a_source().as_bytes());
+    let sc_bin = temp_file("stage-a-magic.lbm02sc", b"");
+    let src = source.to_string_lossy().into_owned();
+    let sc = sc_bin.to_string_lossy().into_owned();
+    let (ok, _, stderr) = run(&["build", "--target", "lbm02-sc", &src, "--out", &sc]);
+    assert!(ok, "build SC failed: {stderr}");
+
+    let legacy_src = fixture();
+    let legacy_bin = temp_file("stage-a-magic.lbm", b"");
+    let legacy = legacy_bin.to_string_lossy().into_owned();
+    let (ok, _, stderr) = run(&["build", &legacy_src, "--out", &legacy]);
+    assert!(ok, "build LBM0 failed: {stderr}");
+
+    let failure =
+        assert_failure_envelope(&["verify", "--target", "lbm01", "--json", &sc], "verify");
+    assert!(
+        failure["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("unsupported-format"),
+        "expected unsupported-format for LBM02SC under ABI 1 verifier: {failure}"
+    );
+
+    let failure = assert_failure_envelope(
+        &["verify", "--target", "lbm02-sc", "--json", &legacy],
+        "verify",
+    );
+    assert!(
+        failure["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("unsupported-format"),
+        "expected unsupported-format for LBM0 under ABI 2 verifier: {failure}"
+    );
+
+    let _ = fs::remove_file(&source);
+    let _ = fs::remove_file(&sc_bin);
+    let _ = fs::remove_file(&legacy_bin);
+}

@@ -22,7 +22,15 @@ use knot_symbol::SymbolNode;
 use knot_types::{NodeId, Type};
 
 /// Current KSIR version, versioned independently of the language and compiler.
+///
+/// Frozen at `0.1` so that the 0.1 canonical hash domain and golden KSIR bytes
+/// stay byte-identical (ADR-034 D1/D8).
 pub const KSIR_VERSION: &str = "0.1";
+/// Stage A (ABI 2) KSIR expression codec version (ADR-034 D2).
+///
+/// New `KsirExpr` discriminants `10..=19` are appended to the frozen 0.1
+/// codec without changing the 0.1 hash domain or existing discriminants.
+pub const KSIR_STAGE_A_VERSION: u32 = 2;
 
 /// Stable identity of a harmony relation.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -325,6 +333,26 @@ pub enum KsirExpr {
         /// Source span.
         span: Span,
     },
+    /// Construct a named struct from `(field, expr)` pairs in declaration order.
+    StructPack(String, Vec<(String, KsirExpr)>, Type, Span),
+    /// Project a named field from a struct value.
+    StructGet(Box<KsirExpr>, String, Type, Span),
+    /// Construct a named enum variant with an optional payload expression.
+    EnumMake(String, String, Option<Box<KsirExpr>>, Type, Span),
+    /// Return the `u64` variant index of an enum value.
+    EnumCase(Box<KsirExpr>, Type, Span),
+    /// Project the payload of a named enum variant (traps on case mismatch).
+    EnumPayload(Box<KsirExpr>, String, String, Type, Span),
+    /// Construct a tuple of two or more expressions.
+    TuplePack(Vec<KsirExpr>, Type, Span),
+    /// Project tuple element `u32` (zero-based).
+    TupleGet(Box<KsirExpr>, u32, Type, Span),
+    /// Construct a fixed-size array from element expressions.
+    ArrayNew(Vec<KsirExpr>, Type, Span),
+    /// Read an array element at a `u64` index.
+    ArrayGet(Box<KsirExpr>, Box<KsirExpr>, Type, Span),
+    /// Functional array update returning a new array value.
+    ArraySet(Box<KsirExpr>, Box<KsirExpr>, Box<KsirExpr>, Type, Span),
 }
 
 impl KsirExpr {
@@ -336,7 +364,17 @@ impl KsirExpr {
             | Self::Str(_, ty, _)
             | Self::Bytes(_, ty, _)
             | Self::Var(_, ty, _)
-            | Self::Hash(_, ty, _) => ty,
+            | Self::Hash(_, ty, _)
+            | Self::StructPack(_, _, ty, _)
+            | Self::StructGet(_, _, ty, _)
+            | Self::EnumMake(_, _, _, ty, _)
+            | Self::EnumCase(_, ty, _)
+            | Self::EnumPayload(_, _, _, ty, _)
+            | Self::TuplePack(_, ty, _)
+            | Self::TupleGet(_, _, ty, _)
+            | Self::ArrayNew(_, ty, _)
+            | Self::ArrayGet(_, _, ty, _)
+            | Self::ArraySet(_, _, _, ty, _) => ty,
             Self::Unary { ty, .. }
             | Self::Binary { ty, .. }
             | Self::CapCall { ty, .. }
@@ -352,7 +390,17 @@ impl KsirExpr {
             | Self::Str(_, _, span)
             | Self::Bytes(_, _, span)
             | Self::Var(_, _, span)
-            | Self::Hash(_, _, span) => *span,
+            | Self::Hash(_, _, span)
+            | Self::StructPack(_, _, _, span)
+            | Self::StructGet(_, _, _, span)
+            | Self::EnumMake(_, _, _, _, span)
+            | Self::EnumCase(_, _, span)
+            | Self::EnumPayload(_, _, _, _, span)
+            | Self::TuplePack(_, _, span)
+            | Self::TupleGet(_, _, _, span)
+            | Self::ArrayNew(_, _, span)
+            | Self::ArrayGet(_, _, _, span)
+            | Self::ArraySet(_, _, _, _, span) => *span,
             Self::Unary { span, .. }
             | Self::Binary { span, .. }
             | Self::CapCall { span, .. }

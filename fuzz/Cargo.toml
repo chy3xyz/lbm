@@ -1,7 +1,9 @@
 # cargo-fuzz targets for the LBM and KnotLang untrusted-input boundaries.
 # The first five cover the 0.1 TCB; `knot_*` cover the ARCH-003 production
 # KnotLang path (lexer/parser, canonical KSIR decoder, compiler pipeline).
-# `capval_codec` is a non-normative 0.2 prototype target.
+# `capval_codec` is a non-normative 0.2 prototype target. `lbm_sc_decode` and
+# `lbm_sc_verify` cover the LBM 0.2 Semantic Contract (Stage A / ABI 2) decoder
+# and independent verifier untrusted-input boundaries.
 # Kept outside the main workspace: run with `cargo +nightly fuzz run <target>`
 # from this directory (or `cargo fuzz run <target>` with cargo-fuzz installed).
 [package]
@@ -21,6 +23,8 @@ lbm-parser = { path = "../crates/lbm-parser" }
 lbm-canonical = { path = "../crates/lbm-canonical" }
 lbm-encoder = { path = "../crates/lbm-encoder" }
 lbm-verifier = { path = "../crates/lbm-verifier" }
+lbm-sc-core = { path = "../sc/lbm-sc-core" }
+lbm-sc-verifier = { path = "../sc/lbm-sc-verifier" }
 knot-ast = { path = "../knotlang/knot-ast" }
 knot-compiler = { path = "../knotlang/knot-compiler" }
 knot-diagnostics = { path = "../knotlang/knot-diagnostics" }
@@ -90,6 +94,20 @@ bench = false
 [[bin]]
 name = "knot_compile_pipeline"
 path = "fuzz_targets/knot_compile_pipeline.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "lbm_sc_decode"
+path = "fuzz_targets/lbm_sc_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "lbm_sc_verify"
+path = "fuzz_targets/lbm_sc_verify.rs"
 test = false
 doc = false
 bench = false

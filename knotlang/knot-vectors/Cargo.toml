@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 publish = false
-description = "Golden vectors for the KnotLang 0.1 compiler"
+description = "Golden vectors for the KnotLang 0.1 and 0.2 (Stage A) compilers"
 
 [[bin]]
 name = "knot-vectors"
@@ -13,6 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 knot-compiler.workspace = true
+knot-lowering.workspace = true
 knot-diagnostics.workspace = true
 knot-harmony.workspace = true
 knot-ksir.workspace = true
@@ -25,6 +26,9 @@ lbm-ir.workspace = true
 lbm-parser.workspace = true
 lbm-runtime.workspace = true
 lbm-verifier.workspace = true
+lbm-sc-core.workspace = true
+lbm-sc-verifier.workspace = true
+lbm-sc-runtime.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

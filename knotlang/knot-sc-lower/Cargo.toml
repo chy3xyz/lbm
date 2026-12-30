@@ -1,0 +1,15 @@
+[package]
+name = "knot-sc-lower"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+rust-version = "1.85"
+description = "KSIR to LBM 0.2 Semantic Contract (Stage A) lowering"
+
+[dependencies]
+knot-diagnostics.workspace = true
+knot-harmony.workspace = true
+knot-ksir.workspace = true
+knot-types.workspace = true
+lbm-sc-core.workspace = true
+lbm-sc-verifier.workspace = true

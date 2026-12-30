@@ -1,0 +1,11 @@
+[package]
+name = "lbm-sc-core"
+version = "0.2.0"
+edition = "2024"
+license = "Apache-2.0"
+rust-version = "1.85"
+description = "LBM 0.2 Semantic Contract core types, canonical encoding and fail-closed decoding"
+
+[dependencies]
+sha2 = "0.10"
+hex = "0.4"

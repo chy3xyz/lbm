@@ -1,38 +1,58 @@
 //! Type checking and AST-to-KSIR expression/statement construction.
+//!
+//! ABI 2 (ADR-034 Stage A) adds structured values to the checked expression
+//! grammar while leaving ABI 1 diagnostics and KSIR byte-for-byte unchanged.
 
 use std::collections::HashMap;
 
-use knot_ast::{Expr, Stmt};
+use knot_ast::{Expr, Stmt, TypeExpr};
 use knot_diagnostics::{Diagnostic, DiagnosticCode, Span};
 use knot_ksir::{CapabilitySpec, KsirBinaryOp, KsirExpr, KsirParam, KsirStmt};
-use knot_types::{PrimitiveType, Type, check_binary, check_unary, types_compatible};
+use knot_types::{
+    EnumType, PrimitiveType, STAGE_A_MAX_ARRAY_LEN, Type, check_binary, check_unary,
+    types_compatible,
+};
 
-use crate::{binary_op, unary_op};
+use crate::{binary_op, resolve_type_expr_with, unary_op};
+
+/// Maximum recursion depth for expression checking (matches parser `MAX_DEPTH`).
+const MAX_SEMA_DEPTH: usize = 64;
+/// Required diagnostic pointer for deferred Stage A constructs (ADR-034 D7).
+const ADR_034_HINT: &str = "ADR-034: Stage A structured values require `--target lbm02-sc` (ABI 2)";
 
 /// Function-level type checker emitting typed KSIR statements.
 pub(crate) struct FunctionChecker<'a> {
     signatures: &'a HashMap<String, (Vec<Type>, Vec<Type>)>,
+    declared: &'a HashMap<String, Type>,
     capabilities: &'a [CapabilitySpec],
     module_effects: u64,
+    target_abi: u16,
     diagnostics: &'a mut Vec<Diagnostic>,
     scopes: Vec<HashMap<String, Type>>,
+    depth: usize,
     /// Union of effect bits exercised by the function body.
     pub effects: u64,
 }
 
 impl<'a> FunctionChecker<'a> {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         signatures: &'a HashMap<String, (Vec<Type>, Vec<Type>)>,
+        declared: &'a HashMap<String, Type>,
         capabilities: &'a [CapabilitySpec],
         module_effects: u64,
+        target_abi: u16,
         diagnostics: &'a mut Vec<Diagnostic>,
     ) -> Self {
         Self {
             signatures,
+            declared,
             capabilities,
             module_effects,
+            target_abi,
             diagnostics,
             scopes: Vec::new(),
+            depth: 0,
             effects: 0,
         }
     }
@@ -81,19 +101,7 @@ impl<'a> FunctionChecker<'a> {
             } => {
                 let expression = self.check_expr(value);
                 let inferred = expression.ty().clone();
-                let declared = ty
-                    .as_ref()
-                    .and_then(|expr| match Type::parse_name(&expr.name) {
-                        Some(ty) => Some(ty),
-                        None => {
-                            self.error(
-                                DiagnosticCode::K301,
-                                format!("unknown local type `{}`", expr.name),
-                                Some(expr.span),
-                            );
-                            None
-                        }
-                    });
+                let declared = ty.as_ref().and_then(|expr| self.resolve_local_type(expr));
                 let final_ty = match declared {
                     Some(declared) => {
                         if !types_compatible(&declared, &inferred) {
@@ -112,7 +120,7 @@ impl<'a> FunctionChecker<'a> {
                     }
                     None => inferred,
                 };
-                if !final_ty.is_lbm_executable() {
+                if !self.is_executable(&final_ty) {
                     self.error(
                         DiagnosticCode::K301,
                         format!(
@@ -144,7 +152,12 @@ impl<'a> FunctionChecker<'a> {
                 } else {
                     expected_returns.to_vec()
                 };
-                if actual != expected {
+                let compatible = actual.len() == expected.len()
+                    && actual
+                        .iter()
+                        .zip(expected.iter())
+                        .all(|(a, b)| types_compatible(b, a));
+                if !compatible {
                     self.error(
                         DiagnosticCode::K301,
                         format!(
@@ -201,7 +214,108 @@ impl<'a> FunctionChecker<'a> {
         }
     }
 
+    fn is_executable(&self, ty: &Type) -> bool {
+        if self.target_abi == 2 {
+            ty.is_stage_a_executable()
+        } else {
+            ty.is_lbm_executable()
+        }
+    }
+
+    fn resolve_local_type(&mut self, expr: &TypeExpr) -> Option<Type> {
+        if self.target_abi == 2 {
+            // Legacy `TypeExpr.name` carries the canonical structured spelling
+            // produced by `canonical_type_name` in the parser.
+            let canonical = knot_ast::StructuredType::Base(expr.name.clone());
+            let type_expr = knot_ast::TypeExpression {
+                kind: canonical,
+                span: expr.span,
+            };
+            return resolve_type_expr_with(
+                &type_expr,
+                self.declared,
+                self.target_abi,
+                self.diagnostics,
+            );
+        }
+        match Type::parse_name(&expr.name) {
+            Some(ty) => Some(ty),
+            None => {
+                self.error(
+                    DiagnosticCode::K301,
+                    format!("unknown local type `{}`", expr.name),
+                    Some(expr.span),
+                );
+                None
+            }
+        }
+    }
+
+    fn check_executable(&mut self, ty: &Type, span: Span, label: &str) {
+        if !self.is_executable(ty) {
+            self.error(
+                DiagnosticCode::K301,
+                format!("{label} has non-executable type {}", ty.display()),
+                Some(span),
+            );
+        }
+    }
+
+    fn stage_a_error(&mut self, message: impl Into<String>, span: Span) {
+        let message = message.into();
+        let text = if self.target_abi == 2 {
+            message
+        } else {
+            format!("{message} ({ADR_034_HINT})")
+        };
+        self.error(DiagnosticCode::K301, text, Some(span));
+    }
+
+    fn reject_stage_a(&mut self, label: &str, span: Span) -> KsirExpr {
+        self.stage_a_error(
+            format!("{label} is deferred under the frozen LBM 0.1 ABI"),
+            span,
+        );
+        KsirExpr::Int(0, Type::u64(), span)
+    }
+
+    /// Choose the canonical type for `Option::None` / `Result::Ok` / `Result::Err`
+    /// when the other type parameter cannot be inferred from a payload.
+    fn sugar_type(&self, name: &str, variant: &str, payload: Option<&Type>) -> Option<Type> {
+        if self.declared.contains_key(name) {
+            return None;
+        }
+        match (name, variant) {
+            ("Option", "None") => Some(Type::Option(Box::new(Type::unit()))),
+            ("Option", "Some") => payload.map(|ty| Type::Option(Box::new(ty.clone()))),
+            ("Result", "Ok") => Some(Type::Result(
+                Box::new(payload.cloned().unwrap_or_else(Type::unit)),
+                Box::new(Type::unit()),
+            )),
+            ("Result", "Err") => Some(Type::Result(
+                Box::new(Type::unit()),
+                Box::new(payload.cloned().unwrap_or_else(Type::unit)),
+            )),
+            _ => None,
+        }
+    }
+
     fn check_expr(&mut self, expr: &Expr) -> KsirExpr {
+        if self.depth >= MAX_SEMA_DEPTH {
+            self.error(
+                DiagnosticCode::K301,
+                format!("maximum expression recursion depth ({MAX_SEMA_DEPTH}) exceeded"),
+                Some(expr.span()),
+            );
+            return KsirExpr::Int(0, Type::u64(), expr.span());
+        }
+        self.depth += 1;
+        let checked = self.check_expr_inner(expr);
+        self.depth -= 1;
+        checked
+    }
+
+    fn check_expr_inner(&mut self, expr: &Expr) -> KsirExpr {
         match expr {
             Expr::Int(value, span) => KsirExpr::Int(*value, Type::u64(), *span),
             Expr::Bool(value, span) => KsirExpr::Bool(*value, Type::bool(), *span),
@@ -335,7 +449,12 @@ impl<'a> FunctionChecker<'a> {
                     };
                 };
                 let actual: Vec<Type> = checked_args.iter().map(|arg| arg.ty().clone()).collect();
-                if *params != actual {
+                let compatible = params.len() == actual.len()
+                    && params
+                        .iter()
+                        .zip(actual.iter())
+                        .all(|(expected, got)| types_compatible(expected, got));
+                if !compatible {
                     self.error(
                         DiagnosticCode::K301,
                         format!(
@@ -362,7 +481,433 @@ impl<'a> FunctionChecker<'a> {
                     span: *span,
                 }
             }
+            Expr::StructPack(name, fields, span) => {
+                if self.target_abi != 2 {
+                    return self.reject_stage_a("struct construction", *span);
+                }
+                self.check_struct_pack(name, fields, *span)
+            }
+            Expr::StructGet(inner, field, span) => {
+                if self.target_abi != 2 {
+                    return self.reject_stage_a("field projection", *span);
+                }
+                let checked = self.check_expr(inner);
+                match checked.ty() {
+                    Type::Struct(struct_ty) => {
+                        let field_ty = struct_ty
+                            .fields
+                            .iter()
+                            .find(|(name, _)| name == field)
+                            .map(|(_, ty)| ty.clone());
+                        if let Some(field_ty) = field_ty {
+                            KsirExpr::StructGet(Box::new(checked), field.clone(), field_ty, *span)
+                        } else {
+                            self.error(
+                                DiagnosticCode::K301,
+                                format!("unknown field `{field}` on struct `{}`", struct_ty.name),
+                                Some(*span),
+                            );
+                            KsirExpr::Int(0, Type::u64(), *span)
+                        }
+                    }
+                    other => {
+                        self.error(
+                            DiagnosticCode::K301,
+                            format!("field projection requires struct, got {}", other.display()),
+                            Some(*span),
+                        );
+                        KsirExpr::Int(0, Type::u64(), *span)
+                    }
+                }
+            }
+            Expr::EnumMake(name, variant, payload, span) => {
+                if self.target_abi != 2 {
+                    return self.reject_stage_a("enum construction", *span);
+                }
+                self.check_enum_make(name, variant, payload.as_deref(), *span)
+            }
+            Expr::EnumCase(inner, span) => {
+                if self.target_abi != 2 {
+                    return self.reject_stage_a("`case_of`", *span);
+                }
+                let checked = self.check_expr(inner);
+                if checked.ty().enum_variants().is_none() {
+                    self.error(
+                        DiagnosticCode::K301,
+                        format!("`case_of` requires enum, got {}", checked.ty().display()),
+                        Some(*span),
+                    );
+                }
+                KsirExpr::EnumCase(Box::new(checked), Type::u64(), *span)
+            }
+            Expr::EnumPayload(inner, enum_name, variant, span) => {
+                if self.target_abi != 2 {
+                    return self.reject_stage_a("`payload_of`", *span);
+                }
+                let checked = self.check_expr(inner);
+                let Some((actual_name, variants)) = checked.ty().enum_variants() else {
+                    self.error(
+                        DiagnosticCode::K301,
+                        format!("`payload_of` requires enum, got {}", checked.ty().display()),
+                        Some(*span),
+                    );
+                    return KsirExpr::Int(0, Type::u64(), *span);
+                };
+                if actual_name != enum_name {
+                    self.error(
+                        DiagnosticCode::K301,
+                        format!("`payload_of` expects enum `{enum_name}`, got `{actual_name}`"),
+                        Some(*span),
+                    );
+                    return KsirExpr::Int(0, Type::u64(), *span);
+                }
+                let Some((_, payload)) = variants.iter().find(|(name, _)| name == variant) else {
+                    self.error(
+                        DiagnosticCode::K301,
+                        format!("unknown variant `{variant}` of enum `{enum_name}`"),
+                        Some(*span),
+                    );
+                    return KsirExpr::Int(0, Type::u64(), *span);
+                };
+                let Some(payload_ty) = payload.first().cloned() else {
+                    self.error(
+                        DiagnosticCode::K301,
+                        format!("variant `{enum_name}::{variant}` has no payload"),
+                        Some(*span),
+                    );
+                    return KsirExpr::Int(0, Type::u64(), *span);
+                };
+                KsirExpr::EnumPayload(
+                    Box::new(checked),
+                    enum_name.clone(),
+                    variant.clone(),
+                    payload_ty,
+                    *span,
+                )
+            }
+            Expr::TuplePack(items, span) => {
+                if self.target_abi != 2 {
+                    return self.reject_stage_a("tuple construction", *span);
+                }
+                if items.len() < 2 {
+                    self.error(
+                        DiagnosticCode::K301,
+                        "tuple construction requires at least 2 elements",
+                        Some(*span),
+                    );
+                }
+                let checked: Vec<KsirExpr> =
+                    items.iter().map(|item| self.check_expr(item)).collect();
+                let types: Vec<Type> = checked.iter().map(|item| item.ty().clone()).collect();
+                let ty = Type::Tuple(types);
+                self.check_executable(&ty, *span, "tuple");
+                KsirExpr::TuplePack(checked, ty, *span)
+            }
+            Expr::TupleGet(inner, index, span) => {
+                if self.target_abi != 2 {
+                    return self.reject_stage_a("tuple projection", *span);
+                }
+                let checked = self.check_expr(inner);
+                match checked.ty() {
+                    Type::Tuple(fields) => {
+                        let field_ty = fields.get(*index as usize).cloned();
+                        if let Some(field_ty) = field_ty {
+                            KsirExpr::TupleGet(Box::new(checked), *index, field_ty, *span)
+                        } else {
+                            self.error(
+                                DiagnosticCode::K301,
+                                format!(
+                                    "tuple index {index} out of bounds for {} fields",
+                                    fields.len()
+                                ),
+                                Some(*span),
+                            );
+                            KsirExpr::Int(0, Type::u64(), *span)
+                        }
+                    }
+                    other => {
+                        self.error(
+                            DiagnosticCode::K301,
+                            format!("tuple projection requires tuple, got {}", other.display()),
+                            Some(*span),
+                        );
+                        KsirExpr::Int(0, Type::u64(), *span)
+                    }
+                }
+            }
+            Expr::ArrayNew(items, span) => {
+                if self.target_abi != 2 {
+                    return self.reject_stage_a("array construction", *span);
+                }
+                if items.len() > STAGE_A_MAX_ARRAY_LEN {
+                    self.error(
+                        DiagnosticCode::K301,
+                        format!("array length exceeds Stage A limit ({STAGE_A_MAX_ARRAY_LEN})"),
+                        Some(*span),
+                    );
+                }
+                let checked: Vec<KsirExpr> =
+                    items.iter().map(|item| self.check_expr(item)).collect();
+                let Some(first) = checked.first() else {
+                    let ty = Type::Array(Box::new(Type::unit()), 0);
+                    return KsirExpr::ArrayNew(Vec::new(), ty, *span);
+                };
+                let elem_ty = first.ty().clone();
+                for item in checked.iter().skip(1) {
+                    if !types_compatible(&elem_ty, item.ty()) {
+                        self.error(
+                            DiagnosticCode::K301,
+                            format!(
+                                "array element type mismatch: expected {}, got {}",
+                                elem_ty.display(),
+                                item.ty().display()
+                            ),
+                            Some(*span),
+                        );
+                    }
+                }
+                let ty = Type::Array(Box::new(elem_ty), checked.len());
+                self.check_executable(&ty, *span, "array");
+                KsirExpr::ArrayNew(checked, ty, *span)
+            }
+            Expr::ArrayGet(array, index, span) => {
+                if self.target_abi != 2 {
+                    return self.reject_stage_a("array indexing", *span);
+                }
+                let checked_array = self.check_expr(array);
+                let checked_index = self.check_expr(index);
+                if *checked_index.ty() != Type::u64() {
+                    self.error(
+                        DiagnosticCode::K301,
+                        format!(
+                            "array index must be u64, got {}",
+                            checked_index.ty().display()
+                        ),
+                        Some(*span),
+                    );
+                }
+                let elem_ty = match checked_array.ty() {
+                    Type::Array(elem, _) => Some((**elem).clone()),
+                    _ => None,
+                };
+                match elem_ty {
+                    Some(elem_ty) => KsirExpr::ArrayGet(
+                        Box::new(checked_array),
+                        Box::new(checked_index),
+                        elem_ty,
+                        *span,
+                    ),
+                    None => {
+                        self.error(
+                            DiagnosticCode::K301,
+                            format!(
+                                "array indexing requires array, got {}",
+                                checked_array.ty().display()
+                            ),
+                            Some(*span),
+                        );
+                        KsirExpr::Int(0, Type::u64(), *span)
+                    }
+                }
+            }
+            Expr::ArraySet(array, index, value, span) => {
+                if self.target_abi != 2 {
+                    return self.reject_stage_a("`array_set`", *span);
+                }
+                let checked_array = self.check_expr(array);
+                let checked_index = self.check_expr(index);
+                let checked_value = self.check_expr(value);
+                if *checked_index.ty() != Type::u64() {
+                    self.error(
+                        DiagnosticCode::K301,
+                        format!(
+                            "array index must be u64, got {}",
+                            checked_index.ty().display()
+                        ),
+                        Some(*span),
+                    );
+                }
+                match checked_array.ty() {
+                    Type::Array(elem, _) => {
+                        if !types_compatible(elem, checked_value.ty()) {
+                            self.error(
+                                DiagnosticCode::K301,
+                                format!(
+                                    "`array_set` expects element {}, got {}",
+                                    elem.display(),
+                                    checked_value.ty().display()
+                                ),
+                                Some(*span),
+                            );
+                        }
+                        let ty = checked_array.ty().clone();
+                        KsirExpr::ArraySet(
+                            Box::new(checked_array),
+                            Box::new(checked_index),
+                            Box::new(checked_value),
+                            ty,
+                            *span,
+                        )
+                    }
+                    other => {
+                        self.error(
+                            DiagnosticCode::K301,
+                            format!("`array_set` requires array, got {}", other.display()),
+                            Some(*span),
+                        );
+                        KsirExpr::Int(0, Type::u64(), *span)
+                    }
+                }
+            }
         }
+    }
+
+    fn check_struct_pack(&mut self, name: &str, fields: &[(String, Expr)], span: Span) -> KsirExpr {
+        let Some(Type::Struct(struct_ty)) = self.declared.get(name).cloned() else {
+            self.error(
+                DiagnosticCode::K301,
+                format!("`{name}` is not a declared struct type"),
+                Some(span),
+            );
+            return KsirExpr::Int(0, Type::u64(), span);
+        };
+        let mut by_name: HashMap<&str, &Expr> = HashMap::new();
+        for (field_name, value) in fields {
+            if by_name.insert(field_name.as_str(), value).is_some() {
+                self.error(
+                    DiagnosticCode::K301,
+                    format!("duplicate field `{field_name}` in struct `{name}`"),
+                    Some(span),
+                );
+            }
+            if !struct_ty
+                .fields
+                .iter()
+                .any(|(expected, _)| expected == field_name)
+            {
+                self.error(
+                    DiagnosticCode::K301,
+                    format!("unknown field `{field_name}` for struct `{name}`"),
+                    Some(span),
+                );
+            }
+        }
+        for (expected_name, _) in &struct_ty.fields {
+            if !by_name.contains_key(expected_name.as_str()) {
+                self.error(
+                    DiagnosticCode::K301,
+                    format!("missing field `{expected_name}` for struct `{name}`"),
+                    Some(span),
+                );
+            }
+        }
+        let mut packed = Vec::with_capacity(struct_ty.fields.len());
+        for (expected_name, expected_ty) in &struct_ty.fields {
+            let Some(value) = by_name.get(expected_name.as_str()) else {
+                continue;
+            };
+            let checked = self.check_expr(value);
+            if !types_compatible(expected_ty, checked.ty()) {
+                self.error(
+                    DiagnosticCode::K301,
+                    format!(
+                        "struct `{name}` field `{expected_name}` expects {}, got {}",
+                        expected_ty.display(),
+                        checked.ty().display()
+                    ),
+                    Some(span),
+                );
+            }
+            packed.push((expected_name.clone(), checked));
+        }
+        let ty = Type::Struct(struct_ty);
+        self.check_executable(&ty, span, &format!("struct `{name}`"));
+        KsirExpr::StructPack(name.into(), packed, ty, span)
+    }
+
+    fn check_enum_make(
+        &mut self,
+        name: &str,
+        variant: &str,
+        payload: Option<&Expr>,
+        span: Span,
+    ) -> KsirExpr {
+        let declared_ty = self.declared.get(name).cloned();
+        let checked_payload = payload.map(|expr| self.check_expr(expr));
+        let payload_ty = checked_payload.as_ref().map(|expr| expr.ty());
+
+        if let Some(ty) = self.sugar_type(name, variant, payload_ty) {
+            let (_, variants) = ty
+                .enum_variants()
+                .expect("canonical Option/Result sugar is an enum");
+            let expected = variants
+                .iter()
+                .find(|(v, _)| v == variant)
+                .expect("sugar variant");
+            if expected.1.is_empty() != checked_payload.is_none()
+                || !expected
+                    .1
+                    .iter()
+                    .zip(payload_ty)
+                    .all(|(expected_ty, actual_ty)| types_compatible(expected_ty, actual_ty))
+            {
+                self.error(
+                    DiagnosticCode::K301,
+                    format!("payload mismatch for variant `{name}::{variant}`"),
+                    Some(span),
+                );
+            }
+            self.check_executable(&ty, span, &format!("enum `{name}`"));
+            return KsirExpr::EnumMake(
+                name.into(),
+                variant.into(),
+                checked_payload.map(Box::new),
+                ty,
+                span,
+            );
+        }
+
+        let Some(Type::Enum(enum_ty)) = declared_ty else {
+            self.error(
+                DiagnosticCode::K301,
+                format!("`{name}` is not a declared enum type"),
+                Some(span),
+            );
+            return KsirExpr::Int(0, Type::u64(), span);
+        };
+        let Some((_, expected_payload)) = enum_ty.variants.iter().find(|(v, _)| v == variant)
+        else {
+            self.error(
+                DiagnosticCode::K301,
+                format!("unknown variant `{variant}` of enum `{name}`"),
+                Some(span),
+            );
+            return KsirExpr::Int(0, Type::u64(), span);
+        };
+        let payload_ok = expected_payload.len() == checked_payload.as_ref().map_or(0, |_| 1)
+            && expected_payload
+                .iter()
+                .zip(payload_ty)
+                .all(|(expected_ty, actual_ty)| types_compatible(expected_ty, actual_ty));
+        if !payload_ok {
+            self.error(
+                DiagnosticCode::K301,
+                format!("payload mismatch for variant `{name}::{variant}`"),
+                Some(span),
+            );
+        }
+        let ty = Type::Enum(EnumType {
+            name: enum_ty.name.clone(),
+            variants: enum_ty.variants.clone(),
+        });
+        self.check_executable(&ty, span, &format!("enum `{name}`"));
+        KsirExpr::EnumMake(
+            name.into(),
+            variant.into(),
+            checked_payload.map(Box::new),
+            ty,
+            span,
+        )
     }
 
     fn lookup(&self, name: &str) -> Option<Type> {

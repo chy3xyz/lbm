@@ -62,9 +62,14 @@ members = [
     "knotlang/knot-harmony",
     "knotlang/knot-sema",
     "knotlang/knot-lowering",
+    "knotlang/knot-sc-lower",
     "knotlang/knot-compiler",
     "knotlang/knot-cli",
     "knotlang/knot-vectors",
+    "sc/lbm-sc-core",
+    "sc/lbm-sc-verifier",
+    "sc/lbm-sc-runtime",
+    "sc/lbm-sc-cli",
     "tests/suite",
 ]
 
@@ -136,4 +141,8 @@ knot-ksir = { path = "knotlang/knot-ksir", version = "0.1.0" }
 knot-harmony = { path = "knotlang/knot-harmony", version = "0.1.0" }
 knot-sema = { path = "knotlang/knot-sema", version = "0.1.0" }
 knot-lowering = { path = "knotlang/knot-lowering", version = "0.1.0" }
+knot-sc-lower = { path = "knotlang/knot-sc-lower", version = "0.1.0" }
 knot-compiler = { path = "knotlang/knot-compiler", version = "0.1.0" }
+lbm-sc-core = { path = "sc/lbm-sc-core", version = "0.2.0" }
+lbm-sc-verifier = { path = "sc/lbm-sc-verifier", version = "0.2.0" }
+lbm-sc-runtime = { path = "sc/lbm-sc-runtime", version = "0.2.0" }

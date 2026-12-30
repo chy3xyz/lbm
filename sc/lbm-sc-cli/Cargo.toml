@@ -1,0 +1,20 @@
+[package]
+name = "lbm-sc-cli"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+rust-version = "1.85"
+description = "Independent CLI for LBM 0.2 Semantic Contract binaries"
+
+[[bin]]
+name = "lbm-sc-cli"
+path = "src/main.rs"
+
+[dependencies]
+lbm-sc-core.workspace = true
+lbm-sc-verifier.workspace = true
+lbm-sc-runtime.workspace = true
+hex.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

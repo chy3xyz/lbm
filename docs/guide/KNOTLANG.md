@@ -294,3 +294,81 @@ statuses with `knot explain <file> --json`. JSON diagnostics include `code`,
 `category`, `severity`, `description`, `message`, `span`, `related` and `help`;
 `K1001` diagnostics additionally carry `lbm_code`, `function`, `block`,
 `instruction` and `opcode`.
+
+## LBM 0.2 Semantic Contract Stage A (`--target lbm02-sc`)
+
+ADR-034 introduces an **additive** target selected explicitly with
+`knot-cli --target lbm02-sc` (alias `0.2`); the default target remains frozen
+LBM 0.1 (`lbm01`, `LBM0` / ABI 1). Stage A compiles KSIR (`target_abi = 2`)
+through `knot-sc-lower` into a canonical `LBM02SC\0` (ABI 2, version `0.2.0`)
+binary, which is always gated by `lbm_sc_verifier::verify` before it is
+returned. No LBM 0.1 canonical representation is fabricated for ABI 2 binaries.
+
+```sh
+knot-cli build --target lbm02-sc hello.knot --out hello.lbm02sc
+knot-cli verify --target lbm02-sc hello.lbm02sc --json
+knot-cli run --target lbm02-sc hello.lbm02sc --json
+```
+
+### Structured types and expressions
+
+Stage A adds executable structural types (`struct`, `enum`, tuples, fixed
+arrays, `Option`, `Result`), constructor/accessor expressions and functional
+builtins:
+
+```knot
+type Point { property x: u64; property y: u64; }
+type Shape { Circle(u64); Rect; }
+
+fn main() -> u64 {
+    let p: Point = Point { x: 3, y: 4 };
+    let s: Shape = Shape::Circle(7);
+    let a: [u64; 2] = [10, 20];
+    let t: (u64, bool) = (1, true);
+    let o: Option<u64> = Option::Some(0);
+    let r: Result<u64, unit> = Result::Ok(0);
+    return p.x + p.y + a[1] + payload_of(s, Shape::Circle)
+         + payload_of(o, Option::Some) + payload_of(r, Result::Ok); // 34
+}
+```
+
+* `p.x`, `t.0`, `a[i]` project struct fields, tuple elements and array slots.
+* `case_of(e)` returns the enum variant index (`u64`);
+  `payload_of(e, Enum::Variant)` projects the named variant payload.
+* `array_set(a, i, v)` returns a functionally updated fixed-size array.
+* Branching (`if`/`else`), `hash(b"...")` and helper calls remain available;
+  tuple nested projection uses an intermediate `let` binding rather than
+  chained `.1.0` syntax.
+
+### Trap classification
+
+Runtime traps are deterministic and carry stable identifiers emitted in the
+execution evidence status `TRAPPED(SC-T00N)` with empty `outputs`:
+
+| Code | Trap |
+|---|---|
+| `SC-T001` | `OutOfBounds` (array index outside declared length) |
+| `SC-T002` | `DepthOverflow` (recursive depth ceiling) |
+| `SC-T003` | `BudgetExhausted` (fuel / memory ceiling) |
+| `SC-T004` | `TypeMismatch` |
+| `SC-T005` | `InvalidCase` (`payload_of` on a different variant) |
+| `SC-T006` | `DivideByZero` |
+
+### Compatibility boundary with 0.1
+
+`LBM0` (ABI 1) and `LBM02SC` (ABI 2) are separate formats; there is **no
+automatic cross-ABI conversion** in either direction. Structured Stage A source
+compiled under `--target lbm01` is rejected with `K301` naming ADR-034 and
+`--target lbm02-sc`; `LBM02SC` binaries are rejected by 0.1 readers and `LBM0`
+binaries by 0.2 readers with `unsupported-format`. `lbm-compat` provides
+read-only `classify_sc_magic` / `sc_section_name` / `negotiate_sc_abi`
+classification that explicitly rejects cross-ABI negotiation while leaving all
+0.1 inspection behaviour unchanged.
+
+### Production gate status
+
+Stage A is covered by `tests/vectors/knotlang-0.2.json` (`knot-vectors-0.2/1`,
+24 vectors, checked and replayed at the end of `scripts/check.sh`), the
+`lbm_sc_decode` and `lbm_sc_verify` `cargo-fuzz` targets (11 targets total in
+`scripts/fuzz-targets.sh`) and `crates/lbm-compat` unit tests. This is the 0.2
+Stage A implementation; the frozen 0.1 production gate remains unchanged.

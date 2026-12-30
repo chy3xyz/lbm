@@ -1,0 +1,812 @@
+//! Unit tests for canonical encoding, fail-closed decoding and hash binding.
+
+use super::*;
+use crate::types::EvidenceBinding;
+
+fn sample_type_table() -> Vec<TypeDescriptor> {
+    vec![
+        TypeDescriptor::Struct {
+            name: "Point".into(),
+            fields: vec![("x".into(), ScType::U64), ("y".into(), ScType::Bytes)],
+        },
+        TypeDescriptor::Enum {
+            name: "MaybeU64".into(),
+            variants: vec![("None".into(), None), ("Some".into(), Some(ScType::U64))],
+        },
+        TypeDescriptor::Alias {
+            name: "Word".into(),
+            ty: ScType::U64,
+        },
+    ]
+}
+
+fn sample_contract() -> SemanticContract {
+    SemanticContract {
+        ksir_hash: [0xA1; 32],
+        semantic_type_registry: vec![SemanticTypeEntry {
+            node_id: "n1".into(),
+            domain: SemanticDomain::Material,
+            type_id: "KNot/Person".into(),
+            type_index: 0,
+        }],
+        harmony_relations: vec![HarmonyEvidence {
+            relation_id: "h1".into(),
+            kind: "H1".into(),
+            endpoints: vec!["n1".into(), "n2".into()],
+            status: HarmonyStatus::Valid,
+            evidence: "verified by Harmony Sema".into(),
+            span: Some(ScSpan { start: 3, end: 17 }),
+        }],
+        harmony_constraints: vec![HarmonyConstraint {
+            expression: "authority(n1)".into(),
+            status: HarmonyStatus::Valid,
+            span: None,
+        }],
+        provenance: vec![ProvenanceEntry {
+            node_id: "n1".into(),
+            origin: "source.k".into(),
+            span: Some(ScSpan { start: 0, end: 5 }),
+        }],
+        authority: vec![AuthorityEntry {
+            node_id: "n1".into(),
+            declared: "explicit".into(),
+            authorized_by: Some("operator".into()),
+        }],
+    }
+}
+
+fn sample_module() -> ScModule {
+    let type_table = sample_type_table();
+    let constant_pool = vec![
+        ScValue::Unit,
+        ScValue::Bool(true),
+        ScValue::U64(0xDEAD_BEEF_CAFE_BABE),
+        ScValue::Bytes(vec![0, 1, 2, 255]),
+        ScValue::Hash256([0x5A; 32]),
+        ScValue::Struct(0, vec![ScValue::U64(7), ScValue::Bytes(vec![8, 9])]),
+        ScValue::Enum(1, 0, None),
+        ScValue::Enum(1, 1, Some(Box::new(ScValue::U64(99)))),
+        ScValue::Tuple(vec![ScValue::Bool(false), ScValue::U64(12)]),
+        ScValue::Array(2, vec![ScValue::U64(3), ScValue::U64(4), ScValue::U64(5)]),
+    ];
+    let mut module = ScModule {
+        header: ScHeader {
+            module_name: "test.module".into(),
+            source_hash: [0x11; 32],
+            entry_function: 0,
+        },
+        type_table,
+        constant_pool,
+        functions: vec![ScFunction {
+            name: "main".into(),
+            params: vec![],
+            returns: vec![ScType::U64],
+            blocks: vec![ScBlock {
+                input_types: vec![],
+                instructions: vec![
+                    ScInstr {
+                        op: ScOp::Const { index: 5 },
+                        span: Some(ScSpan { start: 1, end: 9 }),
+                    },
+                    ScInstr {
+                        op: ScOp::StructGet {
+                            type_index: 0,
+                            field_index: 0,
+                        },
+                        span: None,
+                    },
+                    ScInstr {
+                        op: ScOp::TuplePack { count: 1 },
+                        span: None,
+                    },
+                    ScInstr {
+                        op: ScOp::Return,
+                        span: None,
+                    },
+                ],
+            }],
+        }],
+        contract: sample_contract(),
+        budget: ScBudget::default(),
+        effects: ScEffectTable {
+            effects: 0b1010,
+            grants: vec![ScCapabilityGrant {
+                name: "read".into(),
+                operation: "GET".into(),
+                resource: "kv/items".into(),
+                quota: 3,
+                revocation_id: "rev-1".into(),
+                expiry: 9999,
+            }],
+        },
+        evidence_binding: EvidenceBinding {
+            ksir_hash: [0; 32],
+            semantic_contract_hash: [0; 32],
+            module_hash: [0; 32],
+        },
+    };
+    module.evidence_binding = compute_evidence_binding(&module).expect("valid sample module");
+    module
+}
+
+fn deep_tuple(depth: usize) -> ScValue {
+    let mut value = ScValue::U64(1);
+    for _ in 1..depth {
+        value = ScValue::Tuple(vec![value]);
+    }
+    value
+}
+
+fn deep_type(depth: usize) -> ScType {
+    let mut ty = ScType::U64;
+    for _ in 1..depth {
+        ty = ScType::Tuple(vec![ty]);
+    }
+    ty
+}
+
+#[test]
+fn scalar_encodings_are_canonical() {
+    assert_eq!(encode_value(&ScValue::Unit, &[]).unwrap(), vec![0x00]);
+    assert_eq!(
+        encode_value(&ScValue::Bool(false), &[]).unwrap(),
+        vec![0x01, 0]
+    );
+    assert_eq!(
+        encode_value(&ScValue::Bool(true), &[]).unwrap(),
+        vec![0x01, 1]
+    );
+    assert_eq!(
+        encode_value(&ScValue::U64(0x0102_0304_0506_0708), &[]).unwrap(),
+        vec![0x02, 8, 7, 6, 5, 4, 3, 2, 1]
+    );
+    assert_eq!(
+        encode_value(&ScValue::Bytes(vec![0xAA, 0xBB]), &[]).unwrap(),
+        vec![0x03, 2, 0, 0, 0, 0, 0, 0, 0, 0xAA, 0xBB]
+    );
+    let mut expected = vec![0x04];
+    expected.extend_from_slice(&[0x33; 32]);
+    assert_eq!(
+        encode_value(&ScValue::Hash256([0x33; 32]), &[]).unwrap(),
+        expected
+    );
+}
+
+#[test]
+fn scalar_roundtrips() {
+    let values = vec![
+        ScValue::Unit,
+        ScValue::Bool(false),
+        ScValue::Bool(true),
+        ScValue::U64(0),
+        ScValue::U64(u64::MAX),
+        ScValue::Bytes(vec![]),
+        ScValue::Bytes((0..=255).collect()),
+        ScValue::Hash256([0xAB; 32]),
+    ];
+    for value in values {
+        let encoded = encode_value(&value, &[]).unwrap();
+        assert_eq!(decode_value_exact(&encoded, &[]).unwrap(), value);
+    }
+}
+
+#[test]
+fn struct_roundtrip_and_canonical_bytes() {
+    let table = sample_type_table();
+    let value = ScValue::Struct(0, vec![ScValue::U64(7), ScValue::Bytes(vec![8, 9])]);
+    let encoded = encode_value(&value, &table).unwrap();
+    let mut expected = vec![0x05, 0, 0, 0, 0];
+    expected.extend_from_slice(&encode_value(&ScValue::U64(7), &[]).unwrap());
+    expected.extend_from_slice(&encode_value(&ScValue::Bytes(vec![8, 9]), &[]).unwrap());
+    assert_eq!(encoded, expected);
+    assert_eq!(decode_value_exact(&encoded, &table).unwrap(), value);
+}
+
+#[test]
+fn enum_roundtrip_unit_and_payload_variants() {
+    let table = sample_type_table();
+    for (variant, payload, encoded_tail) in [
+        (0u32, None, vec![0, 0, 0, 0]),
+        (
+            1,
+            Some(Box::new(ScValue::U64(99))),
+            vec![1, 0, 0, 0, 0x02, 99, 0, 0, 0, 0, 0, 0, 0],
+        ),
+    ] {
+        let value = ScValue::Enum(1, variant, payload.clone());
+        let encoded = encode_value(&value, &table).unwrap();
+        let mut expected = vec![0x06, 1, 0, 0, 0];
+        expected.extend_from_slice(&encoded_tail);
+        assert_eq!(encoded, expected);
+        assert_eq!(decode_value_exact(&encoded, &table).unwrap(), value);
+    }
+}
+
+#[test]
+fn tuple_roundtrip_and_order_sensitivity() {
+    let value = ScValue::Tuple(vec![ScValue::Bool(false), ScValue::U64(12)]);
+    let encoded = encode_value(&value, &[]).unwrap();
+    assert_eq!(encoded[0], 0x07);
+    assert_eq!(decode_value_exact(&encoded, &[]).unwrap(), value);
+    let swapped = ScValue::Tuple(vec![ScValue::U64(12), ScValue::Bool(false)]);
+    assert_ne!(encoded, encode_value(&swapped, &[]).unwrap());
+}
+
+#[test]
+fn array_roundtrip_and_length_prefix() {
+    let table = sample_type_table();
+    let value = ScValue::Array(2, vec![ScValue::U64(3), ScValue::U64(4)]);
+    let encoded = encode_value(&value, &table).unwrap();
+    assert_eq!(&encoded[..6], &[0x08, 2, 0, 0, 0, 2]);
+    assert_eq!(decode_value_exact(&encoded, &table).unwrap(), value);
+}
+
+#[test]
+fn nested_structured_value_roundtrip() {
+    let table = sample_type_table();
+    let value = ScValue::Tuple(vec![
+        ScValue::Struct(0, vec![ScValue::U64(1), ScValue::Bytes(vec![2])]),
+        ScValue::Enum(1, 1, Some(Box::new(ScValue::U64(42)))),
+        ScValue::Array(2, vec![ScValue::U64(9)]),
+    ]);
+    let encoded = encode_value(&value, &table).unwrap();
+    assert_eq!(decode_value_exact(&encoded, &table).unwrap(), value);
+    assert_eq!(
+        encode_value(&decode_value_exact(&encoded, &table).unwrap(), &table).unwrap(),
+        encoded
+    );
+}
+
+#[test]
+fn canonical_determinism_for_all_sample_values() {
+    let module = sample_module();
+    for value in &module.constant_pool {
+        let first = encode_value(value, &module.type_table).unwrap();
+        let second = encode_value(value, &module.type_table).unwrap();
+        assert_eq!(first, second);
+        assert_eq!(
+            decode_value_exact(&first, &module.type_table).unwrap(),
+            *value
+        );
+    }
+}
+
+#[test]
+fn dominant_hash_vectors_are_stable() {
+    // Pinned vectors computed independently with SHA-256 over domain || canonical bytes.
+    assert_eq!(
+        hex_hash(&value_hash(&ScValue::Unit, &[]).unwrap()),
+        "4617c93d7d6326d470ae40307416a23e12c2bcd01f0ea2869ed0a1fabacd1aa7"
+    );
+    assert_eq!(
+        hex_hash(&value_hash(&ScValue::Bool(true), &[]).unwrap()),
+        "2559c6dc3cb9d01aed5b28c5ac2c5b2671278154f14a5eac0bdee6a5dd5acf06"
+    );
+    assert_eq!(
+        hex_hash(&value_hash(&ScValue::U64(0), &[]).unwrap()),
+        "7981fc8a156f0ebcf36fb6027a5b6280536d269cd55a0a9bebcc6cab1a75d809"
+    );
+    assert_eq!(
+        hex_hash(&value_hash(&ScValue::U64(42), &[]).unwrap()),
+        "d8a15486eae3cd8eab6ba28aa8d2117d4b538c99ee0d9442aa140c1eb70970b8"
+    );
+    let module = sample_module();
+    let contract_bytes = canonical_contract_bytes(&module.contract).unwrap();
+    assert_eq!(
+        hex_hash(&semantic_contract_hash(&module.contract).unwrap()),
+        hex_hash(&sha256_domain("LBM02SC-CONTRACT-V0.1", &contract_bytes))
+    );
+    assert_eq!(hex_hash(&module.evidence_binding.module_hash).len(), 64);
+}
+
+#[test]
+fn pinned_sha256_domain_vector() {
+    assert_eq!(
+        hex_hash(&sha256_domain(
+            "LBM02SC-VALUE-V0.1",
+            &[0x02, 0, 0, 0, 0, 0, 0, 0, 0]
+        )),
+        "7981fc8a156f0ebcf36fb6027a5b6280536d269cd55a0a9bebcc6cab1a75d809"
+    );
+    assert_eq!(
+        hex_hash(&sha256_domain("LBM02SC-OUTPUTS-V0.1", &[0, 0, 0, 0])),
+        "4fd1a5d974c665f5399e9cd3afa800b6b70649480887bac23e33771ae386629d"
+    );
+}
+
+#[test]
+fn tampering_with_encoded_value_changes_hash_or_fails_decode() {
+    let table = sample_type_table();
+    let value = ScValue::Struct(0, vec![ScValue::U64(7), ScValue::Bytes(vec![8, 9])]);
+    let original = encode_value(&value, &table).unwrap();
+    let original_hash = value_hash(&value, &table).unwrap();
+    for i in 0..original.len() {
+        let mut tampered = original.clone();
+        tampered[i] ^= 0x01;
+        if let Ok(decoded) = decode_value_exact(&tampered, &table) {
+            assert_ne!(value_hash(&decoded, &table).unwrap(), original_hash);
+        }
+    }
+}
+
+#[test]
+fn truncated_values_fail_closed() {
+    let table = sample_type_table();
+    let value = ScValue::Struct(0, vec![ScValue::U64(7), ScValue::Bytes(vec![8, 9])]);
+    let encoded = encode_value(&value, &table).unwrap();
+    for cut in 0..encoded.len() {
+        assert!(decode_value_exact(&encoded[..cut], &table).is_err());
+    }
+}
+
+#[test]
+fn trailing_bytes_fail_closed() {
+    for value in [
+        ScValue::Unit,
+        ScValue::Bool(true),
+        ScValue::U64(1),
+        ScValue::Bytes(vec![1]),
+        ScValue::Tuple(vec![ScValue::Unit]),
+    ] {
+        let mut encoded = encode_value(&value, &[]).unwrap();
+        encoded.push(0);
+        assert!(matches!(
+            decode_value_exact(&encoded, &[]),
+            Err(ScError::TrailingBytes)
+        ));
+    }
+}
+
+#[test]
+fn unknown_tag_fails_closed() {
+    assert_eq!(decode_value_exact(&[0x09], &[]), Err(ScError::InvalidTag));
+    assert_eq!(decode_value_exact(&[0xFF], &[]), Err(ScError::InvalidTag));
+    assert_eq!(decode_value_exact(&[], &[]), Err(ScError::UnexpectedEof));
+}
+
+#[test]
+fn invalid_bool_byte_fails_closed() {
+    for byte in [2u8, 0x7F, 0xFF] {
+        assert_eq!(
+            decode_value_exact(&[0x01, byte], &[]),
+            Err(ScError::InvalidBool)
+        );
+    }
+}
+
+#[test]
+fn length_overflow_fails_closed() {
+    let huge_len = u64::MAX.to_le_bytes();
+    let mut bytes = vec![0x03];
+    bytes.extend_from_slice(&huge_len);
+    assert!(decode_value_exact(&bytes, &[]).is_err());
+    let mut array = vec![0x08, 0, 0, 0, 0];
+    array.extend_from_slice(&huge_len);
+    assert!(decode_value_exact(&array, &[]).is_err());
+    let mut over_max = vec![0x08, 2, 0, 0, 0];
+    over_max.extend_from_slice(&(MAX_ARRAY_LEN + 1).to_le_bytes());
+    assert_eq!(
+        decode_value_exact(&over_max, &sample_type_table()),
+        Err(ScError::LimitExceeded)
+    );
+}
+
+#[test]
+fn depth_overflow_fails_closed() {
+    let ok = deep_tuple(MAX_DEPTH);
+    let encoded_ok = encode_value(&ok, &[]).unwrap();
+    assert_eq!(decode_value_exact(&encoded_ok, &[]).unwrap(), ok);
+
+    let too_deep = deep_tuple(MAX_DEPTH + 1);
+    assert_eq!(encode_value(&too_deep, &[]), Err(ScError::DepthExceeded));
+    // Crafted bytes bypassing encoder must also be rejected by the decoder.
+    let mut crafted = vec![0x07, 1, 0, 0, 0];
+    for _ in 1..=MAX_DEPTH {
+        crafted.extend_from_slice(&[0x07, 1, 0, 0, 0]);
+    }
+    crafted.extend_from_slice(&[0x00]);
+    assert_eq!(
+        decode_value_exact(&crafted, &[]),
+        Err(ScError::DepthExceeded)
+    );
+}
+
+#[test]
+fn type_index_bounds_fail_closed() {
+    let table = sample_type_table();
+    for bad_index in [3u32, u32::MAX] {
+        let bytes = encode_value(&ScValue::Struct(bad_index, vec![]), &table);
+        assert_eq!(bytes, Err(ScError::InvalidTypeIndex));
+        let mut crafted = vec![0x05];
+        crafted.extend_from_slice(&bad_index.to_le_bytes());
+        crafted.extend_from_slice(&0u32.to_le_bytes());
+        assert_eq!(
+            decode_value_exact(&crafted, &table),
+            Err(ScError::InvalidTypeIndex)
+        );
+    }
+}
+
+#[test]
+fn struct_shape_and_enum_variant_fail_closed() {
+    let table = sample_type_table();
+    let bad_struct = ScValue::Struct(0, vec![ScValue::U64(1)]);
+    assert_eq!(
+        encode_value(&bad_struct, &table),
+        Err(ScError::TypeMismatch)
+    );
+    let bad_variant = ScValue::Enum(1, 2, None);
+    assert_eq!(
+        encode_value(&bad_variant, &table),
+        Err(ScError::TypeMismatch)
+    );
+    let unit_payload = ScValue::Enum(1, 0, Some(Box::new(ScValue::U64(1))));
+    assert_eq!(
+        encode_value(&unit_payload, &table),
+        Err(ScError::TypeMismatch)
+    );
+}
+
+#[test]
+fn value_matches_type_checks_all_shapes() {
+    let table = sample_type_table();
+    assert!(value_matches_type(&ScValue::Unit, &ScType::Unit, &table).unwrap());
+    assert!(!value_matches_type(&ScValue::U64(1), &ScType::Bool, &table).unwrap());
+    assert!(
+        value_matches_type(
+            &ScValue::Struct(0, vec![ScValue::U64(1), ScValue::Bytes(vec![])]),
+            &ScType::Struct(0),
+            &table
+        )
+        .unwrap()
+    );
+    assert!(
+        !value_matches_type(
+            &ScValue::Struct(0, vec![ScValue::U64(1)]),
+            &ScType::Struct(0),
+            &table
+        )
+        .unwrap()
+    );
+    assert!(
+        value_matches_type(
+            &ScValue::Enum(1, 1, Some(Box::new(ScValue::U64(5)))),
+            &ScType::Enum(1),
+            &table
+        )
+        .unwrap()
+    );
+    assert!(
+        value_matches_type(
+            &ScValue::Array(2, vec![ScValue::U64(1)]),
+            &ScType::Array(Box::new(ScType::U64), 1),
+            &table
+        )
+        .unwrap()
+    );
+    assert!(
+        !value_matches_type(
+            &ScValue::Array(2, vec![ScValue::U64(1)]),
+            &ScType::Array(Box::new(ScType::U64), 2),
+            &table
+        )
+        .unwrap()
+    );
+}
+
+#[test]
+fn type_depth_and_cycle_detection() {
+    let table = sample_type_table();
+    assert_eq!(type_depth(&ScType::U64, &table).unwrap(), 1);
+    assert_eq!(type_depth(&deep_type(3), &table).unwrap(), 3);
+    assert_eq!(type_depth(&ScType::Struct(0), &table).unwrap(), 3);
+    assert_eq!(descriptor_depth(&table[0], &table).unwrap(), 2);
+    assert_eq!(
+        type_depth(&deep_type(MAX_DEPTH + 1), &table),
+        Err(ScError::DepthExceeded)
+    );
+    assert_eq!(
+        type_depth(&ScType::Struct(99), &table),
+        Err(ScError::InvalidTypeIndex)
+    );
+
+    let cyclic = vec![TypeDescriptor::Struct {
+        name: "Loop".into(),
+        fields: vec![("self".into(), ScType::Struct(0))],
+    }];
+    assert_eq!(
+        descriptor_depth(&cyclic[0], &cyclic),
+        Err(ScError::InvalidContract)
+    );
+}
+
+#[test]
+fn digest_outputs_is_deterministic_and_order_sensitive() {
+    let outputs = vec![ScValue::U64(1), ScValue::Bool(true)];
+    let first = digest_outputs(&outputs, &[]).unwrap();
+    assert_eq!(first, digest_outputs(&outputs, &[]).unwrap());
+    let reordered = vec![ScValue::Bool(true), ScValue::U64(1)];
+    assert_ne!(first, digest_outputs(&reordered, &[]).unwrap());
+    assert_eq!(
+        hex_hash(&digest_outputs(&[], &[]).unwrap()),
+        hex_hash(&sha256_domain("LBM02SC-OUTPUTS-V0.1", &[0, 0, 0, 0]))
+    );
+}
+
+#[test]
+fn trap_codes_and_budget_default() {
+    assert_eq!(ScTrap::OutOfBounds.code(), "SC-T001");
+    assert_eq!(ScTrap::DepthOverflow.code(), "SC-T002");
+    assert_eq!(ScTrap::BudgetExhausted.code(), "SC-T003");
+    assert_eq!(ScTrap::TypeMismatch.code(), "SC-T004");
+    assert_eq!(ScTrap::InvalidCase.code(), "SC-T005");
+    assert_eq!(ScTrap::DivideByZero.code(), "SC-T006");
+    assert_eq!(
+        ScBudget::default(),
+        ScBudget {
+            fuel: 1_000_000,
+            memory: 65536,
+            timeout: 1000,
+            input: 4096,
+            output: 4096,
+            capcalls: 0,
+        }
+    );
+}
+
+#[test]
+fn canonical_contract_bytes_and_hash_are_deterministic() {
+    let contract = sample_contract();
+    let first = canonical_contract_bytes(&contract).unwrap();
+    assert_eq!(first, canonical_contract_bytes(&contract).unwrap());
+    assert_eq!(
+        semantic_contract_hash(&contract).unwrap(),
+        sha256_domain("LBM02SC-CONTRACT-V0.1", &first)
+    );
+    let mut mutated = contract.clone();
+    mutated.harmony_constraints[0].status = HarmonyStatus::Undetermined;
+    assert_ne!(first, canonical_contract_bytes(&mutated).unwrap());
+    assert_ne!(
+        semantic_contract_hash(&contract).unwrap(),
+        semantic_contract_hash(&mutated).unwrap()
+    );
+}
+
+#[test]
+fn section_framing_roundtrip() {
+    let sections = vec![
+        (SECTION_HEADER, vec![1, 2, 3]),
+        (SECTION_BUDGET, vec![4, 5]),
+    ];
+    let framed = encode_sections(&sections).unwrap();
+    assert_eq!(decode_sections(&framed).unwrap(), sections);
+    assert_eq!(decode_sections(&[]).unwrap(), vec![]);
+}
+
+#[test]
+fn section_order_duplicate_unknown_and_trailing_rejected() {
+    let wrong_order = vec![(SECTION_BUDGET, vec![]), (SECTION_HEADER, vec![])];
+    assert_eq!(encode_sections(&wrong_order), Err(ScError::SectionOrder));
+    // Descending distinct codes trigger SectionOrder.
+    let descending = vec![(SECTION_TYPE_TABLE, vec![]), (SECTION_HEADER, vec![])];
+    assert_eq!(encode_sections(&descending), Err(ScError::SectionOrder));
+    let duplicate = vec![(SECTION_HEADER, vec![]), (SECTION_HEADER, vec![])];
+    assert_eq!(encode_sections(&duplicate), Err(ScError::DuplicateSection));
+    let unknown = vec![(99, vec![])];
+    assert_eq!(encode_sections(&unknown), Err(ScError::UnknownSection));
+
+    let framed = encode_sections(&[(SECTION_HEADER, vec![1])]).unwrap();
+    assert_eq!(
+        decode_sections(&framed[..framed.len() - 1]),
+        Err(ScError::UnexpectedEof)
+    );
+    let mut trailing = framed.clone();
+    trailing.push(0);
+    assert_eq!(decode_sections(&trailing), Err(ScError::UnexpectedEof));
+    let mut huge_len = framed.clone();
+    huge_len[4..12].copy_from_slice(&u64::MAX.to_le_bytes());
+    assert!(decode_sections(&huge_len).is_err());
+}
+
+#[test]
+fn module_encode_decode_roundtrip() {
+    let module = sample_module();
+    let bytes = encode_module(&module).unwrap();
+    assert!(bytes.starts_with(MAGIC));
+    assert_eq!(&bytes[8..14], &[5, b'0', b'.', b'2', b'.', b'0']);
+    assert_eq!(&bytes[14..16], &2u16.to_le_bytes());
+    let decoded = decode_module(&bytes).unwrap();
+    assert_eq!(decoded, module);
+    assert_eq!(encode_module(&decoded).unwrap(), bytes);
+    let sections = decode_sections(&bytes[16..]).unwrap();
+    assert_eq!(sections.len(), 8);
+    assert_eq!(sections.first().unwrap().0, SECTION_HEADER);
+    assert_eq!(sections.last().unwrap().0, SECTION_EVIDENCE_BINDING);
+}
+
+#[test]
+fn encode_module_rejects_binding_mismatch() {
+    let mut module = sample_module();
+    module.evidence_binding.module_hash[0] ^= 1;
+    assert_eq!(encode_module(&module), Err(ScError::HashMismatch));
+
+    let mut module = sample_module();
+    module.evidence_binding.semantic_contract_hash[3] ^= 0x80;
+    assert_eq!(encode_module(&module), Err(ScError::HashMismatch));
+
+    let mut module = sample_module();
+    module.evidence_binding.ksir_hash = [0; 32];
+    assert_eq!(encode_module(&module), Err(ScError::HashMismatch));
+}
+
+#[test]
+fn decode_module_rejects_wrong_magic_version_and_abi() {
+    let bytes = encode_module(&sample_module()).unwrap();
+    let mut bad_magic = bytes.clone();
+    bad_magic[0] = b'X';
+    assert_eq!(decode_module(&bad_magic), Err(ScError::InvalidMagic));
+    assert_eq!(decode_module(b"LBM0xxxx"), Err(ScError::UnsupportedFormat));
+
+    let mut bad_version = bytes.clone();
+    bad_version[10] = b'1';
+    assert_eq!(decode_module(&bad_version), Err(ScError::InvalidVersion));
+
+    let mut bad_abi = bytes.clone();
+    bad_abi[14..16].copy_from_slice(&1u16.to_le_bytes());
+    assert_eq!(decode_module(&bad_abi), Err(ScError::InvalidVersion));
+}
+
+#[test]
+fn decode_module_rejects_tampered_sections() {
+    let bytes = encode_module(&sample_module()).unwrap();
+    // Flip bits in section payloads (header name, contract evidence, budgets).
+    for offset in [20, bytes.len() / 3, bytes.len() / 2, bytes.len() - 120] {
+        let mut tampered = bytes.clone();
+        tampered[offset] ^= 0x01;
+        assert!(
+            decode_module(&tampered).is_err(),
+            "offset {offset} accepted"
+        );
+    }
+    let mut truncated = bytes.clone();
+    truncated.pop();
+    assert!(decode_module(&truncated).is_err());
+    let mut trailing = bytes.clone();
+    trailing.push(0);
+    assert!(decode_module(&trailing).is_err());
+}
+
+#[test]
+fn decode_module_rejects_missing_section() {
+    let bytes = encode_module(&sample_module()).unwrap();
+    let sections = decode_sections(&bytes[16..]).unwrap();
+    let subset: Vec<(u32, Vec<u8>)> = sections[..7].to_vec();
+    let truncated_module = {
+        let mut out = bytes[..16].to_vec();
+        out.extend_from_slice(&encode_sections(&subset).unwrap());
+        out
+    };
+    assert_eq!(
+        decode_module(&truncated_module),
+        Err(ScError::MissingSection(SECTION_EVIDENCE_BINDING))
+    );
+}
+
+#[test]
+fn decode_module_rejects_unknown_opcode() {
+    let mut module = sample_module();
+    module.functions[0].blocks[0].instructions[0].op = ScOp::Pop;
+    module.functions[0].blocks[0].instructions[0].span = None;
+    module.evidence_binding = compute_evidence_binding(&module).unwrap();
+    let bytes = encode_module(&module).unwrap();
+    let sections = decode_sections(&bytes[16..]).unwrap();
+    let payload = sections
+        .iter()
+        .find(|(c, _)| *c == SECTION_FUNCTIONS)
+        .unwrap()
+        .1
+        .clone();
+    // Pop (0x02) with no span (0x00), followed by StructGet (0x15).
+    let pos = payload
+        .windows(3)
+        .position(|w| w == [0x02, 0x00, 0x15])
+        .unwrap();
+    let mut mutated_payload = payload.clone();
+    mutated_payload[pos] = 0xFE;
+    let mut new_sections = sections.clone();
+    new_sections
+        .iter_mut()
+        .find(|(c, _)| *c == SECTION_FUNCTIONS)
+        .unwrap()
+        .1 = mutated_payload;
+    let mut image = bytes[..16].to_vec();
+    image.extend_from_slice(&encode_sections(&new_sections).unwrap());
+    assert!(decode_module(&image).is_err());
+}
+
+#[test]
+fn decode_module_rejects_invalid_contract_status() {
+    let bytes = encode_module(&sample_module()).unwrap();
+    let sections = decode_sections(&bytes[16..]).unwrap();
+    let payload = sections
+        .iter()
+        .find(|(c, _)| *c == SECTION_SEMANTIC_CONTRACT)
+        .unwrap()
+        .1
+        .clone();
+    let mut prefix = Vec::new();
+    prefix.extend_from_slice(&[0xA1; 32]);
+    prefix.extend_from_slice(&1u32.to_le_bytes());
+    prefix.extend_from_slice(&2u32.to_le_bytes());
+    prefix.extend_from_slice(b"n1");
+    prefix.push(1); // Material
+    prefix.extend_from_slice(&11u32.to_le_bytes());
+    prefix.extend_from_slice(b"KNot/Person");
+    prefix.extend_from_slice(&0u32.to_le_bytes());
+    prefix.extend_from_slice(&1u32.to_le_bytes());
+    prefix.extend_from_slice(&2u32.to_le_bytes());
+    prefix.extend_from_slice(b"h1");
+    prefix.extend_from_slice(&2u32.to_le_bytes());
+    prefix.extend_from_slice(b"H1");
+    prefix.extend_from_slice(&2u32.to_le_bytes());
+    prefix.extend_from_slice(&2u32.to_le_bytes());
+    prefix.extend_from_slice(b"n1");
+    prefix.extend_from_slice(&2u32.to_le_bytes());
+    prefix.extend_from_slice(b"n2");
+    let status_pos = prefix.len();
+    assert_eq!(&payload[..status_pos], prefix.as_slice());
+    let mut mutated = payload.clone();
+    mutated[status_pos] = 0x77;
+    let mut new_sections = sections.clone();
+    new_sections
+        .iter_mut()
+        .find(|(c, _)| *c == SECTION_SEMANTIC_CONTRACT)
+        .unwrap()
+        .1 = mutated;
+    let mut image = bytes[..16].to_vec();
+    image.extend_from_slice(&encode_sections(&new_sections).unwrap());
+    assert!(decode_module(&image).is_err());
+}
+
+#[test]
+#[allow(clippy::type_complexity)]
+fn public_api_signatures_match_contract() {
+    let _: &[u8; 8] = MAGIC;
+    let _: &str = FORMAT_VERSION;
+    let _: u16 = ABI_VERSION;
+    let _: fn(&ScValue, &[TypeDescriptor]) -> Result<Vec<u8>, ScError> = encode_value;
+    let _: fn(&[u8], &[TypeDescriptor]) -> Result<ScValue, ScError> = decode_value_exact;
+    let _: fn(&ScValue, &[TypeDescriptor]) -> Result<ScHash, ScError> = value_hash;
+    let _: fn(&ScValue, &ScType, &[TypeDescriptor]) -> Result<bool, ScError> = value_matches_type;
+    let _: fn(&ScType, &[TypeDescriptor]) -> Result<usize, ScError> = type_depth;
+    let _: fn(&TypeDescriptor, &[TypeDescriptor]) -> Result<usize, ScError> = descriptor_depth;
+    let _: fn(&SemanticContract) -> Result<Vec<u8>, ScError> = canonical_contract_bytes;
+    let _: fn(&SemanticContract) -> Result<ScHash, ScError> = semantic_contract_hash;
+    let _: fn(&ScModule) -> Result<EvidenceBinding, ScError> = compute_evidence_binding;
+    let _: fn(&ScModule) -> Result<Vec<u8>, ScError> = encode_module;
+    let _: fn(&[u8]) -> Result<ScModule, ScError> = decode_module;
+    let _: fn(&[u8]) -> Result<Vec<(u32, Vec<u8>)>, ScError> = decode_sections;
+    let _: fn(&[(u32, Vec<u8>)]) -> Result<Vec<u8>, ScError> = encode_sections;
+    let _: fn(&str, &[u8]) -> ScHash = sha256_domain;
+    let _: fn(&ScHash) -> String = hex_hash;
+    let _: fn(&[ScValue], &[TypeDescriptor]) -> Result<ScHash, ScError> = digest_outputs;
+    assert_eq!(&MAGIC[..7], b"LBM02SC");
+}
+
+#[test]
+fn deterministic_garbage_inputs_never_panic() {
+    let table = sample_type_table();
+    let mut state = 0x1234_5678_9ABC_DEF0u64;
+    for _ in 0..256 {
+        let mut bytes = Vec::new();
+        for _ in 0..32 {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            bytes.push((state >> 33) as u8);
+        }
+        let _ = decode_value_exact(&bytes, &table);
+        let _ = decode_sections(&bytes);
+        let _ = decode_module(&bytes);
+    }
+}

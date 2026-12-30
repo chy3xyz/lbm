@@ -21,7 +21,7 @@ Effort figures are rough engineer-days (one engineer familiar with the code).
 | Area | State at snapshot |
 |------|-------------------|
 | Acceptance criteria | 26 rows in `LBM-0.1.md` §6: 23 MVP rows plus lifecycle (24, ADR-008), registry durability (25, ADR-009) and deterministic deadlines (26, ADR-010); security gate recorded in ADR-011 |
-| Tests | 611 passing, 0 failed (`cargo test --workspace`), green on stable and on MSRV Rust 1.85.0 |
+| Tests | 773 passing, 0 failed (`cargo test --workspace`), green on stable and on MSRV Rust 1.85.0 |
 | Quality gate | `./scripts/check.sh`: fmt, `clippy -D warnings`, workspace tests, 20k deterministic fuzz inputs; CI also runs rustdoc (`docs`) and benchmark regression (`bench`) jobs |
 | Pinned fixtures | 5 fixtures unchanged; pinned hashes in README |
 | Dependencies | `sha2` 0.10 (+ 0.11.0 pinned in `Cargo.lock` for the `ed25519-dalek` 3 chain), `serde`/`serde_json`, `thiserror`, `hex`, `ed25519-dalek` 3.0.0 (`curve25519-dalek` 5.1.0); no `unsafe` anywhere; `cargo audit` and `cargo deny check` clean |
@@ -129,22 +129,23 @@ derivation and exact hash-pinned signatures). General phi joins, a
 region/borrow discipline, in-runtime dynamic delegation, package resolution
 beyond hash pins and P2-3 bindings remain out of scope.
 
-### 0.2 Semantic Contract proposal (ADR-034, not adopted)
+### 0.2 Semantic Contract Stage A (ADR-034 accepted)
 
 `docs/decisions/ADR-034-0.2-semantic-contract-proposal.md` and
-`docs/specification/LBM-0.2-SEMANTIC-CONTRACT-DRAFT.md` propose the additive
-`LBM02SC` / ABI 2 revision that would unblock the ARCH-003 §5.1–§5.3
-value-level structured types and §8.5 semantic fidelity currently marked
-DEFERRED (`K301`) under the frozen 0.1 ABI. Stage A covers `struct`, `enum`,
-tuple, fixed array, `Option<T>` and `Result<T, E>` with canonical tagged
-encoding and a KSIR-hash-pinned three-source `SEMANTIC_CONTRACT` section;
-Stage B (additional integer widths, deterministic floats, executable
-`string`) and first-class `cap<E>` capability values stay separate (`capval`
-remains independent per ADR-030/033). Implementation may start only after
-acceptance and resolution of the draft's §10 open questions; production
-promotion additionally requires external review (ADR-020), a 72-hour fuzz
-campaign (ADR-023) and release-gate promotion. No 0.1 binary, verifier,
-runtime, pinned hash or golden vector changes.
+`docs/specification/LBM-0.2-SEMANTIC-CONTRACT-DRAFT.md` specify the accepted
+additive `LBM02SC\0` / ABI 2 Stage A revision that unblocks the ARCH-003
+§5.1–§5.3 value-level structured types and §8.5 semantic fidelity previously
+marked DEFERRED (`K301`) under the frozen 0.1 ABI. Stage A covers `struct`,
+`enum`, tuple, fixed array, `Option<T>` and `Result<T, E>` with canonical tagged
+encoding, stable `SC-T001`–`SC-T006` traps and a KSIR-hash-pinned three-source
+`SEMANTIC_CONTRACT` section; Stage B (additional integer widths, deterministic
+floats, executable `string`) and first-class `cap<E>` capability values stay
+separate (`capval` remains independent per ADR-030/033). Implemented in
+`sc/lbm-sc-{core,verifier,runtime,cli}` and `knotlang/knot-sc-lower` with
+`knot --target lbm02-sc`, `tests/vectors/knotlang-0.2.json` and 0.2
+cargo-fuzz targets; production promotion still requires external review
+(ADR-020), a 72-hour fuzz campaign (ADR-023) and release-gate promotion.
+No 0.1 binary, verifier, runtime, pinned hash or golden vector changes.
 
 ## Milestones
 

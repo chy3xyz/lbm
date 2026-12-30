@@ -621,6 +621,94 @@ fn read_expr(reader: &mut Reader<'_>, depth: usize) -> Result<KsirExpr, KsirDeco
                 span,
             }
         }
+        table::expr::STRUCT_PACK => {
+            let name = reader.str()?;
+            let count = reader.count()?;
+            let mut fields = Vec::with_capacity(count);
+            for _ in 0..count {
+                let field_name = reader.str()?;
+                let expr = read_expr(reader, next)?;
+                fields.push((field_name, expr));
+            }
+            let ty = read_type(reader, 0)?;
+            let span = reader.span()?;
+            KsirExpr::StructPack(name, fields, ty, span)
+        }
+        table::expr::STRUCT_GET => {
+            let expr = Box::new(read_expr(reader, next)?);
+            let field = reader.str()?;
+            let ty = read_type(reader, 0)?;
+            let span = reader.span()?;
+            KsirExpr::StructGet(expr, field, ty, span)
+        }
+        table::expr::ENUM_MAKE => {
+            let name = reader.str()?;
+            let variant = reader.str()?;
+            let payload = if reader.bool_u32()? {
+                Some(Box::new(read_expr(reader, next)?))
+            } else {
+                None
+            };
+            let ty = read_type(reader, 0)?;
+            let span = reader.span()?;
+            KsirExpr::EnumMake(name, variant, payload, ty, span)
+        }
+        table::expr::ENUM_CASE => {
+            let expr = Box::new(read_expr(reader, next)?);
+            let ty = read_type(reader, 0)?;
+            let span = reader.span()?;
+            KsirExpr::EnumCase(expr, ty, span)
+        }
+        table::expr::ENUM_PAYLOAD => {
+            let expr = Box::new(read_expr(reader, next)?);
+            let name = reader.str()?;
+            let variant = reader.str()?;
+            let ty = read_type(reader, 0)?;
+            let span = reader.span()?;
+            KsirExpr::EnumPayload(expr, name, variant, ty, span)
+        }
+        table::expr::TUPLE_PACK => {
+            let count = reader.count()?;
+            let mut items = Vec::with_capacity(count);
+            for _ in 0..count {
+                items.push(read_expr(reader, next)?);
+            }
+            let ty = read_type(reader, 0)?;
+            let span = reader.span()?;
+            KsirExpr::TuplePack(items, ty, span)
+        }
+        table::expr::TUPLE_GET => {
+            let expr = Box::new(read_expr(reader, next)?);
+            let index = reader.u32()?;
+            let ty = read_type(reader, 0)?;
+            let span = reader.span()?;
+            KsirExpr::TupleGet(expr, index, ty, span)
+        }
+        table::expr::ARRAY_NEW => {
+            let count = reader.count()?;
+            let mut items = Vec::with_capacity(count);
+            for _ in 0..count {
+                items.push(read_expr(reader, next)?);
+            }
+            let ty = read_type(reader, 0)?;
+            let span = reader.span()?;
+            KsirExpr::ArrayNew(items, ty, span)
+        }
+        table::expr::ARRAY_GET => {
+            let array = Box::new(read_expr(reader, next)?);
+            let index = Box::new(read_expr(reader, next)?);
+            let ty = read_type(reader, 0)?;
+            let span = reader.span()?;
+            KsirExpr::ArrayGet(array, index, ty, span)
+        }
+        table::expr::ARRAY_SET => {
+            let array = Box::new(read_expr(reader, next)?);
+            let index = Box::new(read_expr(reader, next)?);
+            let value = Box::new(read_expr(reader, next)?);
+            let ty = read_type(reader, 0)?;
+            let span = reader.span()?;
+            KsirExpr::ArraySet(array, index, value, ty, span)
+        }
         other => return Err(reader.fail(format!("unknown expression discriminant {other}"))),
     })
 }

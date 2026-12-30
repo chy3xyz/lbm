@@ -51,6 +51,7 @@ pub fn parse_tokens(source: &SourceFile, tokens: &[Token]) -> ParseResult {
         diagnostics: Vec::new(),
         depth: Rc::new(Cell::new(0)),
         depth_limit_reported: false,
+        allow_struct_literal: true,
     };
     let module = parser.parse_module();
     ParseResult {
@@ -66,6 +67,9 @@ struct Parser<'a> {
     diagnostics: Vec<Diagnostic>,
     depth: Rc<Cell<usize>>,
     depth_limit_reported: bool,
+    /// Whether `Ident { ... }` starts a struct literal. Disabled while parsing
+    /// an `if` condition so `if flag { ... }` stays unambiguous.
+    allow_struct_literal: bool,
 }
 
 /// Decrements the parser's recursion depth on every exit path, including `?`.
@@ -661,10 +665,6 @@ impl Parser<'_> {
         properties
     }
 
-    fn parse_type(&mut self) -> Option<TypeExpr> {
-        self.parse_type_pair().map(|(ty, _)| ty)
-    }
-
     fn parse_type_pair(&mut self) -> Option<(TypeExpr, TypeExpression)> {
         let expr = self.parse_type_expression()?;
         let legacy = TypeExpr {
@@ -835,32 +835,71 @@ impl Parser<'_> {
             return None;
         }
         let mut fields = Vec::new();
+        let mut variants = Vec::new();
+        // `type Name { field: T; ... }` is a struct declaration;
+        // `type Name { VariantA(T); VariantB; }` is the equivalent enum form of
+        // `type Name = VariantA(T) | VariantB;`. They cannot be mixed.
+        let mut kind: Option<bool> = None; // Some(true) = enum variants
         while !self.at_punct(Punct::RBrace) && !matches!(self.kind(), TokenKind::Eof) {
-            let field_start = self.span();
-            let Some(field_name) = self.expect_ident("type field name") else {
+            let decl_start = self.span();
+            self.eat_keyword(Keyword::Property);
+            let Some(decl_name) = self.expect_ident("type field or variant name") else {
                 break;
             };
-            if !self.expect_punct(Punct::Colon, ":") {
-                break;
+            if self.at_punct(Punct::Colon) {
+                if kind == Some(true) {
+                    self.error(
+                        "cannot mix struct fields and enum variants in one type declaration",
+                        decl_name.span,
+                    );
+                    break;
+                }
+                kind = Some(false);
+                self.bump(); // :
+                let Some(ty) = self.parse_type_expression() else {
+                    break;
+                };
+                if !self.expect_punct(Punct::Semi, ";") {
+                    self.skip_to_stmt_boundary();
+                }
+                let decl_end = self.tokens[self.pos.saturating_sub(1)].span.end;
+                fields.push(TypeFieldDecl {
+                    name: decl_name,
+                    ty,
+                    span: Span::new(self.source.id, decl_start.start, decl_end),
+                });
+            } else {
+                if kind == Some(false) {
+                    self.error(
+                        "cannot mix struct fields and enum variants in one type declaration",
+                        decl_name.span,
+                    );
+                    break;
+                }
+                kind = Some(true);
+                let payload = if self.eat_punct(Punct::LParen) {
+                    let ty = self.parse_type_expression()?;
+                    self.expect_punct_span(Punct::RParen, ")")?;
+                    Some(ty)
+                } else {
+                    None
+                };
+                if !self.expect_punct(Punct::Semi, ";") {
+                    self.skip_to_stmt_boundary();
+                }
+                let decl_end = self.tokens[self.pos.saturating_sub(1)].span.end;
+                variants.push(TypeVariantDecl {
+                    name: decl_name,
+                    payload,
+                    span: Span::new(self.source.id, decl_start.start, decl_end),
+                });
             }
-            let Some(ty) = self.parse_type_expression() else {
-                break;
-            };
-            if !self.expect_punct(Punct::Semi, ";") {
-                self.skip_to_stmt_boundary();
-            }
-            let field_end = self.tokens[self.pos.saturating_sub(1)].span.end;
-            fields.push(TypeFieldDecl {
-                name: field_name,
-                ty,
-                span: Span::new(self.source.id, field_start.start, field_end),
-            });
         }
         let close = self.expect_punct_span(Punct::RBrace, "}")?;
         Some(TypeDecl {
             name,
             fields,
-            variants: Vec::new(),
+            variants,
             span: Span::new(self.source.id, start.start, close.end),
         })
     }
@@ -1233,7 +1272,7 @@ impl Parser<'_> {
                 self.bump();
                 let name = self.expect_ident("variable name")?;
                 let ty = if self.eat_punct(Punct::Colon) {
-                    Some(self.parse_type()?)
+                    Some(self.parse_type_pair()?.0)
                 } else {
                     None
                 };
@@ -1262,7 +1301,11 @@ impl Parser<'_> {
             }
             TokenKind::Keyword(Keyword::If) => {
                 self.bump();
-                let condition = self.parse_expr()?;
+                let saved = self.allow_struct_literal;
+                self.allow_struct_literal = false;
+                let condition = self.parse_expr();
+                self.allow_struct_literal = saved;
+                let condition = condition?;
                 self.expect_punct(Punct::LBrace, "{");
                 let then_body = self.parse_block_body();
                 self.expect_punct(Punct::RBrace, "}");
@@ -1453,48 +1496,37 @@ impl Parser<'_> {
         let _guard = self.enter_depth(span)?;
         let token = self.token().clone();
         let span = token.span;
-        match token.kind {
+        let expr = match token.kind {
             TokenKind::Int(value) => {
                 self.bump();
-                Some(Expr::Int(value, span))
+                Expr::Int(value, span)
             }
             TokenKind::Keyword(Keyword::True) => {
                 self.bump();
-                Some(Expr::Bool(true, span))
+                Expr::Bool(true, span)
             }
             TokenKind::Keyword(Keyword::False) => {
                 self.bump();
-                Some(Expr::Bool(false, span))
+                Expr::Bool(false, span)
             }
             TokenKind::Str(text) => {
                 self.bump();
-                Some(Expr::Str(text, span))
+                Expr::Str(text, span)
             }
             TokenKind::Bytes(bytes) => {
                 self.bump();
-                Some(Expr::Bytes(bytes, span))
+                Expr::Bytes(bytes, span)
             }
             TokenKind::Ident(name) => {
                 self.bump();
-                if self.eat_punct(Punct::LParen) {
-                    let mut args = Vec::new();
-                    while !self.at_punct(Punct::RParen) && !matches!(self.kind(), TokenKind::Eof) {
-                        let Some(arg) = self.parse_expr() else {
-                            break;
-                        };
-                        args.push(arg);
-                        if !self.eat_punct(Punct::Comma) {
-                            break;
-                        }
-                    }
-                    self.expect_punct(Punct::RParen, ")");
-                    Some(Expr::Call {
-                        name,
-                        args,
-                        span: Span::new(self.source.id, span.start, self.span().end),
-                    })
+                if self.at_punct(Punct::ColonColon) {
+                    self.parse_enum_make(name, span)?
+                } else if self.at_punct(Punct::LParen) {
+                    self.parse_call_or_builtin(name, span)?
+                } else if self.at_punct(Punct::LBrace) && self.allow_struct_literal {
+                    self.parse_struct_pack(name, span)?
                 } else {
-                    Some(Expr::Var(name, span))
+                    Expr::Var(name, span)
                 }
             }
             TokenKind::Keyword(Keyword::Hash) => {
@@ -1502,10 +1534,10 @@ impl Parser<'_> {
                 self.expect_punct(Punct::LParen, "(");
                 let inner = self.parse_expr()?;
                 self.expect_punct(Punct::RParen, ")");
-                Some(Expr::Hash(
+                Expr::Hash(
                     Box::new(inner),
                     Span::new(self.source.id, span.start, self.span().end),
-                ))
+                )
             }
             TokenKind::Keyword(Keyword::Cap) => {
                 self.bump();
@@ -1514,22 +1546,241 @@ impl Parser<'_> {
                 self.expect_punct(Punct::Comma, ",");
                 let arg = self.parse_expr()?;
                 self.expect_punct(Punct::RParen, ")");
-                Some(Expr::CapCall {
+                Expr::CapCall {
                     index,
                     arg: Box::new(arg),
                     span: Span::new(self.source.id, span.start, self.span().end),
-                })
+                }
             }
             TokenKind::Punct(Punct::LParen) => {
                 self.bump();
-                let inner = self.parse_expr()?;
-                self.expect_punct(Punct::RParen, ")");
-                Some(inner)
+                let saved = self.allow_struct_literal;
+                self.allow_struct_literal = true;
+                let first = self.parse_expr();
+                self.allow_struct_literal = saved;
+                let first = first?;
+                let mut items = vec![first];
+                let mut trailing_comma = false;
+                while self.eat_punct(Punct::Comma) {
+                    trailing_comma = true;
+                    if self.at_punct(Punct::RParen) {
+                        break;
+                    }
+                    let saved = self.allow_struct_literal;
+                    self.allow_struct_literal = true;
+                    let item = self.parse_expr();
+                    self.allow_struct_literal = saved;
+                    items.push(item?);
+                    trailing_comma = false;
+                }
+                let close = self.expect_punct_span(Punct::RParen, ")")?;
+                let full = Span::new(self.source.id, span.start, close.end);
+                if items.len() == 1 && !trailing_comma {
+                    items.pop().expect("single grouped expression")
+                } else {
+                    if items.len() < 2 {
+                        self.error("tuple expression requires at least 2 elements", full);
+                    }
+                    Expr::TuplePack(items, full)
+                }
+            }
+            TokenKind::Punct(Punct::LBracket) => {
+                self.bump();
+                let mut items = Vec::new();
+                while !self.at_punct(Punct::RBracket) && !matches!(self.kind(), TokenKind::Eof) {
+                    let saved = self.allow_struct_literal;
+                    self.allow_struct_literal = true;
+                    let item = self.parse_expr();
+                    self.allow_struct_literal = saved;
+                    items.push(item?);
+                    if !self.eat_punct(Punct::Comma) {
+                        break;
+                    }
+                }
+                let close = self.expect_punct_span(Punct::RBracket, "]")?;
+                Expr::ArrayNew(items, Span::new(self.source.id, span.start, close.end))
             }
             _ => {
                 self.error("expected an expression", span);
-                None
+                return None;
+            }
+        };
+        self.parse_postfix(expr)
+    }
+
+    fn parse_enum_make(&mut self, name: String, span: Span) -> Option<Expr> {
+        self.bump(); // ::
+        let variant = self.expect_ident("enum variant name")?;
+        let payload = if self.eat_punct(Punct::LParen) {
+            let saved = self.allow_struct_literal;
+            self.allow_struct_literal = true;
+            let inner = self.parse_expr();
+            self.allow_struct_literal = saved;
+            self.expect_punct(Punct::RParen, ")");
+            Some(Box::new(inner?))
+        } else {
+            None
+        };
+        let end = self.tokens[self.pos.saturating_sub(1)].span.end;
+        Some(Expr::EnumMake(
+            name,
+            variant.text,
+            payload,
+            Span::new(self.source.id, span.start, end),
+        ))
+    }
+
+    fn parse_call_or_builtin(&mut self, name: String, span: Span) -> Option<Expr> {
+        self.bump(); // (
+        let mut args = Vec::new();
+        while !self.at_punct(Punct::RParen) && !matches!(self.kind(), TokenKind::Eof) {
+            let saved = self.allow_struct_literal;
+            self.allow_struct_literal = true;
+            let arg = self.parse_expr();
+            self.allow_struct_literal = saved;
+            args.push(arg?);
+            if !self.eat_punct(Punct::Comma) {
+                break;
             }
         }
+        self.expect_punct(Punct::RParen, ")");
+        let end = self.tokens[self.pos.saturating_sub(1)].span.end;
+        let full = Span::new(self.source.id, span.start, end);
+        match name.as_str() {
+            "case_of" => {
+                if args.len() != 1 {
+                    self.error("`case_of` expects exactly 1 argument", full);
+                    return None;
+                }
+                Some(Expr::EnumCase(
+                    Box::new(args.pop().expect("arity checked")),
+                    full,
+                ))
+            }
+            "payload_of" => {
+                if args.len() != 2 {
+                    self.error("`payload_of` expects exactly 2 arguments", full);
+                    return None;
+                }
+                let target = args.pop().expect("arity checked");
+                let Expr::EnumMake(enum_name, variant, payload, target_span) = target else {
+                    self.error(
+                        "`payload_of` second argument must be `Name::Variant`",
+                        target.span(),
+                    );
+                    return None;
+                };
+                if payload.is_some() {
+                    self.error(
+                        "`payload_of` second argument must not carry a payload",
+                        target_span,
+                    );
+                    return None;
+                }
+                Some(Expr::EnumPayload(
+                    Box::new(args.pop().expect("arity checked")),
+                    enum_name,
+                    variant,
+                    full,
+                ))
+            }
+            "array_set" => {
+                if args.len() != 3 {
+                    self.error("`array_set` expects exactly 3 arguments", full);
+                    return None;
+                }
+                let mut it = args.into_iter();
+                Some(Expr::ArraySet(
+                    Box::new(it.next().expect("arity checked")),
+                    Box::new(it.next().expect("arity checked")),
+                    Box::new(it.next().expect("arity checked")),
+                    full,
+                ))
+            }
+            _ => Some(Expr::Call {
+                name,
+                args,
+                span: Span::new(self.source.id, span.start, self.span().end),
+            }),
+        }
+    }
+
+    fn parse_struct_pack(&mut self, name: String, span: Span) -> Option<Expr> {
+        self.bump(); // {
+        let mut fields = Vec::new();
+        while !self.at_punct(Punct::RBrace) && !matches!(self.kind(), TokenKind::Eof) {
+            let field = self.expect_ident("struct field name")?;
+            if !self.expect_punct(Punct::Colon, ":") {
+                return None;
+            }
+            let saved = self.allow_struct_literal;
+            self.allow_struct_literal = true;
+            let value = self.parse_expr();
+            self.allow_struct_literal = saved;
+            fields.push((field.text, value?));
+            if !self.eat_punct(Punct::Comma) {
+                break;
+            }
+        }
+        let close = self.expect_punct_span(Punct::RBrace, "}")?;
+        Some(Expr::StructPack(
+            name,
+            fields,
+            Span::new(self.source.id, span.start, close.end),
+        ))
+    }
+
+    /// Postfix `.field`, `.N` and `[index]` projections (Stage A / ABI 2).
+    fn parse_postfix(&mut self, mut base: Expr) -> Option<Expr> {
+        let _guard = self.enter_depth(base.span())?;
+        loop {
+            if self.eat_punct(Punct::Dot) {
+                let start = base.span().start;
+                match self.kind().clone() {
+                    TokenKind::Int(index) => {
+                        let token_span = self.bump().span;
+                        base = Expr::TupleGet(
+                            Box::new(base),
+                            u32::try_from(index).unwrap_or(u32::MAX),
+                            Span::new(self.source.id, start, token_span.end),
+                        );
+                    }
+                    TokenKind::Ident(_)
+                    | TokenKind::Keyword(
+                        Keyword::Type
+                        | Keyword::Provenance
+                        | Keyword::AuthorizedBy
+                        | Keyword::RequireRuntimeCheck,
+                    ) => {
+                        let field = self.expect_ident("field name")?;
+                        base = Expr::StructGet(
+                            Box::new(base),
+                            field.text,
+                            Span::new(self.source.id, start, field.span.end),
+                        );
+                    }
+                    _ => {
+                        self.error("expected field name or tuple index after `.`", self.span());
+                        return None;
+                    }
+                }
+            } else if self.eat_punct(Punct::LBracket) {
+                let start = base.span().start;
+                let saved = self.allow_struct_literal;
+                self.allow_struct_literal = true;
+                let index = self.parse_expr();
+                self.allow_struct_literal = saved;
+                let index = index?;
+                let close = self.expect_punct_span(Punct::RBracket, "]")?;
+                base = Expr::ArrayGet(
+                    Box::new(base),
+                    Box::new(index),
+                    Span::new(self.source.id, start, close.end),
+                );
+            } else {
+                break;
+            }
+        }
+        Some(base)
     }
 }

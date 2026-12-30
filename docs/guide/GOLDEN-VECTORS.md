@@ -259,3 +259,43 @@ re-verifies the binary with `lbm-verifier::verify`, executes it with
 `lbm-runtime::Runtime`, and compares every expectation; any mismatch fails
 closed with a non-zero exit code. Adding or editing a `.knot` fixture or
 changing compiler output requires `knot-vectors --write` and a reviewed diff.
+
+## KnotLang 0.2 Stage A golden vectors (`knotlang-0.2.json` / `knot-vectors-0.2/1`)
+
+`tests/vectors/knotlang-0.2.json` is the independent LBM 0.2 Semantic Contract
+(Stage A / ABI 2) corpus, generated and replayed by the same `knot-vectors` tool
+with `--target lbm02-sc`. It does not alter `vectors.json` or `knotlang.json`.
+The 24 vectors cover the structured Stage A program producing `34`, nested
+struct/enum/tuple/array/`Option`/`Result` cases, `case_of` / `payload_of` /
+`array_set`, three runtime trap negatives (`SC-T001`, `SC-T005`, `SC-T006`),
+`K301` ADR-034 rejection under `--target lbm01`, and ten deterministic
+truncated / magic-tampered / ABI-tampered / binding-tampered `LBM02SC` binary
+cases.
+
+Document shape (`schema: "knot-vectors-0.2/1"`, `target_abi: "LBM02SC/2"`,
+`language_version: "0.2.0-stage-a"`, `digest` over compact JSON of `vectors`):
+
+* `input` carries either `encoding: "utf-8"` with `source_sha256` and `source`
+  plus `target` (`lbm02-sc` or `lbm01`), or `encoding: "lbm02sc-binary"` with
+  `binary_sha256`, `binary_hex`, `mutation` and `base_source_sha256`.
+* `expect` records `status` (`SUCCESS`, `TRAPPED`, `FAILED`, `REJECTED`),
+  `source_hash`, `ksir_hash`, `binary_hash`, `module_hash`,
+  `semantic_contract_hash`, `binary_hex`, `harmony`, `diagnostics`, `inputs`,
+  `outputs`, `verification` and `execution` (including `evidence_digest`), or
+  `decode_error` and `verify_failures` for rejected binary vectors.
+
+Commands:
+
+```sh
+cargo run -q -p knot-vectors -- --target lbm02-sc --root . --write
+cargo run -q -p knot-vectors -- --target lbm02-sc --root . --check --replay
+cargo run -q -p knot-vectors -- --target lbm02-sc --root . --output path/to/custom.json --check --replay
+cargo run -q -p knot-vectors -- --target lbm02-sc --root . --json
+```
+
+`--check` compares the committed file byte-for-byte with a fresh generation.
+`--replay` uses only the document: it recompiles sources, independently verifies
+every accepted or tampered binary with `lbm_sc_verifier::verify`, executes
+accepted modules with `lbm_sc_runtime::run` (comparing `outputs` and
+`evidence_digest`), and requires deterministic failures for all rejected
+binaries. `scripts/check.sh` runs this check at the end of the gate.

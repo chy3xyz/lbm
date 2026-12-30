@@ -8,6 +8,8 @@
 # not the 0.2 prototype.
 # capval_codec is an additional non-normative 0.2 prototype target and is
 # deliberately excluded from the 72-hour gate (scripts/fuzz-campaign.sh).
+# lbm_sc_decode and lbm_sc_verify cover the LBM 0.2 Semantic Contract (Stage A
+# / ABI 2) decoder and independent verifier untrusted-input boundaries.
 #
 # Each target runs against a scratch copy of the committed seed corpus
 # (`fuzz/corpus/<target>/seed-*.bin`) so libFuzzer's newly discovered inputs
@@ -29,7 +31,7 @@ fi
 TOOLCHAIN="${LBM_FUZZ_TOOLCHAIN:-nightly}"
 SCRATCH="${LBM_FUZZ_SCRATCH:-target/fuzz-corpus}"
 
-for target in parser verifier runtime capsule registry knot_parse knot_ksir_decode knot_compile_pipeline capval_codec; do
+for target in parser verifier runtime capsule registry knot_parse knot_ksir_decode knot_compile_pipeline capval_codec lbm_sc_decode lbm_sc_verify; do
   corpus="$SCRATCH/$target"
   rm -rf "$corpus"
   mkdir -p "$corpus"

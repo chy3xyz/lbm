@@ -519,6 +519,16 @@ impl SsaBuilder<'_> {
     }
 
     fn lower_expr(&mut self, expr: &KsirExpr) -> Option<ValueId> {
+        // ADR-034: ABI 1 has no structured values; refuse with K301 and never
+        // downgrade to bytes or discard.
+        if crate::sc::is_stage_a_expr(expr) {
+            self.error(
+                DiagnosticCode::K301,
+                crate::sc::STAGE_A_REJECTION,
+                Some(expr.span()),
+            );
+            return None;
+        }
         if !expr.ty().is_lbm_executable() {
             self.error(
                 DiagnosticCode::K801,
@@ -1033,6 +1043,24 @@ impl SsaBuilder<'_> {
                     Immediate::U64(callee_index as u64),
                 );
                 Some(result)
+            }
+            // Explicit ABI 1 rejection branch for ADR-034 Stage A expressions.
+            KsirExpr::StructPack(_, _, _, _)
+            | KsirExpr::StructGet(_, _, _, _)
+            | KsirExpr::EnumMake(_, _, _, _, _)
+            | KsirExpr::EnumCase(_, _, _)
+            | KsirExpr::EnumPayload(_, _, _, _, _)
+            | KsirExpr::TuplePack(_, _, _)
+            | KsirExpr::TupleGet(_, _, _, _)
+            | KsirExpr::ArrayNew(_, _, _)
+            | KsirExpr::ArrayGet(_, _, _, _)
+            | KsirExpr::ArraySet(_, _, _, _, _) => {
+                self.error(
+                    DiagnosticCode::K301,
+                    crate::sc::STAGE_A_REJECTION,
+                    Some(expr.span()),
+                );
+                None
             }
         }
     }

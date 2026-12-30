@@ -1265,7 +1265,7 @@ fn capability_values_draft_is_recorded() {
 
     let proposal = read("docs/decisions/ADR-034-0.2-semantic-contract-proposal.md");
     for needle in [
-        "Status: proposed",
+        "Status: accepted",
         "LBM02SC",
         "ABI 2",
         "D1.",
@@ -1278,14 +1278,14 @@ fn capability_values_draft_is_recorded() {
         "D8.",
         "D9.",
         "D10.",
-        "does not adopt 0.2",
+        "accepted for Stage A",
         "does not merge `capval`",
     ] {
         assert!(proposal.contains(needle), "ADR-034 must cover {needle:?}");
     }
     let draft = read("docs/specification/LBM-0.2-SEMANTIC-CONTRACT-DRAFT.md");
     for needle in [
-        "NOT ADOPTED",
+        "Stage A **accepted**",
         "LBM02SC",
         "SEMANTIC_CONTRACT",
         "STRUCT_PACK",
@@ -1293,11 +1293,30 @@ fn capability_values_draft_is_recorded() {
         "ARRAY_NEW",
         "V1",
         "V9",
-        "Open questions",
+        "Resolved design questions",
+        "SC-T001",
+        "SC-T006",
     ] {
         assert!(
             draft.contains(needle),
             "LBM-0.2-SEMANTIC-CONTRACT-DRAFT.md must cover {needle:?}"
+        );
+    }
+    let root = repo_root();
+    for needle in [
+        "sc/lbm-sc-core/src/lib.rs",
+        "sc/lbm-sc-verifier/src/lib.rs",
+        "sc/lbm-sc-runtime/src/lib.rs",
+        "sc/lbm-sc-cli/src/main.rs",
+        "knotlang/knot-sc-lower/src/lib.rs",
+        "tests/vectors/knotlang-0.2.json",
+        "fuzz/fuzz_targets/lbm_sc_decode.rs",
+        "fuzz/fuzz_targets/lbm_sc_verify.rs",
+        "crates/lbm-compat/src/sc.rs",
+    ] {
+        assert!(
+            root.join(needle).is_file(),
+            "missing Stage A artifact {needle:?}"
         );
     }
     assert!(read("README.md").contains("ADR-034"));
@@ -1564,7 +1583,7 @@ fn production_evidence_tooling_is_recorded() {
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("ADR-031"));
     assert!(roadmap.contains("Production validation evidence tooling (ADR-031)"));
-    assert!(roadmap.contains("611 passing"));
+    assert!(roadmap.contains("773 passing"));
     let gate_doc = read("docs/security/RELEASE-GATE.md");
     for needle in [
         "Optional evidence promotion",
@@ -1702,11 +1721,11 @@ fn trust_hardening_batch_is_recorded() {
 
     let readme = read("README.md");
     assert!(readme.contains("ADR-032"));
-    assert!(readme.contains("611 tests"));
+    assert!(readme.contains("773 tests"));
     let changelog = read("CHANGELOG.md");
     assert!(changelog.contains("0.1.1 trust-hardening batch (ADR-032)"));
     assert!(changelog.contains("431 total"));
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("0.1.1 trust-hardening batch (ADR-032)"));
-    assert!(roadmap.contains("611 passing"));
+    assert!(roadmap.contains("773 passing"));
 }

@@ -185,6 +185,7 @@ dependencies = [
  "knot-diagnostics",
  "knot-harmony",
  "knot-ksir",
+ "knot-lowering",
  "knot-source",
  "lbm-canonical",
  "lbm-capability",
@@ -195,6 +196,9 @@ dependencies = [
  "lbm-ir",
  "lbm-parser",
  "lbm-runtime",
+ "lbm-sc-core",
+ "lbm-sc-runtime",
+ "lbm-sc-verifier",
  "lbm-verifier",
  "serde_json",
 ]
@@ -209,6 +213,7 @@ dependencies = [
  "knot-ksir",
  "knot-lowering",
  "knot-parser",
+ "knot-sc-lower",
  "knot-sema",
  "knot-source",
  "lbm-canonical",
@@ -216,6 +221,8 @@ dependencies = [
  "lbm-encoder",
  "lbm-hash",
  "lbm-parser",
+ "lbm-sc-core",
+ "lbm-sc-verifier",
  "lbm-verifier",
 ]
 
@@ -276,6 +283,7 @@ dependencies = [
  "lbm-hash",
  "lbm-ir",
  "lbm-opcode",
+ "lbm-sc-core",
  "lbm-types",
  "lbm-verifier",
 ]
@@ -312,6 +320,18 @@ version = "0.1.0"
 dependencies = [
  "knot-ast",
  "knot-diagnostics",
+]
+
+[[package]]
+name = "knot-sc-lower"
+version = "0.1.0"
+dependencies = [
+ "knot-diagnostics",
+ "knot-harmony",
+ "knot-ksir",
+ "knot-types",
+ "lbm-sc-core",
+ "lbm-sc-verifier",
 ]
 
 [[package]]
@@ -357,6 +377,7 @@ dependencies = [
  "knot-diagnostics",
  "knot-harmony",
  "knot-ksir",
+ "knot-lowering",
  "lbm-canonical",
  "lbm-capability",
  "lbm-core",
@@ -365,6 +386,9 @@ dependencies = [
  "lbm-ir",
  "lbm-parser",
  "lbm-runtime",
+ "lbm-sc-core",
+ "lbm-sc-runtime",
+ "lbm-sc-verifier",
  "lbm-verifier",
  "serde",
  "serde_json",
@@ -880,6 +904,44 @@ dependencies = [
  "lbm-ir",
  "lbm-verifier",
  "thiserror",
+]
+
+[[package]]
+name = "lbm-sc-cli"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "lbm-sc-core",
+ "lbm-sc-runtime",
+ "lbm-sc-verifier",
+ "serde_json",
+]
+
+[[package]]
+name = "lbm-sc-core"
+version = "0.2.0"
+dependencies = [
+ "hex",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "lbm-sc-runtime"
+version = "0.2.0"
+dependencies = [
+ "hex",
+ "lbm-sc-core",
+ "lbm-sc-verifier",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "lbm-sc-verifier"
+version = "0.2.0"
+dependencies = [
+ "hex",
+ "lbm-sc-core",
+ "sha2 0.10.9",
 ]
 
 [[package]]

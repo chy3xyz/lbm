@@ -86,7 +86,7 @@ pub(super) mod table {
         pub const SOME: u32 = 1;
     }
 
-    /// `KsirExpr` discriminants.
+    /// `KsirExpr` discriminants (existing values frozen; append only).
     pub mod expr {
         pub const INT: u32 = 0;
         pub const BOOL: u32 = 1;
@@ -98,6 +98,20 @@ pub(super) mod table {
         pub const CALL: u32 = 7;
         pub const CAP_CALL: u32 = 8;
         pub const UNARY: u32 = 9;
+        pub const STRUCT_PACK: u32 = 10;
+        pub const STRUCT_GET: u32 = 11;
+        pub const ENUM_MAKE: u32 = 12;
+        pub const ENUM_CASE: u32 = 13;
+        pub const ENUM_PAYLOAD: u32 = 14;
+        pub const TUPLE_PACK: u32 = 15;
+        pub const TUPLE_GET: u32 = 16;
+        pub const ARRAY_NEW: u32 = 17;
+        pub const ARRAY_GET: u32 = 18;
+        pub const ARRAY_SET: u32 = 19;
+        /// Number of discriminants; unknown codes must be rejected fail-closed.
+        // MSRV 1.85.0's dead-code lint does not count uses inside `const _: ()` blocks.
+        #[allow(dead_code)]
+        pub const COUNT: u32 = 20;
     }
 
     /// `KsirBinaryOp` discriminants (existing values frozen; append only).
@@ -367,6 +381,44 @@ const _: () = {
         None => panic!("unary op discriminant has no inverse"),
     }
     assert!(unary_op_code_round_trip(table::unary_op::COUNT).is_none());
+};
+
+// Compile-time proof that every `KsirExpr` discriminant is unique and that
+// the return code of the canonical encoder is strictly below `COUNT`.
+const _: () = {
+    let codes = [
+        table::expr::INT,
+        table::expr::BOOL,
+        table::expr::STR,
+        table::expr::BYTES,
+        table::expr::VAR,
+        table::expr::BINARY,
+        table::expr::HASH,
+        table::expr::CALL,
+        table::expr::CAP_CALL,
+        table::expr::UNARY,
+        table::expr::STRUCT_PACK,
+        table::expr::STRUCT_GET,
+        table::expr::ENUM_MAKE,
+        table::expr::ENUM_CASE,
+        table::expr::ENUM_PAYLOAD,
+        table::expr::TUPLE_PACK,
+        table::expr::TUPLE_GET,
+        table::expr::ARRAY_NEW,
+        table::expr::ARRAY_GET,
+        table::expr::ARRAY_SET,
+    ];
+    assert!(codes.len() as u32 == table::expr::COUNT);
+    let mut i = 0;
+    while i < codes.len() {
+        assert!(codes[i] < table::expr::COUNT);
+        let mut j = i + 1;
+        while j < codes.len() {
+            assert!(codes[j] != codes[i]);
+            j += 1;
+        }
+        i += 1;
+    }
 };
 
 // Compile-time checks that the shared label table matches the domain crates.
@@ -853,6 +905,92 @@ fn write_expr(w: &mut Writer, expr: &KsirExpr) {
             for arg in args {
                 write_expr(w, arg);
             }
+            write_type(w, ty);
+            w.span(*span);
+        }
+        KsirExpr::StructPack(name, fields, ty, span) => {
+            w.u32(table::expr::STRUCT_PACK);
+            w.str(name);
+            w.u64(fields.len() as u64);
+            for (field_name, expr) in fields {
+                w.str(field_name);
+                write_expr(w, expr);
+            }
+            write_type(w, ty);
+            w.span(*span);
+        }
+        KsirExpr::StructGet(expr, field, ty, span) => {
+            w.u32(table::expr::STRUCT_GET);
+            write_expr(w, expr);
+            w.str(field);
+            write_type(w, ty);
+            w.span(*span);
+        }
+        KsirExpr::EnumMake(name, variant, payload, ty, span) => {
+            w.u32(table::expr::ENUM_MAKE);
+            w.str(name);
+            w.str(variant);
+            match payload {
+                Some(expr) => {
+                    w.u32(table::boolean::TRUE);
+                    write_expr(w, expr);
+                }
+                None => w.u32(table::boolean::FALSE),
+            }
+            write_type(w, ty);
+            w.span(*span);
+        }
+        KsirExpr::EnumCase(expr, ty, span) => {
+            w.u32(table::expr::ENUM_CASE);
+            write_expr(w, expr);
+            write_type(w, ty);
+            w.span(*span);
+        }
+        KsirExpr::EnumPayload(expr, name, variant, ty, span) => {
+            w.u32(table::expr::ENUM_PAYLOAD);
+            write_expr(w, expr);
+            w.str(name);
+            w.str(variant);
+            write_type(w, ty);
+            w.span(*span);
+        }
+        KsirExpr::TuplePack(items, ty, span) => {
+            w.u32(table::expr::TUPLE_PACK);
+            w.u64(items.len() as u64);
+            for item in items {
+                write_expr(w, item);
+            }
+            write_type(w, ty);
+            w.span(*span);
+        }
+        KsirExpr::TupleGet(expr, index, ty, span) => {
+            w.u32(table::expr::TUPLE_GET);
+            write_expr(w, expr);
+            w.u32(*index);
+            write_type(w, ty);
+            w.span(*span);
+        }
+        KsirExpr::ArrayNew(items, ty, span) => {
+            w.u32(table::expr::ARRAY_NEW);
+            w.u64(items.len() as u64);
+            for item in items {
+                write_expr(w, item);
+            }
+            write_type(w, ty);
+            w.span(*span);
+        }
+        KsirExpr::ArrayGet(array, index, ty, span) => {
+            w.u32(table::expr::ARRAY_GET);
+            write_expr(w, array);
+            write_expr(w, index);
+            write_type(w, ty);
+            w.span(*span);
+        }
+        KsirExpr::ArraySet(array, index, value, ty, span) => {
+            w.u32(table::expr::ARRAY_SET);
+            write_expr(w, array);
+            write_expr(w, index);
+            write_expr(w, value);
             write_type(w, ty);
             w.span(*span);
         }

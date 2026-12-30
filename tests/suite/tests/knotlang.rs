@@ -121,8 +121,11 @@ fn knotlang_crates_keep_safety_and_doc_gates() {
             }
         }
     }
-    // 16 ARCH-003 §3.1 crates plus `knot-vectors` (golden-vector tooling crate).
-    assert_eq!(count, 17, "ARCH-003 §3.1 crates plus knot-vectors");
+    // 16 ARCH-003 §3.1 crates plus `knot-vectors` and `knot-sc-lower` (ADR-034 Stage A).
+    assert_eq!(
+        count, 18,
+        "ARCH-003 §3.1 crates plus knot-vectors and knot-sc-lower"
+    );
 }
 
 #[test]
@@ -155,7 +158,7 @@ fn dependency_direction_is_strict_and_acyclic() {
             .collect();
         graph.insert(name, deps);
     }
-    assert_eq!(graph.len(), 17);
+    assert_eq!(graph.len(), 18);
     let mut visiting = HashSet::new();
     let mut visited = HashSet::new();
     fn dfs(

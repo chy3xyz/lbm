@@ -1,19 +1,22 @@
-# LBM 0.2 Semantic Contract — draft specification (NOT ADOPTED)
+# LBM 0.2 Semantic Contract — Stage A specification v0.2.0
 
 **Document ID:** LBM-0.2-SEMANTIC-CONTRACT-DRAFT  
-**Version:** 0.2.0-draft  
-**Status:** Draft proposal · **not adopted** · no implementation, no compatibility promise  
+**Version:** 0.2.0 (Stage A accepted)  
+**Status:** Stage A **accepted** by ADR-034 on 2026-12-31 · normatively specifies
+the additive `LBM02SC` / ABI 2 format; production promotion is still blocked  
 **Related:** `docs/decisions/ADR-034-0.2-semantic-contract-proposal.md`,
 `docs/architecture/KNOT-LBM-ARCH-003.md` (§5, §6, §8, §9, §14),
 `docs/specification/KNOTLANG-0.1.md` (§5.1),
 `docs/specification/CAP-VALUES-0.2-DRAFT.md` (independent prototype)  
 **Date:** 2026-12-31
 
-> This document specifies the proposed Stage A of the LBM 0.2 Semantic
-> Contract. It is **not** a normative specification and does **not** change
-> LBM 0.1 (`LBM0`, ABI 1), its verifier, runtime, opcode table, canonical
-> hashes, pinned fixtures or golden vectors. Section 10 lists the open
-> questions that must be resolved before an acceptance vote.
+> This document specifies **Stage A** of the LBM 0.2 Semantic Contract, as
+> accepted by ADR-034 and implemented in `sc/lbm-sc-{core,verifier,runtime,cli}`
+> and `knotlang/knot-sc-lower`. It is **additive** and does **not** change LBM
+> 0.1 (`LBM0`, ABI 1), its verifier, runtime, opcode table, canonical hashes,
+> pinned fixtures or golden vectors. Section 10 records the resolved design
+> questions; Section 11 summarizes the Stage A acceptance evidence and the
+> remaining production gates.
 
 ---
 
@@ -21,13 +24,13 @@
 
 | Field | Value |
 |---|---|
-| Magic | `LBM02SC` (8 bytes, distinct from `LBM0`) |
-| Format version | `0.2.0` |
-| ABI version | `2` |
+| Magic | `LBM02SC\0` (8 bytes: ASCII `LBM02SC` + NUL, distinct from 4-byte `LBM0`) |
+| Format version | `0.2.0` (`[len: u8][utf8]` immediately after magic) |
+| ABI version | `2` (`u16 LE` after format version) |
 | Section framing | `[code: u32 LE][length: u64 LE][payload: length bytes]` |
 | Canonical order | strictly ascending section code; no duplicates; no trailing bytes |
 
-Proposed section codes (illustrative; acceptance may renumber before freeze):
+Accepted section codes:
 
 | Code | Name | Purpose |
 |---|---|---|
@@ -95,16 +98,21 @@ Values are encoded as an alignment-free tagged tree:
 
 No padding bytes, no allocator pointers, no host endianness dependence. The
 canonical value hash is `SHA-256("LBM02SC-VALUE-V0.1" || tagged_bytes)`.
-`module_hash` is `SHA-256("LBM02SC-MODULE-V0.1" || canonical_section_bytes)`;
+`module_hash` is `SHA-256("LBM02SC-MODULE-V0.1" || canonical_section_bytes)`
+where `canonical_section_bytes` concatenates content sections `1..=7` in
+ascending order (excluding the self-referential `EVIDENCE_BINDING` section 8);
 `semantic_contract_hash` is `SHA-256("LBM02SC-CONTRACT-V0.1" ||
 canonical_contract_bytes)`; all encode/decode paths must fail closed on
 trailing bytes, length overflow, unknown tag or depth > 32.
 
-## 4. Proposed opcode additions (not implemented)
+## 4. Stage A opcode additions
 
-All proposed instructions are deterministic, budget-metered and verified
-against the static type table before execution. No implicit casts are
-permitted; mismatched tags or types fail verification, not execution.
+All instructions are deterministic, budget-metered and verified against the
+static type table before execution (V3). No implicit casts are permitted;
+mismatched tags or types fail verification, not execution. Instructions use a
+stack-typed SSA-free basic-block form: `Jump { target }` and
+`BranchIf { target }` address block indices, and every block declares its
+exact `input_types` so join stacks must be identical.
 
 | Proposed opcode | Operands | Stack effect | Failure mode |
 |---|---|---|---|
@@ -119,8 +127,12 @@ permitted; mismatched tags or types fail verification, not execution.
 
 `Option` / `Result` operations lower to `ENUM_*` instructions. Branch joins
 carry statically identical types; there is no type-width subtyping and no
-union of unrelated structured types. All new trap codes must be added to the
-0.2 diagnostic catalog with stable numbers and documented recovery semantics.
+union of unrelated structured types. Structured values are freely duplicable
+(§10 Q1); `ARRAY_SET` returns a new array value (functional update, no
+in-place mutation). Stable Stage A trap codes: `SC-T001` out-of-bounds,
+`SC-T002` depth overflow, `SC-T003` budget exhaustion, `SC-T004` type/shape
+mismatch, `SC-T005` invalid enum case, `SC-T006` division by zero. Traps halt
+execution with `TRAPPED(SC-Txxx)` evidence and no partial outputs.
 
 ## 5. Semantic Contract section
 
@@ -218,18 +230,48 @@ Independent 0.2 Verifier → Interpreter → Evidence`
   explicit, verification before execution, evidence before trust; no
   `unsafe`, no implicit coercion, no host-dependent arithmetic.
 
-## 10. Open questions (must be resolved before acceptance)
+## 10. Resolved design questions (ADR-034 acceptance)
 
-1. Should `STRUCT_GET` / `ENUM_PAYLOAD` consume a capability-like affine
-   value, or may structured values be duplicated freely? (Free duplication
-   keeps Stage A simple; affine values would overlap with ADR-030/033.)
-2. What is the exact trap code taxonomy for out-of-bounds array access,
-   depth overflow and budget exhaustion, and how does it map to `DiagCode`?
-3. Should `EVIDENCE_BINDING` sign the semantic contract with an Ed25519 key
-   (ADR-012 trust store) or rely solely on `module_hash` pinning?
-4. Are `Reference` and `Vector` needed for Stage A three-source properties,
-   or can they remain deferred until a real program demands them?
-5. What is the minimum 72-hour fuzz campaign and external-review scope for
-   the new `LBM02SC` verifier and structured-value interpreter?
-6. How should KSIR versioning (ARCH-003 §14.2) record the addition of
-   structured value nodes without invalidating existing 0.1 KSIR hashes?
+1. **Duplication vs. affine values (Q1): free duplication.** `STRUCT_GET` /
+   `ENUM_PAYLOAD` / `ARRAY_GET` do not consume their operand; `ARRAY_SET`
+   returns a new array value. Affine ownership and `cap<E>` capability values
+   remain in the independent `lbm-capval` prototype (ADR-034 D5), avoiding
+   overlap with ADR-030/033.
+2. **Trap code taxonomy (Q2): `SC-T001`–`SC-T006`.** Out-of-bounds, depth
+   overflow, budget exhaustion, type/shape mismatch, invalid enum case and
+   division by zero are stable runtime trap codes distinct from 0.1 `DiagCode`
+   values; they appear in execution evidence as `TRAPPED(SC-Txxx)` and never
+   fabricate outputs. Static type/shape mismatches are rejected by V3/V4
+   before execution.
+3. **Contract signing (Q3): deterministic hash pinning for Stage A.**
+   `EVIDENCE_BINDING` pins `ksir_hash`, `semantic_contract_hash` and
+   `module_hash`; Ed25519 signing via the ADR-012 trust store is deferred to a
+   later proposal so Stage A does not introduce key management into the TCB.
+4. **`Reference` / `Vector` (Q4): deferred.** Stage A three-source properties
+   use `struct`, `enum`, tuple, fixed array and `Option`/`Result`; dynamic
+   `Vector` and `Reference` require a separate ownership/borrow decision.
+5. **Fuzz / review scope (Q5): production gate unchanged.** Stage A adds
+   `lbm_sc_decode` and `lbm_sc_verify` cargo-fuzz targets with committed
+   seeds and 0.2 golden vectors. External security review (ADR-020) and a
+   72-hour fuzz campaign (ADR-023) covering the new verifier and
+   structured-value interpreter remain required before production promotion.
+6. **KSIR versioning (Q6): append-only discriminants.** The ten Stage A
+   `KsirExpr` variants use discriminants `10..19` with compile-time uniqueness
+   assertions; `KSIR_STAGE_A_VERSION = 2` records the extension while
+   `KSIR_VERSION`, the 0.1 hash domain and all 0.1 canonical bytes remain
+   frozen and unchanged.
+
+## 11. Stage A acceptance evidence and remaining gates
+
+* Crates: `sc/lbm-sc-core`, `sc/lbm-sc-verifier`, `sc/lbm-sc-runtime`,
+  `sc/lbm-sc-cli`, `knotlang/knot-sc-lower` — all `#![forbid(unsafe_code)]`
+  and `#![deny(missing_docs)]`.
+* Compiler/CLI: `knot --target lbm02-sc` (`opt-in`; default remains `LBM0` /
+  ABI 1); `lbm-sc-cli verify|inspect|run` enforces cross-ABI rejection.
+* Vectors/fuzz: `tests/vectors/knotlang-0.2.json` (schema
+  `knot-vectors-0.2/1`) with independent verifier + interpreter replay;
+  `lbm_sc_decode` and `lbm_sc_verify` cargo-fuzz targets;
+  `lbm-compat` section/magic classification without mutating 0.1 files.
+* Production status: **`pilot ready` / `production blocked`** unchanged. 0.1
+  remains the sole production ABI until external security review, 72-hour
+  fuzz campaign and release-gate promotion complete.

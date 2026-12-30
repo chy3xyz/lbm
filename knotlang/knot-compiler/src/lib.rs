@@ -22,12 +22,15 @@ use knot_harmony::HarmonyResult;
 use knot_ksir::{KsirModule, ksir_hash};
 use knot_lowering::{LoweringContext, LoweringMetadata, TargetVersion, lower_ksir};
 use knot_parser::parse;
+use knot_sc_lower::{ScLoweringContext, lower_stage_a};
 use knot_sema::{SemaConfig, analyze, analyze_with_imports};
 use knot_source::{SourceFile, SourceId};
 use lbm_canonical::CanonicalModule;
 use lbm_core::Hash256;
 use lbm_encoder::{encode_canonical, encode_to_canonical};
 use lbm_hash::{module_hash, sha256};
+use lbm_sc_core::{ScHash, ScModule};
+use lbm_sc_verifier::{VerificationReport as ScVerificationReport, VerifyPolicy as ScVerifyPolicy};
 use lbm_verifier::{VerificationReport, VerifiedModule, VerifyPolicy, verify};
 pub use module::{
     LoadedModules, MAX_DEPTH, MAX_MODULE_PATHS, MAX_MODULES, MAX_TOTAL_SOURCE_BYTES, ModuleLimits,
@@ -111,6 +114,8 @@ pub struct EvidenceMetadata {
     pub lowering: Option<LoweringMetadata>,
     /// Independent LBM verification report.
     pub verification: Option<VerificationReport>,
+    /// Independent LBM 0.2 verification report (Stage A only).
+    pub sc_verification: Option<ScVerificationReport>,
 }
 
 /// Successful compilation artifact (§10.1).
@@ -136,6 +141,14 @@ pub struct CompilationArtifact {
     pub evidence_metadata: EvidenceMetadata,
     /// Explicit success/failure status.
     pub status: CompilationStatus,
+    /// LBM 0.2 Semantic Contract module (Stage A only).
+    pub sc_module: Option<ScModule>,
+    /// Canonical hash of the Stage A semantic contract.
+    pub semantic_contract_hash: Option<ScHash>,
+    /// Canonical LBM 0.2 binary bytes (Stage A only; identical to `binary`).
+    pub sc_binary: Option<Vec<u8>>,
+    /// Independent LBM 0.2 verifier report (Stage A only).
+    pub sc_verification: Option<ScVerificationReport>,
 }
 
 impl CompilationArtifact {
@@ -175,8 +188,59 @@ impl CompilationArtifact {
                 harmony: Some(harmony),
                 lowering: Some(lowering),
                 verification: Some(report),
+                sc_verification: None,
             },
             status: CompilationStatus::Success,
+            sc_module: None,
+            semantic_contract_hash: None,
+            sc_binary: None,
+            sc_verification: None,
+        })
+    }
+
+    /// Private Stage A constructor enforcing the same verifier-issued
+    /// invariant against the LBM 0.2 `VerificationReport`.
+    #[allow(clippy::too_many_arguments)]
+    fn verified_stage_a(
+        binary: Vec<u8>,
+        source_hash: Hash256,
+        ksir_hash: Hash256,
+        diagnostics: Vec<Diagnostic>,
+        ksir: KsirModule,
+        harmony: HarmonyResult,
+        module: ScModule,
+        semantic_contract_hash: ScHash,
+        report: ScVerificationReport,
+    ) -> Result<Self, CompilationError> {
+        if has_errors(&diagnostics) {
+            return Err(CompilationError::Diagnostics(diagnostics));
+        }
+        if !report.accepted || report.module_hash != module.evidence_binding.module_hash {
+            return Err(CompilationError::Verification(vec![Diagnostic::error(
+                DiagnosticCode::K1001,
+                "independent LBM 0.2 verifier did not accept the generated binary",
+                None,
+            )]));
+        }
+        let binary_hash = Hash256(report.module_hash);
+        Ok(Self {
+            binary: binary.clone(),
+            source_hash,
+            ksir_hash,
+            binary_hash,
+            diagnostics,
+            ksir: Some(ksir),
+            evidence_metadata: EvidenceMetadata {
+                harmony: Some(harmony),
+                lowering: None,
+                verification: None,
+                sc_verification: Some(report.clone()),
+            },
+            status: CompilationStatus::Success,
+            sc_module: Some(module),
+            semantic_contract_hash: Some(semantic_contract_hash),
+            sc_binary: Some(binary),
+            sc_verification: Some(report),
         })
     }
 
@@ -184,18 +248,27 @@ impl CompilationArtifact {
     /// no error diagnostics (ARCH-003 §10.2, §11.3).
     pub fn is_trusted(&self) -> bool {
         self.status == CompilationStatus::Success
-            && self.evidence_metadata.verification.is_some()
+            && (self.evidence_metadata.verification.is_some()
+                || self.evidence_metadata.sc_verification.is_some())
             && !has_errors(&self.diagnostics)
     }
 
     /// Canonical module representation of the produced binary.
+    ///
+    /// Returns `None` for Stage A (`LBM02SC`) artifacts: no LBM 0.1 canonical
+    /// representation is fabricated for ABI 2 binaries.
     pub fn canonical(&self) -> Option<CanonicalModule> {
-        if !self.is_trusted() {
+        if !self.is_trusted() || self.sc_module.is_some() {
             return None;
         }
         let parsed =
             lbm_parser::parse_module(&self.binary, &lbm_parser::ParserConfig::default()).ok()?;
         lbm_canonical::from_parsed(&parsed, lbm_canonical::CodecLimits::default()).ok()
+    }
+
+    /// Borrow the LBM 0.2 Semantic Contract module (Stage A only).
+    pub fn sc_module(&self) -> Option<&ScModule> {
+        self.sc_module.as_ref()
     }
 }
 
@@ -414,6 +487,10 @@ fn compile_ast(
         return Err(CompilationError::Diagnostics(diagnostics));
     }
 
+    if config.target == TargetVersion::Lbm02Sc {
+        return compile_ast_stage_a(source_hash, config, diagnostics, ksir, harmony);
+    }
+
     // §9.3 / §10.1: the host policy used for independent verification must
     // also be the policy lowering checks capabilities against. Resource
     // ceilings stay at their defaults so the independent verifier remains the
@@ -469,6 +546,66 @@ fn compile_ast(
     )
 }
 
+/// Derive the Stage A `VerifyPolicy` from the host configuration without
+/// weakening any deny-by-default restriction.
+pub fn sc_policy_from(policy: &VerifyPolicy) -> ScVerifyPolicy {
+    ScVerifyPolicy {
+        allowed_capabilities: policy
+            .allowed_capabilities
+            .iter()
+            .map(|grant| grant.operation.clone())
+            .collect(),
+        allowed_effects: policy.allowed_effects.bits(),
+        max_fuel: policy.max_fuel,
+        max_memory: policy.max_memory,
+    }
+}
+
+fn compile_ast_stage_a(
+    source_hash: Hash256,
+    config: &CompilerConfig,
+    diagnostics: Vec<Diagnostic>,
+    ksir: KsirModule,
+    harmony: HarmonyResult,
+) -> Result<CompilationArtifact, CompilationError> {
+    let sc_policy = sc_policy_from(&config.policy);
+    let context = ScLoweringContext {
+        source_hash: source_hash.0,
+        policy: sc_policy.clone(),
+    };
+    let lowered =
+        lower_stage_a(&ksir, &harmony, &context).map_err(CompilationError::Diagnostics)?;
+    // `lower_stage_a` already runs `lbm_sc_verifier::verify` as its final gate;
+    // re-run byte-level verification against the compiler's own policy so the
+    // artifact binds a fresh verifier report.
+    let verified = lbm_sc_verifier::verify(&lowered.binary, &sc_policy).map_err(|failures| {
+        CompilationError::Verification(
+            failures
+                .into_iter()
+                .map(|failure| {
+                    Diagnostic::error(
+                        DiagnosticCode::K1001,
+                        format!("LBM 0.2 verifier rejected the generated binary: {failure}"),
+                        None,
+                    )
+                })
+                .collect(),
+        )
+    })?;
+    let ksir_hash = Hash256(ksir_hash(&ksir));
+    CompilationArtifact::verified_stage_a(
+        lowered.binary,
+        source_hash,
+        ksir_hash,
+        diagnostics,
+        ksir,
+        harmony,
+        lowered.module,
+        lowered.semantic_contract_hash,
+        verified.report().clone(),
+    )
+}
+
 /// K001 boundary diagnostic for sources exceeding `MAX_SOURCE_BYTES` (§11.2).
 pub(crate) fn source_too_large(len: usize) -> Diagnostic {
     Diagnostic::error(
@@ -494,4 +631,101 @@ fn hex(hash: &Hash256) -> String {
         text.push(HEX[(byte & 0x0f) as usize] as char);
     }
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const STAGE_A_SOURCE: &str = r#"module "knot.stage_a.compiler";
+effect PURE;
+budget fuel 100000 memory 65536 timeout 1000 input 4096 output 4096 capcalls 0;
+
+material Counter { property value: u64; state Ready; effect PURE; }
+symbol CountView { representation Scalar; source Counter; }
+meaning Compute { intent "compute deterministic result"; scope Counter; priority 1; authority Declared; evidence PURE; condition "pure state"; }
+harmony material_symbol Counter -> CountView { mapping "scalar projection"; }
+harmony symbol_meaning CountView -> Compute { condition "declared intent"; }
+harmony material_meaning Counter -> Compute { condition "pure state"; }
+
+type Point { property x: u64; property y: u64; }
+type Shape { Circle(u64); Rect; }
+
+fn main() -> u64 {
+    let p: Point = Point { x: 3, y: 4 };
+    let s: Shape = Shape::Circle(7);
+    let a: [u64; 2] = [10, 20];
+    let t: (u64, bool) = (1, true);
+    let o: Option<u64> = Option::Some(0);
+    let r: Result<u64, unit> = Result::Ok(0);
+    let v: u64 = p.x + p.y + a[1] + payload_of(s, Shape::Circle) + payload_of(o, Option::Some) + payload_of(r, Result::Ok);
+    return v;
+}
+"#;
+
+    fn stage_a_config() -> CompilerConfig {
+        CompilerConfig {
+            target: TargetVersion::Lbm02Sc,
+            ..CompilerConfig::default()
+        }
+    }
+
+    #[test]
+    fn stage_a_artifact_binds_verifier_report_and_omits_canonical() {
+        let artifact = compile(STAGE_A_SOURCE, &stage_a_config()).expect("stage A compile");
+        assert_eq!(artifact.status, CompilationStatus::Success);
+        assert!(artifact.is_trusted());
+        assert!(artifact.binary.starts_with(lbm_sc_core::MAGIC));
+        assert_eq!(artifact.sc_binary.as_ref(), Some(&artifact.binary));
+        assert!(artifact.canonical().is_none());
+        let module = artifact.sc_module().expect("Stage A module");
+        assert_eq!(module.functions[0].name, "main");
+        let report = artifact
+            .evidence_metadata
+            .sc_verification
+            .as_ref()
+            .expect("SC verification report");
+        assert!(report.accepted);
+        assert_eq!(artifact.binary_hash, Hash256(report.module_hash));
+        assert_eq!(artifact.binary_hash.0, module.evidence_binding.module_hash);
+        assert_eq!(
+            artifact.semantic_contract_hash,
+            Some(report.semantic_contract_hash)
+        );
+        assert_eq!(
+            artifact.semantic_contract_hash,
+            Some(module.evidence_binding.semantic_contract_hash)
+        );
+        assert_eq!(artifact.evidence_metadata.verification, None);
+    }
+
+    #[test]
+    fn analyze_source_honors_target_abi() {
+        let (ksir, harmony, diagnostics) = analyze_source(STAGE_A_SOURCE, &stage_a_config());
+        assert!(
+            diagnostics.iter().all(|d| !d.is_error()),
+            "unexpected diagnostics: {diagnostics:?}"
+        );
+        assert_eq!(ksir.as_ref().expect("ksir").header.target_abi, 2);
+        assert!(harmony.as_ref().expect("harmony").passed);
+
+        let (ksir_01, _, diagnostics_01) =
+            analyze_source(STAGE_A_SOURCE, &CompilerConfig::default());
+        assert_eq!(ksir_01.as_ref().expect("ksir").header.target_abi, 1);
+        assert!(
+            diagnostics_01
+                .iter()
+                .any(|d| d.code == DiagnosticCode::K301)
+        );
+    }
+
+    #[test]
+    fn stage_a_policy_conversion_preserves_deny_by_default() {
+        let policy = VerifyPolicy::default();
+        let sc = sc_policy_from(&policy);
+        assert_eq!(sc.allowed_effects, 0);
+        assert!(sc.allowed_capabilities.is_empty());
+        assert_eq!(sc.max_fuel, policy.max_fuel);
+        assert_eq!(sc.max_memory, policy.max_memory);
+    }
 }

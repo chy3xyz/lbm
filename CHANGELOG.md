@@ -10,6 +10,24 @@ with every entry.
 
 ### Added
 
+- **LBM 0.2 Semantic Contract Stage A (ADR-034 accepted).** Additive
+  `LBM02SC\0` / ABI 2 format for value-level `struct`/`enum`/tuple/fixed-array/
+  `Option`/`Result` types with canonical tagged encoding, depth ≤ 32, bounded
+  array length ≤ 4096, stable `SC-T001`–`SC-T006` traps and an explicit
+  KSIR-hash-pinned three-source `SEMANTIC_CONTRACT` section. New crates
+  `sc/lbm-sc-{core,verifier,runtime,cli}` and `knotlang/knot-sc-lower`;
+  `knot --target lbm02-sc` and `lbm-sc-cli` enable opt-in compilation,
+  verification and execution while cross-ABI binaries are rejected with
+  `unsupported-format`. KSIR Stage A expression variants append discriminants
+  `10..19` without changing any 0.1 canonical bytes or hashes; `lbm-compat`
+  gains 0.2 section/magic classification; `tests/vectors/knotlang-0.2.json`
+  (`knot-vectors-0.2/1`, 24 vectors) and `lbm_sc_decode` / `lbm_sc_verify`
+  cargo-fuzz targets with committed seeds are wired into the gates (11 fuzz
+  targets total). ADR-034 §10 design questions resolved; 0.1 frozen protocol,
+  TCB, pinned hashes, golden vectors and `pilot ready / production blocked`
+  gate remain unchanged.
+  (Supersedes the earlier proposal entry below.)
+
 - **0.2 Semantic Contract proposal (ADR-034).** New proposed ADR and
   `docs/specification/LBM-0.2-SEMANTIC-CONTRACT-DRAFT.md` (marked
   **NOT ADOPTED**) define an additive `LBM02SC` / ABI 2 format revision for

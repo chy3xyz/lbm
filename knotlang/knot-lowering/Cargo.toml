@@ -17,6 +17,7 @@ lbm-ir.workspace = true
 lbm-opcode.workspace = true
 lbm-hash.workspace = true
 lbm-capability.workspace = true
+lbm-sc-core.workspace = true
 
 [dev-dependencies]
 knot-material.workspace = true

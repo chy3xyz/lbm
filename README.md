@@ -4,7 +4,7 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Rust 1.85+](https://img.shields.io/badge/rustc-1.85%2B-orange.svg)](https://www.rust-lang.org/)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
-[![Tests](https://img.shields.io/badge/tests-611%20passing-success)](#testing)
+[![Tests](https://img.shields.io/badge/tests-773%20passing-success)](#testing)
 
 ![LBM 30-second demo: build, verify, run and prove an arithmetic module](docs/assets/demo.gif)
 
@@ -47,11 +47,15 @@ ship AI-produced programs inside a real trust boundary.
   and branch result joins with `yield`, a component linker
   (imports/exports, transitive verification, shared lineage-root quotas) and
   static derivation with fail-closed runtime fallback; non-normative, 0.1
-  unchanged (ADR-030, ADR-033). A separate **LBM 0.2 Semantic Contract
-  proposal** (ADR-034, `docs/specification/LBM-0.2-SEMANTIC-CONTRACT-DRAFT.md`)
-  defines the future additive `LBM02SC` / ABI 2 path for value-level structured
-  types and hash-pinned three-source contracts; it is not adopted and 0.1
-  remains the only production ABI.
+  unchanged (ADR-030, ADR-033).   A separate **LBM 0.2 Semantic Contract
+  Stage A** (ADR-034 accepted, `docs/specification/LBM-0.2-SEMANTIC-CONTRACT-DRAFT.md`)
+  adds the additive `LBM02SC\0` / ABI 2 path for value-level `struct` /
+  `enum` / tuple / fixed-array / `Option` / `Result` types and an explicit,
+  KSIR-hash-pinned three-source Semantic Contract section (`knot --target
+  lbm02-sc`, `lbm-sc-cli`, `knotlang/knot-sc-lower`, `sc/lbm-sc-*`). Stage B
+  (additional integer widths, deterministic floats, executable `string`) and
+  first-class `cap<E>` capability values remain deferred; 0.1 remains the sole
+  production ABI until external review and 72-hour fuzz promotion complete.
 * 🧠 **KnotLang + KSIR (ARCH-003)** — an independent frontend (lexer, parser,
   AST, spans, stable `K001`–`K1001` diagnostics), a typed three-source
   semantic IR (`MaterialNode` / `SymbolNode` / `MeaningNode` /
@@ -93,7 +97,7 @@ ship AI-produced programs inside a real trust boundary.
   for a tagged release; the release gate promotes a check only from valid
   evidence at threshold, and an external-review package plus pilot rollout
   playbook are ready (ADR-031).
-* 🧪 **Batteries included** — 611 tests, nine cargo-fuzz targets, CI on
+* 🧪 **Batteries included** — 773 tests, eleven cargo-fuzz targets, CI on
   Linux/macOS/Windows × stable/1.85, audit/deny/SBOM gates.
 * ⚡ **Cheap to verify** — parse, verify and execute a module in single-digit
   µs; see the [honest performance vs productivity comparison](docs/guide/performance-productivity.md).
@@ -221,6 +225,11 @@ cargo run -q -p knot-cli -- build tests/fixtures/knot/hello.knot --out /tmp/hell
 cargo run -q -p knot-cli -- verify /tmp/hello.lbm --json
 cargo run -q -p knot-cli -- run /tmp/hello.lbm --json       # output[0] : u64(2097152)
 cargo run -q -p knot-vectors -- --root . --check --replay   # KnotLang golden vectors
+cargo run -q -p knot-vectors -- --target lbm02-sc --root . --check --replay  # Stage A vectors
+
+# ADR-034 Stage A: additive LBM02SC / ABI 2 (opt-in, 0.1 unchanged)
+cargo run -q -p knot-cli -- check --target lbm02-sc tests/fixtures/knot/hello.knot --json
+cargo run -q -p lbm-sc-cli -- verify /tmp/demo.lbm02sc
 ```
 
 See [docs/guide/KNOTLANG.md](docs/guide/KNOTLANG.md) for the full language and
@@ -376,8 +385,13 @@ KnotLang crates (`knotlang/`, ARCH-003; one-way dependency on `lbm-*`, never the
 | `knot-sema` | AST → KSIR construction, function/expression type checking, Harmony Sema dispatch |
 | `knot-lowering` | fail-closed KSIR → BSIR lowering, SSA construction, semantic mapping metadata |
 | `knot-compiler` | `compile()` / `compile_file()` pipeline: parse → analyze → lower → encode → verify |
-| `knot-cli` | `knot` binary: `--version`, `check`, `build`, `explain`, `inspect`, `verify` (LBM0 only), `run`, with `--module-path` for multi-file module graphs and uniform JSON error envelope (`ok:false` ⇒ exit 1) |
-| `knot-vectors` | `knot-vectors/1` golden conformance vectors (`tests/vectors/knotlang.json`) with `--write`, `--check`, `--replay` and independent LBM verification/execution |
+| `knot-cli` | `knot` binary: `--version`, `check`, `build`, `explain`, `inspect`, `verify`, `run`, with `--module-path` for multi-file module graphs, `--target lbm01\|lbm02-sc` for ABI selection and uniform JSON error envelope (`ok:false` ⇒ exit 1) |
+| `knot-vectors` | `knot-vectors/1` (`tests/vectors/knotlang.json`) and `knot-vectors-0.2/1` (`tests/vectors/knotlang-0.2.json`) golden conformance vectors with `--write`, `--check`, `--replay` and independent 0.1/0.2 verification and execution |
+| `knot-sc-lower` | ADR-034 Stage A lowering: KSIR + Harmony → `LBM02SC` / ABI 2 binary with a hash-pinned three-source Semantic Contract |
+| `sc/lbm-sc-core` | `LBM02SC\0` / ABI 2 types, canonical tagged value encoding, section codec and fail-closed decoding |
+| `sc/lbm-sc-verifier` | fail-closed V1–V9 verifier issuing the `VerifiedModule` token for 0.2 |
+| `sc/lbm-sc-runtime` | deterministic fuel-only interpreter for structured values, `SC-T001`–`SC-T006` traps and `abi_version: 2` execution evidence |
+| `sc/lbm-sc-cli` | `lbm-sc-cli verify\|inspect\|run` for `LBM02SC` binaries; rejects `LBM0` |
 
 Dependency rules: `lbm-ir` never depends on the binary crates; the verifier
 never depends on the generator; the interpreter never depends on the runtime;
@@ -676,7 +690,7 @@ dependency to `lbm-verifier`, `lbm-ir` or `lbm-interpreter`.
 | `docs/decisions/ADR-029-capability-delegation.md` | P2-4 additive host-side signed, attenuating delegation chains |
 | `docs/decisions/ADR-030-capability-values-draft.md` | proposed 0.2 draft prototype for capability values and hash-pinned components (non-normative, 0.1 unchanged) |
 | `docs/decisions/ADR-033-0.2-semantic-baseline.md` | proposed semantic decisions for 0.2 draft §10 (control flow, derivation, quota, cross-module and migration baseline) |
-| `docs/decisions/ADR-034-0.2-semantic-contract-proposal.md` | proposed additive `LBM02SC` / ABI 2 Semantic Contract revision: staged structured values, hash-pinned three-source contract, capability-values separation and promotion gates (`docs/specification/LBM-0.2-SEMANTIC-CONTRACT-DRAFT.md`) |
+| `docs/decisions/ADR-034-0.2-semantic-contract-proposal.md` | accepted Stage A additive `LBM02SC\0` / ABI 2 Semantic Contract revision: structured values, hash-pinned three-source contract, capability-values separation and promotion gates (`docs/specification/LBM-0.2-SEMANTIC-CONTRACT-DRAFT.md`) |
 | `docs/decisions/ADR-031-production-evidence-tooling.md` | production-validation evidence tooling: shadow gateway, soak harness, live release-trust capture, gate promotion rules and review/pilot documents |
 | `docs/operations/KEY-MANAGEMENT.md` | trust-store rotation/overlap, revocation and host signing key procedure |
 
@@ -726,7 +740,7 @@ pure-Rust structural checks.
 
 ## Testing
 
-`cargo test --workspace` runs 611 tests: crate unit/integration tests (including
+`cargo test --workspace` runs 773 tests: crate unit/integration tests (including
 15 MCP protocol/round-trip tests, 4 KnotLang parser corpus tests, 18 Harmony H1–H7 tests, 11 KnotLang sema tests, KSIR codec
 round-trip/untrusted-input tests, Harmony Sema H1–H7 tests, KSIR→BSIR lowering
 rejection/determinism tests and `knot-cli` end-to-end tests) plus
