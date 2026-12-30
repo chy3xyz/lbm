@@ -10,6 +10,14 @@ with every entry.
 
 ### Added
 
+- **KnotLang Wave 5: full operator set on frozen LBM 0.1.** Lexer, parser,
+  AST, type checker, KSIR canonicalization/decoding, sema and lowering now
+  support `%`, `!=`, `<=`, `>=`, `&&`, `||` and unary `!` with documented
+  precedence. All new operators are synthesized from existing frozen LBM 0.1
+  instructions (short-circuit `&&`/`||` via `COND_BRANCH` with bool join
+  arguments; `%` preserves `DIV_U64` divide-by-zero traps). Unknown KSIR
+  operator discriminants remain fail-closed.
+
 - **KnotLang Wave 3–4: semantic wiring, capability authorization chain and
   untrusted-input hardening.** Frontend `import`/`type`/`provenance`/`authority`
   declarations now reach KSIR, Harmony Sema checks three-source type

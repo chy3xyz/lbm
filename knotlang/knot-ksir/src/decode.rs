@@ -21,11 +21,13 @@ use knot_types::{
 
 use crate::{
     BudgetSpec, CapabilitySpec, ConstraintId, HarmonyConstraint, HarmonyRelation,
-    HarmonyRelationKind, KsirBinaryOp, KsirExpr, KsirFunction, KsirHeader, KsirModule, KsirParam,
-    KsirStmt, MappingDefinition, RelationId,
+    HarmonyRelationKind, KsirExpr, KsirFunction, KsirHeader, KsirModule, KsirParam, KsirStmt,
+    MappingDefinition, RelationId,
 };
 
-use crate::canonical::{KSIR_HASH_DOMAIN, representation_from_label, table};
+use crate::canonical::{
+    KSIR_HASH_DOMAIN, binary_op_from_code, representation_from_label, table, unary_op_from_code,
+};
 
 /// Maximum accepted canonical KSIR byte length.
 const MAX_INPUT_BYTES: usize = 4 * 1024 * 1024;
@@ -561,16 +563,19 @@ fn read_expr(reader: &mut Reader<'_>, depth: usize) -> Result<KsirExpr, KsirDeco
             KsirExpr::Bytes(reader.bytes()?, read_type(reader, 0)?, reader.span()?)
         }
         table::expr::VAR => KsirExpr::Var(reader.str()?, read_type(reader, 0)?, reader.span()?),
+        table::expr::UNARY => {
+            let code = reader.u32()?;
+            let op = unary_op_from_code(code)
+                .ok_or_else(|| reader.fail(format!("unknown unary op {code}")))?;
+            let expr = Box::new(read_expr(reader, next)?);
+            let ty = read_type(reader, 0)?;
+            let span = reader.span()?;
+            KsirExpr::Unary { op, expr, ty, span }
+        }
         table::expr::BINARY => {
-            let op = match reader.u32()? {
-                table::binary_op::ADD => KsirBinaryOp::Add,
-                table::binary_op::SUB => KsirBinaryOp::Sub,
-                table::binary_op::MUL => KsirBinaryOp::Mul,
-                table::binary_op::DIV => KsirBinaryOp::Div,
-                table::binary_op::EQ => KsirBinaryOp::Eq,
-                table::binary_op::LT => KsirBinaryOp::Lt,
-                other => return Err(reader.fail(format!("unknown binary op {other}"))),
-            };
+            let code = reader.u32()?;
+            let op = binary_op_from_code(code)
+                .ok_or_else(|| reader.fail(format!("unknown binary op {code}")))?;
             let lhs = Box::new(read_expr(reader, next)?);
             let rhs = Box::new(read_expr(reader, next)?);
             let ty = read_type(reader, 0)?;

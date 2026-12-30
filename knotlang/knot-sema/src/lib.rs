@@ -803,7 +803,20 @@ pub(crate) fn binary_op(op: BinOp) -> (BinaryOp, knot_ksir::KsirBinaryOp) {
         BinOp::Sub => (BinaryOp::Sub, knot_ksir::KsirBinaryOp::Sub),
         BinOp::Mul => (BinaryOp::Mul, knot_ksir::KsirBinaryOp::Mul),
         BinOp::Div => (BinaryOp::Div, knot_ksir::KsirBinaryOp::Div),
+        BinOp::Rem => (BinaryOp::Rem, knot_ksir::KsirBinaryOp::Rem),
         BinOp::Eq => (BinaryOp::Eq, knot_ksir::KsirBinaryOp::Eq),
+        BinOp::Ne => (BinaryOp::Ne, knot_ksir::KsirBinaryOp::Ne),
         BinOp::Lt => (BinaryOp::Lt, knot_ksir::KsirBinaryOp::Lt),
+        BinOp::Le => (BinaryOp::Le, knot_ksir::KsirBinaryOp::Le),
+        BinOp::Ge => (BinaryOp::Ge, knot_ksir::KsirBinaryOp::Ge),
+        BinOp::And => (BinaryOp::And, knot_ksir::KsirBinaryOp::And),
+        BinOp::Or => (BinaryOp::Or, knot_ksir::KsirBinaryOp::Or),
+    }
+}
+
+/// Convert an AST unary operator to the type-checker operator.
+pub(crate) fn unary_op(op: knot_ast::UnaryOp) -> (knot_types::UnaryOp, knot_ksir::KsirUnaryOp) {
+    match op {
+        knot_ast::UnaryOp::Not => (knot_types::UnaryOp::Not, knot_ksir::KsirUnaryOp::Not),
     }
 }

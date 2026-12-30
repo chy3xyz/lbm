@@ -5,9 +5,9 @@ use std::collections::HashMap;
 use knot_ast::{Expr, Stmt};
 use knot_diagnostics::{Diagnostic, DiagnosticCode, Span};
 use knot_ksir::{CapabilitySpec, KsirBinaryOp, KsirExpr, KsirParam, KsirStmt};
-use knot_types::{PrimitiveType, Type, check_binary, types_compatible};
+use knot_types::{PrimitiveType, Type, check_binary, check_unary, types_compatible};
 
-use crate::binary_op;
+use crate::{binary_op, unary_op};
 
 /// Function-level type checker emitting typed KSIR statements.
 pub(crate) struct FunctionChecker<'a> {
@@ -226,6 +226,23 @@ impl<'a> FunctionChecker<'a> {
                     Type::unit()
                 });
                 KsirExpr::Var(name.clone(), ty, *span)
+            }
+            Expr::Unary { op, expr, span } => {
+                let checked = self.check_expr(expr);
+                let (type_op, ksir_op) = unary_op(*op);
+                let ty = match check_unary(type_op, checked.ty()) {
+                    Ok(ty) => ty,
+                    Err(message) => {
+                        self.error(DiagnosticCode::K301, message, Some(*span));
+                        Type::unit()
+                    }
+                };
+                KsirExpr::Unary {
+                    op: ksir_op,
+                    expr: Box::new(checked),
+                    ty,
+                    span: *span,
+                }
             }
             Expr::Binary { op, lhs, rhs, span } => {
                 let lhs_checked = self.check_expr(lhs);

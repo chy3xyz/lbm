@@ -4,7 +4,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     BudgetSpec, CapabilitySpec, ConstraintId, HarmonyConstraint, HarmonyRelation, KsirBinaryOp,
-    KsirExpr, KsirFunction, KsirHeader, KsirModule, KsirParam, KsirStmt, RelationId,
+    KsirExpr, KsirFunction, KsirHeader, KsirModule, KsirParam, KsirStmt, KsirUnaryOp, RelationId,
 };
 use knot_material::{MaterialNode, MaterialState, Mutability, Provenance};
 use knot_meaning::MeaningNode;
@@ -97,9 +97,10 @@ pub(super) mod table {
         pub const HASH: u32 = 6;
         pub const CALL: u32 = 7;
         pub const CAP_CALL: u32 = 8;
+        pub const UNARY: u32 = 9;
     }
 
-    /// `KsirBinaryOp` discriminants.
+    /// `KsirBinaryOp` discriminants (existing values frozen; append only).
     pub mod binary_op {
         pub const ADD: u32 = 0;
         pub const SUB: u32 = 1;
@@ -107,6 +108,25 @@ pub(super) mod table {
         pub const DIV: u32 = 3;
         pub const EQ: u32 = 4;
         pub const LT: u32 = 5;
+        pub const REM: u32 = 6;
+        pub const NE: u32 = 7;
+        pub const LE: u32 = 8;
+        pub const GE: u32 = 9;
+        pub const AND: u32 = 10;
+        pub const OR: u32 = 11;
+        /// Number of discriminants; unknown codes must be rejected fail-closed.
+        // MSRV 1.85.0's dead-code lint does not count uses inside `const _: ()` blocks.
+        #[allow(dead_code)]
+        pub const COUNT: u32 = 12;
+    }
+
+    /// `KsirUnaryOp` discriminants.
+    pub mod unary_op {
+        pub const NOT: u32 = 0;
+        /// Number of discriminants; unknown codes must be rejected fail-closed.
+        // MSRV 1.85.0's dead-code lint does not count uses inside `const _: ()` blocks.
+        #[allow(dead_code)]
+        pub const COUNT: u32 = 1;
     }
 
     /// `KsirStmt` discriminants.
@@ -221,6 +241,133 @@ const fn str_eq(a: &str, b: &str) -> bool {
     }
     true
 }
+
+/// Shared `KsirBinaryOp` discriminant mapping (single source of truth for the
+/// canonical encoder and the fail-closed decoder).
+pub(super) const fn binary_op_code(op: KsirBinaryOp) -> u32 {
+    match op {
+        KsirBinaryOp::Add => table::binary_op::ADD,
+        KsirBinaryOp::Sub => table::binary_op::SUB,
+        KsirBinaryOp::Mul => table::binary_op::MUL,
+        KsirBinaryOp::Div => table::binary_op::DIV,
+        KsirBinaryOp::Rem => table::binary_op::REM,
+        KsirBinaryOp::Eq => table::binary_op::EQ,
+        KsirBinaryOp::Ne => table::binary_op::NE,
+        KsirBinaryOp::Lt => table::binary_op::LT,
+        KsirBinaryOp::Le => table::binary_op::LE,
+        KsirBinaryOp::Ge => table::binary_op::GE,
+        KsirBinaryOp::And => table::binary_op::AND,
+        KsirBinaryOp::Or => table::binary_op::OR,
+    }
+}
+
+/// Fail-closed inverse of [`binary_op_code`].
+pub(super) const fn binary_op_from_code(code: u32) -> Option<KsirBinaryOp> {
+    Some(match code {
+        table::binary_op::ADD => KsirBinaryOp::Add,
+        table::binary_op::SUB => KsirBinaryOp::Sub,
+        table::binary_op::MUL => KsirBinaryOp::Mul,
+        table::binary_op::DIV => KsirBinaryOp::Div,
+        table::binary_op::REM => KsirBinaryOp::Rem,
+        table::binary_op::EQ => KsirBinaryOp::Eq,
+        table::binary_op::NE => KsirBinaryOp::Ne,
+        table::binary_op::LT => KsirBinaryOp::Lt,
+        table::binary_op::LE => KsirBinaryOp::Le,
+        table::binary_op::GE => KsirBinaryOp::Ge,
+        table::binary_op::AND => KsirBinaryOp::And,
+        table::binary_op::OR => KsirBinaryOp::Or,
+        _ => return None,
+    })
+}
+
+/// Shared `KsirUnaryOp` discriminant mapping.
+pub(super) const fn unary_op_code(op: KsirUnaryOp) -> u32 {
+    match op {
+        KsirUnaryOp::Not => table::unary_op::NOT,
+    }
+}
+
+/// Fail-closed inverse of [`unary_op_code`].
+pub(super) const fn unary_op_from_code(code: u32) -> Option<KsirUnaryOp> {
+    Some(match code {
+        table::unary_op::NOT => KsirUnaryOp::Not,
+        _ => return None,
+    })
+}
+
+// MSRV 1.85.0 dead-code lint ignores uses inside `const _: ()` blocks.
+#[allow(dead_code)]
+const fn binary_op_code_round_trip(code: u32) -> Option<u32> {
+    match binary_op_from_code(code) {
+        Some(op) => Some(binary_op_code(op)),
+        None => None,
+    }
+}
+
+// MSRV 1.85.0 dead-code lint ignores uses inside `const _: ()` blocks.
+#[allow(dead_code)]
+const fn unary_op_code_round_trip(code: u32) -> Option<u32> {
+    match unary_op_from_code(code) {
+        Some(op) => Some(unary_op_code(op)),
+        None => None,
+    }
+}
+
+// Compile-time proof that every operator discriminant is unique, has an exact
+// inverse, and that unknown codes fail closed (§14.2, fail-closed codec).
+const _: () = {
+    let codes = [
+        table::binary_op::ADD,
+        table::binary_op::SUB,
+        table::binary_op::MUL,
+        table::binary_op::DIV,
+        table::binary_op::REM,
+        table::binary_op::EQ,
+        table::binary_op::NE,
+        table::binary_op::LT,
+        table::binary_op::LE,
+        table::binary_op::GE,
+        table::binary_op::AND,
+        table::binary_op::OR,
+    ];
+    assert!(codes.len() as u32 == table::binary_op::COUNT);
+    let variants = [
+        binary_op_code(KsirBinaryOp::Add),
+        binary_op_code(KsirBinaryOp::Sub),
+        binary_op_code(KsirBinaryOp::Mul),
+        binary_op_code(KsirBinaryOp::Div),
+        binary_op_code(KsirBinaryOp::Rem),
+        binary_op_code(KsirBinaryOp::Eq),
+        binary_op_code(KsirBinaryOp::Ne),
+        binary_op_code(KsirBinaryOp::Lt),
+        binary_op_code(KsirBinaryOp::Le),
+        binary_op_code(KsirBinaryOp::Ge),
+        binary_op_code(KsirBinaryOp::And),
+        binary_op_code(KsirBinaryOp::Or),
+    ];
+    let mut i = 0;
+    while i < codes.len() {
+        let code = codes[i];
+        assert!(code == variants[i]);
+        match binary_op_code_round_trip(code) {
+            Some(back) => assert!(back == code),
+            None => panic!("binary op discriminant has no inverse"),
+        }
+        let mut j = i + 1;
+        while j < codes.len() {
+            assert!(codes[j] != code);
+            j += 1;
+        }
+        i += 1;
+    }
+    assert!(binary_op_code_round_trip(table::binary_op::COUNT).is_none());
+    assert!(unary_op_code(KsirUnaryOp::Not) == table::unary_op::NOT);
+    match unary_op_code_round_trip(table::unary_op::NOT) {
+        Some(back) => assert!(back == table::unary_op::NOT),
+        None => panic!("unary op discriminant has no inverse"),
+    }
+    assert!(unary_op_code_round_trip(table::unary_op::COUNT).is_none());
+};
 
 // Compile-time checks that the shared label table matches the domain crates.
 const _: () = {
@@ -655,6 +802,13 @@ fn write_expr(w: &mut Writer, expr: &KsirExpr) {
             write_type(w, ty);
             w.span(*span);
         }
+        KsirExpr::Unary { op, expr, ty, span } => {
+            w.u32(table::expr::UNARY);
+            w.u32(unary_op_code(*op));
+            write_expr(w, expr);
+            write_type(w, ty);
+            w.span(*span);
+        }
         KsirExpr::Binary {
             op,
             lhs,
@@ -663,15 +817,7 @@ fn write_expr(w: &mut Writer, expr: &KsirExpr) {
             span,
         } => {
             w.u32(table::expr::BINARY);
-            let op_code = match op {
-                KsirBinaryOp::Add => table::binary_op::ADD,
-                KsirBinaryOp::Sub => table::binary_op::SUB,
-                KsirBinaryOp::Mul => table::binary_op::MUL,
-                KsirBinaryOp::Div => table::binary_op::DIV,
-                KsirBinaryOp::Eq => table::binary_op::EQ,
-                KsirBinaryOp::Lt => table::binary_op::LT,
-            };
-            w.u32(op_code);
+            w.u32(binary_op_code(*op));
             write_expr(w, lhs);
             write_expr(w, rhs);
             write_type(w, ty);

@@ -164,8 +164,6 @@ pub enum Punct {
     LBracket,
     /// `]`
     RBracket,
-    /// `|`
-    Pipe,
     /// `:`
     Colon,
     /// `;`
@@ -178,12 +176,26 @@ pub enum Punct {
     Eq,
     /// `==`
     EqEq,
+    /// `!=`
+    BangEq,
     /// `<`
     Lt,
+    /// `<=`
+    LtEq,
     /// `>`
     Gt,
+    /// `>=`
+    GtEq,
     /// `&`
     Amp,
+    /// `&&`
+    AmpAmp,
+    /// `|`
+    Pipe,
+    /// `||`
+    PipePipe,
+    /// `!`
+    Bang,
     /// `+`
     Plus,
     /// `-`
@@ -192,6 +204,8 @@ pub enum Punct {
     Star,
     /// `/`
     Slash,
+    /// `%`
+    Percent,
     /// `::`
     ColonColon,
 }
@@ -560,6 +574,10 @@ impl Lexer<'_> {
             (Some(b')'), _) => Some(Punct::RParen),
             (Some(b'['), _) => Some(Punct::LBracket),
             (Some(b']'), _) => Some(Punct::RBracket),
+            (Some(b'|'), Some(b'|')) => {
+                self.pos += 1;
+                Some(Punct::PipePipe)
+            }
             (Some(b'|'), _) => Some(Punct::Pipe),
             (Some(b':'), Some(b':')) => {
                 self.pos += 1;
@@ -577,13 +595,31 @@ impl Lexer<'_> {
                 Some(Punct::EqEq)
             }
             (Some(b'='), _) => Some(Punct::Eq),
+            (Some(b'!'), Some(b'=')) => {
+                self.pos += 1;
+                Some(Punct::BangEq)
+            }
+            (Some(b'!'), _) => Some(Punct::Bang),
+            (Some(b'<'), Some(b'=')) => {
+                self.pos += 1;
+                Some(Punct::LtEq)
+            }
             (Some(b'<'), _) => Some(Punct::Lt),
+            (Some(b'>'), Some(b'=')) => {
+                self.pos += 1;
+                Some(Punct::GtEq)
+            }
             (Some(b'>'), _) => Some(Punct::Gt),
+            (Some(b'&'), Some(b'&')) => {
+                self.pos += 1;
+                Some(Punct::AmpAmp)
+            }
             (Some(b'&'), _) => Some(Punct::Amp),
             (Some(b'+'), _) => Some(Punct::Plus),
             (Some(b'-'), _) => Some(Punct::Minus),
             (Some(b'*'), _) => Some(Punct::Star),
             (Some(b'/'), _) => Some(Punct::Slash),
+            (Some(b'%'), _) => Some(Punct::Percent),
             _ => None,
         };
         match kind {

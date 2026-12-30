@@ -1,6 +1,8 @@
 //! Parser test corpus: syntax validity, source spans and recoverable errors (§15 Phase 1).
 
-use knot_ast::{Expr, Item, Module, Stmt, StructuredType, TypeExpr, TypeExpression, Word};
+use knot_ast::{
+    BinOp, Expr, Item, Module, Stmt, StructuredType, TypeExpr, TypeExpression, UnaryOp, Word,
+};
 use knot_diagnostics::{DiagnosticCode, Severity};
 use knot_lexer::{MAX_LITERAL_BYTES, MAX_TOKENS};
 use knot_parser::{MAX_DEPTH, MAX_SOURCE_BYTES, parse};
@@ -225,6 +227,7 @@ fn push_expr_spans(spans: &mut Vec<Span>, expr: &Expr) {
         | Expr::Str(_, _)
         | Expr::Bytes(_, _)
         | Expr::Var(_, _) => {}
+        Expr::Unary { expr, .. } => push_expr_spans(spans, expr),
         Expr::Binary { lhs, rhs, .. } => {
             push_expr_spans(spans, lhs);
             push_expr_spans(spans, rhs);
@@ -832,6 +835,95 @@ fn deep_nested_if_reports_k001_without_stack_overflow() {
             .any(|d| d.code == DiagnosticCode::K001),
         "deep nested if statements must report K001"
     );
+}
+
+#[test]
+fn operator_precedence_and_unary_not_parse_with_exact_spans() {
+    let text = "module \"knot.corpus.ops\";\nfn main(a: u64, b: u64) -> bool { return !(a + b * 2 % 3 <= 4) && a != b || a >= b; }\n";
+    let file = source(text);
+    let result = parse(&file);
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    let module = result.module.as_ref().expect("module declaration required");
+    assert_all_spans_valid(&file, module);
+
+    let Item::Function(decl) = &module.items[0] else {
+        panic!("expected function");
+    };
+    let Stmt::Return {
+        value: Some(expr), ..
+    } = &decl.body[0]
+    else {
+        panic!("expected return expression");
+    };
+    assert_eq!(
+        file.slice(expr.span()),
+        Some("!(a + b * 2 % 3 <= 4) && a != b || a >= b")
+    );
+
+    // `||` is lowest precedence, `&&` binds tighter than `||`.
+    let Expr::Binary {
+        op: BinOp::Or,
+        lhs: and_expr,
+        rhs: ge_expr,
+        ..
+    } = expr
+    else {
+        panic!("expected || at the root");
+    };
+    assert_eq!(file.slice(ge_expr.span()), Some("a >= b"));
+    let Expr::Binary {
+        op: BinOp::And,
+        lhs: not_expr,
+        rhs: ne_expr,
+        ..
+    } = and_expr.as_ref()
+    else {
+        panic!("expected && on the left of ||");
+    };
+    assert_eq!(file.slice(ne_expr.span()), Some("a != b"));
+
+    // `!` binds tighter than `<=`, which binds tighter than `+`, `*`, `%`.
+    let Expr::Unary {
+        op: UnaryOp::Not,
+        expr: le_expr,
+        ..
+    } = not_expr.as_ref()
+    else {
+        panic!("expected unary !");
+    };
+    assert_eq!(file.slice(le_expr.span()), Some("a + b * 2 % 3 <= 4"));
+    let Expr::Binary {
+        op: BinOp::Le,
+        lhs: add_expr,
+        rhs,
+        ..
+    } = le_expr.as_ref()
+    else {
+        panic!("expected <= inside !");
+    };
+    assert_eq!(file.slice(rhs.span()), Some("4"));
+    let Expr::Binary {
+        op: BinOp::Add,
+        lhs,
+        rhs: rem_expr,
+        ..
+    } = add_expr.as_ref()
+    else {
+        panic!("expected + inside <=");
+    };
+    assert_eq!(file.slice(lhs.span()), Some("a"));
+    assert_eq!(file.slice(rem_expr.span()), Some("b * 2 % 3"));
+    let Expr::Binary {
+        op: BinOp::Rem,
+        lhs: mul_expr,
+        rhs,
+        ..
+    } = rem_expr.as_ref()
+    else {
+        panic!("expected % inside +");
+    };
+    assert_eq!(file.slice(mul_expr.span()), Some("b * 2"));
+    assert_eq!(file.slice(rhs.span()), Some("3"));
 }
 
 #[test]

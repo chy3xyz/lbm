@@ -698,15 +698,45 @@ pub enum BinaryOp {
     Mul,
     /// Division.
     Div,
+    /// Remainder.
+    Rem,
     /// Equality.
     Eq,
+    /// Inequality.
+    Ne,
     /// Less-than.
     Lt,
+    /// Less-than-or-equal.
+    Le,
+    /// Greater-than-or-equal.
+    Ge,
+    /// Boolean conjunction.
+    And,
+    /// Boolean disjunction.
+    Or,
+}
+
+/// Unary operator in the type checker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum UnaryOp {
+    /// Boolean negation (`!`).
+    Not,
 }
 
 /// Strict type compatibility: no implicit conversions are allowed (§5.5).
 pub fn types_compatible(expected: &Type, actual: &Type) -> bool {
     expected == actual
+}
+
+/// Check a unary operator's operand and result types.
+pub fn check_unary(op: UnaryOp, operand: &Type) -> Result<Type, String> {
+    match op {
+        UnaryOp::Not if *operand == Type::bool() => Ok(Type::bool()),
+        UnaryOp::Not => Err(format!(
+            "`!` requires bool operand, got {}",
+            operand.display()
+        )),
+    }
 }
 
 /// Check a binary operator's operand and result types.
@@ -719,7 +749,7 @@ pub fn check_binary(op: BinaryOp, lhs: &Type, rhs: &Type) -> Result<Type, String
         ));
     }
     match op {
-        BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div => {
+        BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Rem => {
             if *lhs == Type::u64() {
                 Ok(Type::u64())
             } else {
@@ -729,20 +759,36 @@ pub fn check_binary(op: BinaryOp, lhs: &Type, rhs: &Type) -> Result<Type, String
                 ))
             }
         }
-        BinaryOp::Eq => match lhs {
+        BinaryOp::Eq | BinaryOp::Ne => match lhs {
             Type::Primitive(
                 PrimitiveType::Bool
                 | PrimitiveType::U64
                 | PrimitiveType::String
                 | PrimitiveType::Bytes,
             ) => Ok(Type::bool()),
-            _ => Err(format!("`==` is not defined for {}", lhs.display())),
+            _ => Err(format!(
+                "comparison operator is not defined for {}",
+                lhs.display()
+            )),
         },
-        BinaryOp::Lt => {
+        BinaryOp::Lt | BinaryOp::Le | BinaryOp::Ge => {
             if *lhs == Type::u64() {
                 Ok(Type::bool())
             } else {
-                Err(format!("`<` requires u64 operands, got {}", lhs.display()))
+                Err(format!(
+                    "ordering operator requires u64 operands, got {}",
+                    lhs.display()
+                ))
+            }
+        }
+        BinaryOp::And | BinaryOp::Or => {
+            if *lhs == Type::bool() {
+                Ok(Type::bool())
+            } else {
+                Err(format!(
+                    "logical operator requires bool operands, got {}",
+                    lhs.display()
+                ))
             }
         }
     }

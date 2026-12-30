@@ -604,3 +604,224 @@ fn new_syntax_rejects_invalid_import_and_unsupported_executable_type() {
     );
     assert_error_code(&unsupported_type, "K301");
 }
+
+// --- Full KnotLang operator set (LBM 0.1 synthesized, ABI frozen) ----------
+
+/// A pure three-source module whose `main(a: u64, b: u64) -> <ret>` returns
+/// `body`, used to evaluate operators on concrete inputs end-to-end.
+fn operator_program(ret: &str, body: &str) -> String {
+    format!(
+        r#"module "knot.example.operators";
+effect PURE;
+material Counter {{
+    property value: u64;
+    state Ready;
+    effect PURE;
+}}
+symbol CountView {{
+    representation Scalar;
+    source Counter;
+}}
+meaning Compute {{
+    intent "evaluate operators";
+    scope Counter;
+    priority 1;
+    authority Declared;
+    evidence PURE;
+    condition "pure state";
+}}
+harmony material_symbol Counter -> CountView {{
+    mapping "scalar projection";
+}}
+harmony symbol_meaning CountView -> Compute {{
+    condition "declared intent";
+}}
+harmony material_meaning Counter -> Compute {{
+    condition "pure state";
+}}
+fn main(a: u64, b: u64) -> {ret} {{
+    {body}
+}}
+"#
+    )
+}
+
+fn run_operator_program(ret: &str, body: &str, a: u64, b: u64) -> Value {
+    let artifact = compile_ok(&operator_program(ret, body));
+    let canonical = artifact.canonical().expect("canonical LBM 0.1 module");
+    let verified = lbm_verifier::verify(&canonical, &config().policy)
+        .expect("LBM 0.1 verifier accepts synthesized operators");
+    let mut host = DenyAllHost;
+    let outcome = Runtime::new(ExecutionConfig::default())
+        .bind_policy(&config().policy)
+        .run_with_inputs(&verified, &[Value::U64(a), Value::U64(b)], &mut host)
+        .expect("runtime executes verified artifact");
+    assert_eq!(
+        outcome.result.status,
+        lbm_interpreter::ExecutionStatus::Returned
+    );
+    assert_eq!(outcome.result.outputs.len(), 1);
+    outcome.result.outputs[0].clone()
+}
+
+fn assert_operator_cases(ret: &str, body: &str, cases: &[(u64, u64, Value)]) {
+    for &(a, b, ref expected) in cases {
+        assert_eq!(
+            run_operator_program(ret, body, a, b),
+            expected.clone(),
+            "unexpected result for `{body}` with a={a}, b={b}"
+        );
+    }
+}
+
+#[test]
+fn operators_modulo_evaluates_and_preserves_division_by_zero_trap() {
+    assert_operator_cases(
+        "u64",
+        "return a % b;",
+        &[
+            (17, 5, Value::U64(2)),
+            (20, 4, Value::U64(0)),
+            (3, 5, Value::U64(3)),
+            (u64::MAX, 2, Value::U64(1)),
+        ],
+    );
+
+    let artifact = compile_ok(&operator_program("u64", "return a % b;"));
+    let canonical = artifact.canonical().expect("canonical module");
+    let verified = lbm_verifier::verify(&canonical, &config().policy).expect("verified");
+    let mut host = DenyAllHost;
+    let outcome = Runtime::new(ExecutionConfig::default())
+        .bind_policy(&config().policy)
+        .run_with_inputs(&verified, &[Value::U64(7), Value::U64(0)], &mut host)
+        .expect("runtime executes verified artifact");
+    assert_eq!(
+        outcome.result.status,
+        lbm_interpreter::ExecutionStatus::Trapped(lbm_core::trap::DIVISION_BY_ZERO)
+    );
+}
+
+#[test]
+fn operators_inequality_and_ordering_cover_true_and_false_branches() {
+    assert_operator_cases(
+        "bool",
+        "return a != b;",
+        &[(3, 4, Value::Bool(true)), (3, 3, Value::Bool(false))],
+    );
+    assert_operator_cases(
+        "bool",
+        "return a <= b;",
+        &[
+            (3, 4, Value::Bool(true)),
+            (4, 4, Value::Bool(true)),
+            (5, 4, Value::Bool(false)),
+        ],
+    );
+    assert_operator_cases(
+        "bool",
+        "return a >= b;",
+        &[
+            (5, 4, Value::Bool(true)),
+            (4, 4, Value::Bool(true)),
+            (3, 4, Value::Bool(false)),
+        ],
+    );
+    // `>` desugars to swapped `<` in the AST while keeping precedence.
+    assert_operator_cases(
+        "bool",
+        "return a > b;",
+        &[(5, 4, Value::Bool(true)), (4, 4, Value::Bool(false))],
+    );
+}
+
+#[test]
+fn operators_logical_and_or_not_cover_truth_tables() {
+    assert_operator_cases(
+        "bool",
+        "return (a < 10) && (b < 10);",
+        &[
+            (3, 4, Value::Bool(true)),
+            (3, 12, Value::Bool(false)),
+            (12, 4, Value::Bool(false)),
+            (12, 12, Value::Bool(false)),
+        ],
+    );
+    assert_operator_cases(
+        "bool",
+        "return (a < 10) || (b < 10);",
+        &[
+            (3, 4, Value::Bool(true)),
+            (3, 12, Value::Bool(true)),
+            (12, 4, Value::Bool(true)),
+            (12, 12, Value::Bool(false)),
+        ],
+    );
+    assert_operator_cases(
+        "bool",
+        "return !(a < b);",
+        &[(3, 4, Value::Bool(false)), (5, 4, Value::Bool(true))],
+    );
+    assert_operator_cases(
+        "u64",
+        "if !!(a == b) { return 1; } else { return 0; }",
+        &[(7, 7, Value::U64(1)), (7, 8, Value::U64(0))],
+    );
+}
+
+#[test]
+fn operators_precedence_and_new_type_rules_are_enforced() {
+    // `!` > `* / %` > `+ -` > `< <= > >=` > `== !=` > `&&` > `||`.
+    assert_operator_cases(
+        "bool",
+        "return !(a + 2 * 3 > 10) && (b % 4 <= 2 || a != b);",
+        &[
+            (3, 5, Value::Bool(true)),
+            (5, 7, Value::Bool(false)),
+            (3, 7, Value::Bool(true)),
+        ],
+    );
+    for body in [
+        "return true + 1;",
+        "return 1 && true;",
+        "return !1;",
+        "return true <= false;",
+        "return a % true;",
+    ] {
+        assert_error_code(&operator_program("bool", body), "K301");
+    }
+}
+
+#[test]
+fn operators_compile_deterministically_and_ksir_round_trips() {
+    let source = operator_program(
+        "bool",
+        "return !(a + 2 * 3 > 10) && (b % 4 <= 2 || a != b) || (a >= b && (a < 10 || b < 10));",
+    );
+    let first = compile_ok(&source);
+    let second = compile_ok(&source);
+    assert_eq!(first.binary, second.binary);
+    assert_eq!(first.binary_hash, second.binary_hash);
+    assert_eq!(first.ksir_hash, second.ksir_hash);
+
+    let (ksir, _) = ksir_of(&source);
+    let bytes = canonical_bytes(&ksir);
+    let decoded = from_canonical_bytes(&bytes).expect("new operator tags must decode");
+    assert_eq!(decoded, ksir);
+    assert_eq!(canonical_bytes(&decoded), bytes);
+
+    let canonical = first.canonical().expect("canonical module");
+    let verified =
+        lbm_verifier::verify(&canonical, &config().policy).expect("verifier accepts operators");
+    let mut host = DenyAllHost;
+    let first_run = Runtime::new(ExecutionConfig::default())
+        .bind_policy(&config().policy)
+        .run_with_inputs(&verified, &[Value::U64(3), Value::U64(5)], &mut host)
+        .expect("first run");
+    let mut host = DenyAllHost;
+    let second_run = Runtime::new(ExecutionConfig::default())
+        .bind_policy(&config().policy)
+        .run_with_inputs(&verified, &[Value::U64(3), Value::U64(5)], &mut host)
+        .expect("second run");
+    assert_eq!(first_run.result.outputs, second_run.result.outputs);
+    assert_eq!(first_run.result.outputs, vec![Value::Bool(true)]);
+}

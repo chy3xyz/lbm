@@ -453,10 +453,29 @@ pub enum BinOp {
     Mul,
     /// `/`
     Div,
+    /// `%`
+    Rem,
     /// `==`
     Eq,
+    /// `!=`
+    Ne,
     /// `<`
     Lt,
+    /// `<=`
+    Le,
+    /// `>=`
+    Ge,
+    /// `&&`
+    And,
+    /// `||`
+    Or,
+}
+
+/// Unary operator.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum UnaryOp {
+    /// `!` (boolean negation)
+    Not,
 }
 
 /// Expression in a function body.
@@ -472,6 +491,15 @@ pub enum Expr {
     Bytes(Vec<u8>, Span),
     /// Local variable reference.
     Var(String, Span),
+    /// Unary operation.
+    Unary {
+        /// Operator.
+        op: UnaryOp,
+        /// Operand.
+        expr: Box<Expr>,
+        /// Source span.
+        span: Span,
+    },
     /// Binary operation.
     Binary {
         /// Operator.
@@ -515,9 +543,10 @@ impl Expr {
             | Self::Bytes(_, span)
             | Self::Var(_, span)
             | Self::Hash(_, span) => *span,
-            Self::Binary { span, .. } | Self::CapCall { span, .. } | Self::Call { span, .. } => {
-                *span
-            }
+            Self::Unary { span, .. }
+            | Self::Binary { span, .. }
+            | Self::CapCall { span, .. }
+            | Self::Call { span, .. } => *span,
         }
     }
 }

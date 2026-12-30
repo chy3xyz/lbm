@@ -27,7 +27,7 @@ KnotLang is a structured, AI-generatable source language. It is not a syntax wra
 - String literals: `"..."` with escapes `\n`, `\r`, `\t`, `\"`, `\\` (descriptive only, not executable)
 - Byte-string literals: `b"..."` with the same escapes
 - Comments: `//` line comments and `/* ... */` block comments
-- Punctuation: `{ } ( ) [ ] : ; , -> = == < > & | + - * / ::`
+- Punctuation: `{ } ( ) [ ] : ; , -> = == != < <= > >= & && | || ! + - * / % ::`
 - Keywords: `module`, `effect`, `capability`, `budget`, `fuel`, `memory`, `timeout`, `input`, `output`, `capcalls`, `material`, `symbol`, `meaning`, `harmony`, `fn`, `let`, `if`, `else`, `return`, `mutable`, `property`, `state`, `representation`, `source`, `intent`, `scope`, `priority`, `authority`, `evidence`, `mapping`, `condition`, `cap`, `hash`, `true`, `false`, `type`, `import`, `provenance`, `authorized_by`, `require_runtime_check`
 
 Every token, AST node, declaration, type expression and diagnostic carries a `Span { source_id, start, end }` (UTF-8 byte offsets). Spans slice the exact source lexeme and never exceed source bounds (ARCH-003 §4.1). Lexical errors produce `K001`; syntax errors produce `K101`.
@@ -157,7 +157,7 @@ Primitives and structured expressions may be used in type declarations, `type <T
 |---|---|---|
 | `unit` | `Unit` | empty return list |
 | `bool` | `Bool` | synthesized via pure `LT_U64` comparison |
-| `u64` | `U64` | `+ - * / == <` |
+| `u64` | `U64` | `+ - * / % == != < <= > >=` (see §5.3) |
 | `bytes` | `Bytes` | `b"..."` literals, `hash(...)`, `cap(...)` |
 | `hash256` | `Hash256` | result of `hash(bytes)` |
 
@@ -180,10 +180,34 @@ fn main() -> u64 {
 - `let <name> [: <type>] = <expr>;`
 - `return [<expr>];`
 - `if <expr> { <stmts> } [else { <stmts> }]`
-- Expressions: integers, booleans, `b"..."` bytes, variables, `+ - * / == <`, `hash(bytes)`, `cap(index, bytes)`, and same-module function calls.
+- Expressions: integers, booleans, `b"..."` bytes, variables, unary `!`, binary `+ - * / % == != < <= > >= && ||`, `hash(bytes)`, `cap(index, bytes)`, and same-module function calls.
 - Floating-point literals (`1.5`, `1e3`, `2.5E-4`) are recognized by the lexer with exact spelling and span, but have no executable expression form in LBM 0.1 (`K101` in expression position).
 
 Every control-flow path must return (`K301`). Function bodies lower to SSA basic blocks with block arguments at `if` joins; no general phi node is introduced. Parser diagnostics (`K101`) point to the exact offending token span; lexical diagnostics (`K001`) to the invalid character or literal.
+
+### 5.3 Operators, types and precedence
+
+All binary operators are left-associative; unary `!` is prefix and right-associative. Precedence from highest to lowest:
+
+| Precedence | Operators | Operand types | Result type |
+|---|---|---|---|
+| 1 | `!` (prefix) | `bool` | `bool` |
+| 2 | `* / %` | `u64` | `u64` |
+| 3 | `+ -` | `u64` | `u64` |
+| 4 | `< <= > >=` | `u64` | `bool` |
+| 5 | `== !=` | matching `bool`, `u64`, `string`, `bytes` | `bool` |
+| 6 | `&&` | `bool` | `bool` |
+| 7 | `\|\|` | `bool` | `bool` |
+
+`a > b` is desugared in the AST to `b < a`. Parentheses override precedence. Strict type compatibility forbids implicit conversions (`K301`); `==`/`!=` on `string`/`bytes` and `bool` pass source type checking but are rejected by LBM 0.1 lowering (`K801`) because the frozen 0.1 opcode registry only provides `EQ.U64`.
+
+All operators lower exclusively through frozen LBM 0.1 opcodes (`§9.2`, ABI 1):
+
+- `%` = `a - (a / b) * b` via `DIV_U64`, `MUL_U64`, `SUB_U64`; `DIV_U64` runs first so a zero divisor raises the existing `DIVISION_BY_ZERO` trap.
+- `!=`, `<=`, `>=`, `!` invert `EQ_U64` / `LT_U64` (`<=` compares `b < a`, `>=` compares `a < b`) with a `COND_BRANCH` diamond returning a typed `bool` join-block argument.
+- `&&` and `||` select between `rhs` and a synthesized bool constant with `COND_BRANCH` (`&&`: `a ? b : false`; `||`: `a ? true : b`). Since LBM 0.1 types `Bool` separately from `U64`, boolean composition never emits arithmetic opcodes on bool values.
+
+Boolean values are LBM 0.1 `Bool` (`0`/`1`), synthesized by pure `0 < 1` / `0 < 0` comparisons when constants are needed. Every synthesized instruction is checked against `lbm-opcode::lookup` before emission, so no unsupported opcode or ill-typed operand reaches the independent verifier.
 
 ---
 

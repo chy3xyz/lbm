@@ -239,10 +239,29 @@ pub enum KsirBinaryOp {
     Mul,
     /// Division.
     Div,
+    /// Remainder.
+    Rem,
     /// Equality.
     Eq,
+    /// Inequality.
+    Ne,
     /// Less-than.
     Lt,
+    /// Less-than-or-equal.
+    Le,
+    /// Greater-than-or-equal.
+    Ge,
+    /// Boolean conjunction.
+    And,
+    /// Boolean disjunction.
+    Or,
+}
+
+/// Unary operator at the KSIR level.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum KsirUnaryOp {
+    /// Boolean negation.
+    Not,
 }
 
 /// Structured, typed KSIR expression.
@@ -258,6 +277,17 @@ pub enum KsirExpr {
     Bytes(Vec<u8>, Type, Span),
     /// Typed local variable reference.
     Var(String, Type, Span),
+    /// Typed unary operation.
+    Unary {
+        /// Operator.
+        op: KsirUnaryOp,
+        /// Operand.
+        expr: Box<KsirExpr>,
+        /// Result type.
+        ty: Type,
+        /// Source span.
+        span: Span,
+    },
     /// Typed binary operation.
     Binary {
         /// Operator.
@@ -307,7 +337,10 @@ impl KsirExpr {
             | Self::Bytes(_, ty, _)
             | Self::Var(_, ty, _)
             | Self::Hash(_, ty, _) => ty,
-            Self::Binary { ty, .. } | Self::CapCall { ty, .. } | Self::Call { ty, .. } => ty,
+            Self::Unary { ty, .. }
+            | Self::Binary { ty, .. }
+            | Self::CapCall { ty, .. }
+            | Self::Call { ty, .. } => ty,
         }
     }
 
@@ -320,9 +353,10 @@ impl KsirExpr {
             | Self::Bytes(_, _, span)
             | Self::Var(_, _, span)
             | Self::Hash(_, _, span) => *span,
-            Self::Binary { span, .. } | Self::CapCall { span, .. } | Self::Call { span, .. } => {
-                *span
-            }
+            Self::Unary { span, .. }
+            | Self::Binary { span, .. }
+            | Self::CapCall { span, .. }
+            | Self::Call { span, .. } => *span,
         }
     }
 }

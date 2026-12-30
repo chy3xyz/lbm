@@ -5,7 +5,7 @@ use knot_harmony::{HarmonyCheck, HarmonyEvidence, HarmonyResult, HarmonyStatus, 
 use knot_ksir::{
     BudgetSpec, CapabilitySpec, ConstraintId, FunctionId, HarmonyConstraint, HarmonyRelation,
     HarmonyRelationKind, KSIR_VERSION, KsirBinaryOp, KsirExpr, KsirFunction, KsirHeader,
-    KsirModule, KsirParam, KsirStmt, MappingDefinition, RelationId, canonical_bytes,
+    KsirModule, KsirParam, KsirStmt, KsirUnaryOp, MappingDefinition, RelationId, canonical_bytes,
 };
 use knot_lowering::{CapabilityPolicy, LoweringContext, LoweringError, lower_ksir};
 use knot_material::{MaterialNode, MaterialProperty, MaterialState, Mutability};
@@ -564,6 +564,99 @@ fn multi_variable_join_is_deterministic_and_verifies() {
         );
     }
     assert_eq!(canonical_bytes(&ksir), input_bytes);
+}
+
+#[test]
+fn synthesized_boolean_and_modulo_operators_lower_deterministically() {
+    fn bool_var(name: &str) -> KsirExpr {
+        KsirExpr::Var(name.into(), Type::bool(), span())
+    }
+    fn let_bool(name: &str, value: KsirExpr) -> KsirStmt {
+        KsirStmt::Let {
+            name: name.into(),
+            ty: Type::bool(),
+            value,
+            span: span(),
+        }
+    }
+
+    let mut ksir = base_module();
+    ksir.functions[0] = KsirFunction {
+        id: FunctionId(0),
+        name: "main".into(),
+        params: vec![
+            KsirParam {
+                name: "a".into(),
+                ty: Type::u64(),
+            },
+            KsirParam {
+                name: "b".into(),
+                ty: Type::u64(),
+            },
+        ],
+        returns: vec![Type::bool()],
+        effects: 0,
+        body: vec![
+            let_u64(
+                "rem",
+                binary(KsirBinaryOp::Rem, var("a"), var("b"), Type::u64()),
+            ),
+            let_bool(
+                "ne",
+                binary(KsirBinaryOp::Ne, var("rem"), u64_lit(0), Type::bool()),
+            ),
+            let_bool(
+                "le",
+                binary(KsirBinaryOp::Le, var("a"), var("b"), Type::bool()),
+            ),
+            let_bool(
+                "ge",
+                binary(KsirBinaryOp::Ge, var("a"), var("b"), Type::bool()),
+            ),
+            let_bool(
+                "and",
+                binary(
+                    KsirBinaryOp::And,
+                    bool_var("ne"),
+                    bool_var("le"),
+                    Type::bool(),
+                ),
+            ),
+            let_bool(
+                "or",
+                binary(
+                    KsirBinaryOp::Or,
+                    bool_var("and"),
+                    bool_var("ge"),
+                    Type::bool(),
+                ),
+            ),
+            KsirStmt::Return {
+                value: Some(KsirExpr::Unary {
+                    op: KsirUnaryOp::Not,
+                    expr: Box::new(bool_var("or")),
+                    ty: Type::bool(),
+                    span: span(),
+                }),
+                span: span(),
+            },
+        ],
+        span: span(),
+    };
+
+    let harmony = verify(&ksir);
+    assert!(harmony.passed, "fixture must pass harmony");
+    let first = lower_ksir(&ksir, &harmony, &LoweringContext::default())
+        .expect("all new operators lower to LBM 0.1");
+    let second = lower_ksir(&ksir, &harmony, &LoweringContext::default())
+        .expect("all new operators lower deterministically");
+    assert_eq!(
+        canonical_binary(&first.module),
+        canonical_binary(&second.module)
+    );
+    let canonical = lbm_encoder::encode_to_canonical(first.module.clone()).unwrap();
+    lbm_verifier::verify(&canonical, &VerifyPolicy::default())
+        .expect("independent verifier accepts synthesized operators");
 }
 
 #[test]

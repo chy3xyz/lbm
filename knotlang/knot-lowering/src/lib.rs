@@ -14,7 +14,7 @@ use std::fmt;
 
 use knot_diagnostics::{Diagnostic, DiagnosticCode, Span};
 use knot_harmony::{HarmonyCheck, HarmonyResult, HarmonyStatus};
-use knot_ksir::{CapabilitySpec, KsirExpr, KsirModule, KsirStmt, ksir_hash};
+use knot_ksir::{CapabilitySpec, KsirBinaryOp, KsirExpr, KsirModule, KsirStmt, ksir_hash};
 use knot_types::{PrimitiveType, Type};
 use lbm_capability::{grant_covers, is_supported_operation, operation_effect};
 use lbm_core::{ABI_VERSION, EffectSet, Hash256, ModuleVersion};
@@ -792,9 +792,25 @@ fn estimate_expr_fuel(expr: &KsirExpr) -> u64 {
         KsirExpr::Bytes(bytes, _, _) => 1u64.saturating_add(bytes.len() as u64),
         KsirExpr::Str(text, _, _) => 1u64.saturating_add(text.len() as u64),
         KsirExpr::Var(_, _, _) => 0,
-        KsirExpr::Binary { lhs, rhs, .. } => estimate_expr_fuel(lhs)
-            .saturating_add(estimate_expr_fuel(rhs))
-            .saturating_add(1),
+        KsirExpr::Unary { expr, .. } => {
+            // COND_BRANCH(1) + 2 * bool constant(3) + 2 * BRANCH(2) = 9.
+            estimate_expr_fuel(expr).saturating_add(9)
+        }
+        KsirExpr::Binary { op, lhs, rhs, .. } => {
+            let operands = estimate_expr_fuel(lhs).saturating_add(estimate_expr_fuel(rhs));
+            let op_fuel = match op {
+                KsirBinaryOp::Add | KsirBinaryOp::Sub | KsirBinaryOp::Eq | KsirBinaryOp::Lt => 1,
+                KsirBinaryOp::Mul | KsirBinaryOp::Div => 2,
+                // DIV.U64(2) + MUL.U64(2) + SUB.U64(1).
+                KsirBinaryOp::Rem => 5,
+                // EQ/LT.U64(1) + COND_BRANCH(1) + 2 * bool constant(3 + 3)
+                // + 2 * BRANCH(2).
+                KsirBinaryOp::Ne | KsirBinaryOp::Le | KsirBinaryOp::Ge => 10,
+                // COND_BRANCH(1) + one bool constant(3) + 2 * BRANCH(2).
+                KsirBinaryOp::And | KsirBinaryOp::Or => 6,
+            };
+            operands.saturating_add(op_fuel)
+        }
         KsirExpr::Hash(inner, _, _) => estimate_expr_fuel(inner).saturating_add(6),
         KsirExpr::CapCall { arg, .. } => estimate_expr_fuel(arg).saturating_add(10),
         KsirExpr::Call { args, .. } => args
@@ -826,6 +842,7 @@ fn count_cap_calls(body: &[KsirStmt]) -> usize {
 fn count_expr_cap_calls(expr: &KsirExpr) -> usize {
     match expr {
         KsirExpr::CapCall { arg, .. } => 1 + count_expr_cap_calls(arg),
+        KsirExpr::Unary { expr, .. } => count_expr_cap_calls(expr),
         KsirExpr::Hash(inner, _, _) => count_expr_cap_calls(inner),
         KsirExpr::Binary { lhs, rhs, .. } => count_expr_cap_calls(lhs) + count_expr_cap_calls(rhs),
         KsirExpr::Call { args, .. } => args.iter().map(count_expr_cap_calls).sum(),
@@ -856,6 +873,7 @@ fn count_expr_constant_bytes(expr: &KsirExpr) -> u64 {
     match expr {
         KsirExpr::Bytes(bytes, _, _) => bytes.len() as u64,
         KsirExpr::Str(text, _, _) => text.len() as u64,
+        KsirExpr::Unary { expr, .. } => count_expr_constant_bytes(expr),
         KsirExpr::Hash(inner, _, _) | KsirExpr::CapCall { arg: inner, .. } => {
             count_expr_constant_bytes(inner)
         }
@@ -1030,6 +1048,7 @@ fn collect_expr_cap_calls(expr: &KsirExpr, out: &mut Vec<u32>) {
             out.push(*index);
             collect_expr_cap_calls(arg, out);
         }
+        KsirExpr::Unary { expr, .. } => collect_expr_cap_calls(expr, out),
         KsirExpr::Hash(inner, _, _) => collect_expr_cap_calls(inner, out),
         KsirExpr::Binary { lhs, rhs, .. } => {
             collect_expr_cap_calls(lhs, out);
@@ -1080,6 +1099,7 @@ fn collect_expr_calls(expr: &KsirExpr, out: &mut Vec<String>) {
         KsirExpr::CapCall { arg, .. } | KsirExpr::Hash(arg, _, _) => {
             collect_expr_calls(arg, out);
         }
+        KsirExpr::Unary { expr, .. } => collect_expr_calls(expr, out),
         KsirExpr::Binary { lhs, rhs, .. } => {
             collect_expr_calls(lhs, out);
             collect_expr_calls(rhs, out);
@@ -1366,6 +1386,7 @@ fn check_expr_types(expr: &KsirExpr, diagnostics: &mut Vec<Diagnostic>) {
         ));
     }
     match expr {
+        KsirExpr::Unary { expr, .. } => check_expr_types(expr, diagnostics),
         KsirExpr::Binary { lhs, rhs, .. } => {
             check_expr_types(lhs, diagnostics);
             check_expr_types(rhs, diagnostics);

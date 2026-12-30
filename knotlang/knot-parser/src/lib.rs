@@ -1292,26 +1292,91 @@ impl Parser<'_> {
     fn parse_expr(&mut self) -> Option<Expr> {
         let span = self.span();
         let _guard = self.enter_depth(span)?;
-        self.parse_equality()
+        self.parse_or()
     }
 
+    /// `||` (lowest precedence, left-associative).
+    fn parse_or(&mut self) -> Option<Expr> {
+        let mut lhs = self.parse_and()?;
+        while self.eat_punct(Punct::PipePipe) {
+            let start = lhs.span();
+            let rhs = self.parse_and()?;
+            let span = Span::new(self.source.id, start.start, rhs.span().end);
+            lhs = Expr::Binary {
+                op: BinOp::Or,
+                lhs: Box::new(lhs),
+                rhs: Box::new(rhs),
+                span,
+            };
+        }
+        Some(lhs)
+    }
+
+    /// `&&` (left-associative).
+    fn parse_and(&mut self) -> Option<Expr> {
+        let mut lhs = self.parse_equality()?;
+        while self.eat_punct(Punct::AmpAmp) {
+            let start = lhs.span();
+            let rhs = self.parse_equality()?;
+            let span = Span::new(self.source.id, start.start, rhs.span().end);
+            lhs = Expr::Binary {
+                op: BinOp::And,
+                lhs: Box::new(lhs),
+                rhs: Box::new(rhs),
+                span,
+            };
+        }
+        Some(lhs)
+    }
+
+    /// `==` and `!=` (left-associative).
     fn parse_equality(&mut self) -> Option<Expr> {
-        let mut lhs = self.parse_additive()?;
+        let mut lhs = self.parse_relational()?;
         loop {
             let op = if self.eat_punct(Punct::EqEq) {
                 BinOp::Eq
-            } else if self.eat_punct(Punct::Lt) {
-                BinOp::Lt
+            } else if self.eat_punct(Punct::BangEq) {
+                BinOp::Ne
+            } else {
+                break;
+            };
+            let start = lhs.span();
+            let rhs = self.parse_relational()?;
+            let span = Span::new(self.source.id, start.start, rhs.span().end);
+            lhs = Expr::Binary {
+                op,
+                lhs: Box::new(lhs),
+                rhs: Box::new(rhs),
+                span,
+            };
+        }
+        Some(lhs)
+    }
+
+    /// `<`, `<=`, `>` and `>=` (left-associative). `a > b` is desugared to
+    /// `b < a` so the AST keeps one ordering primitive (§5.5).
+    fn parse_relational(&mut self) -> Option<Expr> {
+        let mut lhs = self.parse_additive()?;
+        loop {
+            let (op, flipped) = if self.eat_punct(Punct::Lt) {
+                (BinOp::Lt, false)
+            } else if self.eat_punct(Punct::LtEq) {
+                (BinOp::Le, false)
+            } else if self.eat_punct(Punct::Gt) {
+                (BinOp::Lt, true)
+            } else if self.eat_punct(Punct::GtEq) {
+                (BinOp::Ge, false)
             } else {
                 break;
             };
             let start = lhs.span();
             let rhs = self.parse_additive()?;
             let span = Span::new(self.source.id, start.start, rhs.span().end);
+            let (left, right) = if flipped { (rhs, lhs) } else { (lhs, rhs) };
             lhs = Expr::Binary {
                 op,
-                lhs: Box::new(lhs),
-                rhs: Box::new(rhs),
+                lhs: Box::new(left),
+                rhs: Box::new(right),
                 span,
             };
         }
@@ -1342,17 +1407,19 @@ impl Parser<'_> {
     }
 
     fn parse_multiplicative(&mut self) -> Option<Expr> {
-        let mut lhs = self.parse_primary()?;
+        let mut lhs = self.parse_unary()?;
         loop {
             let op = if self.eat_punct(Punct::Star) {
                 BinOp::Mul
             } else if self.eat_punct(Punct::Slash) {
                 BinOp::Div
+            } else if self.eat_punct(Punct::Percent) {
+                BinOp::Rem
             } else {
                 break;
             };
             let start = lhs.span();
-            let rhs = self.parse_primary()?;
+            let rhs = self.parse_unary()?;
             let span = Span::new(self.source.id, start.start, rhs.span().end);
             lhs = Expr::Binary {
                 op,
@@ -1362,6 +1429,23 @@ impl Parser<'_> {
             };
         }
         Some(lhs)
+    }
+
+    /// `!` (highest precedence, prefix and right-associative).
+    fn parse_unary(&mut self) -> Option<Expr> {
+        let span = self.span();
+        let _guard = self.enter_depth(span)?;
+        if self.eat_punct(Punct::Bang) {
+            let start = span.start;
+            let expr = self.parse_unary()?;
+            let span = Span::new(self.source.id, start, expr.span().end);
+            return Some(Expr::Unary {
+                op: UnaryOp::Not,
+                expr: Box::new(expr),
+                span,
+            });
+        }
+        self.parse_primary()
     }
 
     fn parse_primary(&mut self) -> Option<Expr> {

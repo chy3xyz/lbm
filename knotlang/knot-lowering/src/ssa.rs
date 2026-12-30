@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 
 use knot_diagnostics::{Diagnostic, DiagnosticCode, Span};
-use knot_ksir::{KsirBinaryOp, KsirExpr, KsirFunction, KsirStmt};
-use knot_types::{BinaryOp, PrimitiveType, Type, check_binary};
+use knot_ksir::{KsirBinaryOp, KsirExpr, KsirFunction, KsirStmt, KsirUnaryOp};
+use knot_types::{BinaryOp, PrimitiveType, Type, UnaryOp, check_binary, check_unary};
 use lbm_core::{BlockId, EffectSet, FunctionId, OpcodeId, TrapCode, TypeId, ValueId};
 use lbm_ir::{
     BasicBlock, BlockArgument, CapabilityTable, Function, FunctionSignature, Immediate,
@@ -15,6 +15,13 @@ use lbm_opcode::{ids, lookup};
 use crate::{TypeMap, lbm_type_kind};
 
 type Env = HashMap<String, (ValueId, TypeId)>;
+
+/// One arm of a boolean-producing `COND_BRANCH` diamond: either a synthesized
+/// LBM 0.1 boolean constant (`0 < 1` / `0 < 0`) or an existing bool SSA value.
+enum BoolArm {
+    Const(bool),
+    Value(ValueId),
+}
 
 pub(crate) fn lower_function(
     function: &KsirFunction,
@@ -175,6 +182,92 @@ impl SsaBuilder<'_> {
             operands: operands.to_vec(),
             immediate,
         });
+    }
+
+    /// Synthesize a bool constant (`0 < 1` for true, `0 < 0` for false) in the
+    /// active block, matching the existing `KsirExpr::Bool` lowering.
+    fn emit_bool_const(&mut self, value: bool, span: Option<Span>) -> Option<ValueId> {
+        if !self.signature_matches(
+            ids::LT_U64,
+            &[Type::u64(), Type::u64()],
+            &Type::bool(),
+            span,
+        ) {
+            return None;
+        }
+        let zero = self.alloc_value();
+        let rhs = self.alloc_value();
+        let result = self.alloc_value();
+        self.emit(Some(zero), ids::CONST_U64, &[], Immediate::U64(0));
+        self.emit(
+            Some(rhs),
+            ids::CONST_U64,
+            &[],
+            Immediate::U64(u64::from(value)),
+        );
+        self.emit(Some(result), ids::LT_U64, &[zero, rhs], Immediate::None);
+        Some(result)
+    }
+
+    /// Synthesize a boolean result with `COND_BRANCH` and a join block argument.
+    ///
+    /// LBM 0.1 keeps `Bool` and `U64` as distinct static types: `EQ.U64` and
+    /// `LT.U64` produce `Bool`, while arithmetic opcodes only accept `U64`.
+    /// Therefore boolean composition (`!`, `!=`, `<=`, `>=`, `&&`, `||`) cannot
+    /// use u64 arithmetic on bool values; a deterministic diamond of
+    /// `COND_BRANCH` + `BRANCH` with one typed join argument is verifier-legal
+    /// and produces a single dominating bool SSA value (§11.1).
+    fn lower_bool_diamond(
+        &mut self,
+        condition: ValueId,
+        then_arm: BoolArm,
+        else_arm: BoolArm,
+        span: Option<Span>,
+    ) -> Option<ValueId> {
+        let parent = self.active;
+        let bool_type = self.type_id(&Type::bool())?;
+        let then_id = self.alloc_block();
+        let else_id = self.alloc_block();
+        let join_id = self.alloc_block();
+        let then_index = self.blocks.len() - 3;
+        let else_index = self.blocks.len() - 2;
+        let join_index = self.blocks.len() - 1;
+
+        self.blocks[parent].terminator = Terminator::CondBranch {
+            condition,
+            then_block: then_id,
+            then_args: Vec::new(),
+            else_block: else_id,
+            else_args: Vec::new(),
+        };
+
+        self.active = then_index;
+        let then_value = match then_arm {
+            BoolArm::Const(value) => self.emit_bool_const(value, span)?,
+            BoolArm::Value(value) => value,
+        };
+        self.blocks[then_index].terminator = Terminator::Branch {
+            target: join_id,
+            args: vec![then_value],
+        };
+
+        self.active = else_index;
+        let else_value = match else_arm {
+            BoolArm::Const(value) => self.emit_bool_const(value, span)?,
+            BoolArm::Value(value) => value,
+        };
+        self.blocks[else_index].terminator = Terminator::Branch {
+            target: join_id,
+            args: vec![else_value],
+        };
+
+        let result = self.alloc_value();
+        self.blocks[join_index].arguments = vec![BlockArgument {
+            value: result,
+            ty: bool_type,
+        }];
+        self.active = join_index;
+        Some(result)
     }
 
     /// Validate an instruction against the static `lbm-opcode` registry before
@@ -533,6 +626,34 @@ impl SsaBuilder<'_> {
                     }
                 }
             }
+            KsirExpr::Unary { op, expr, ty, span } => {
+                let operand_id = self.lower_expr(expr)?;
+                let type_op = match op {
+                    KsirUnaryOp::Not => UnaryOp::Not,
+                };
+                if let Err(message) = check_unary(type_op, expr.ty()) {
+                    self.error(DiagnosticCode::K801, message, Some(*span));
+                    return None;
+                }
+                if *ty != Type::bool() {
+                    self.error(
+                        DiagnosticCode::K801,
+                        format!(
+                            "operator {op:?} produces bool but expression declares {}",
+                            ty.display()
+                        ),
+                        Some(*span),
+                    );
+                    return None;
+                }
+                // `!a` is false when a is true, true when a is false.
+                self.lower_bool_diamond(
+                    operand_id,
+                    BoolArm::Const(false),
+                    BoolArm::Const(true),
+                    Some(*span),
+                )
+            }
             KsirExpr::Binary {
                 op,
                 lhs,
@@ -547,40 +668,32 @@ impl SsaBuilder<'_> {
                     KsirBinaryOp::Sub => BinaryOp::Sub,
                     KsirBinaryOp::Mul => BinaryOp::Mul,
                     KsirBinaryOp::Div => BinaryOp::Div,
+                    KsirBinaryOp::Rem => BinaryOp::Rem,
                     KsirBinaryOp::Eq => BinaryOp::Eq,
+                    KsirBinaryOp::Ne => BinaryOp::Ne,
                     KsirBinaryOp::Lt => BinaryOp::Lt,
+                    KsirBinaryOp::Le => BinaryOp::Le,
+                    KsirBinaryOp::Ge => BinaryOp::Ge,
+                    KsirBinaryOp::And => BinaryOp::And,
+                    KsirBinaryOp::Or => BinaryOp::Or,
                 };
                 if let Err(message) = check_binary(type_op, lhs.ty(), rhs.ty()) {
                     self.error(DiagnosticCode::K801, message, Some(*span));
                     return None;
                 }
-                let opcode = match op {
-                    KsirBinaryOp::Add => ids::ADD_U64,
-                    KsirBinaryOp::Sub => ids::SUB_U64,
-                    KsirBinaryOp::Mul => ids::MUL_U64,
-                    KsirBinaryOp::Div => ids::DIV_U64,
-                    KsirBinaryOp::Eq => ids::EQ_U64,
-                    KsirBinaryOp::Lt => ids::LT_U64,
-                };
-                // BSIR 0.1 only registers U64 arithmetic and U64 comparisons:
-                // Eq on bool/bytes/hash256 has no legal opcode and must be
-                // refused instead of emitting EQ.U64 with ill-typed operands.
-                if *lhs.ty() != Type::u64() || *rhs.ty() != Type::u64() {
-                    self.error(
-                        DiagnosticCode::K801,
-                        format!(
-                            "operator {op:?} requires u64 operands in LBM 0.1, got {} and {}",
-                            lhs.ty().display(),
-                            rhs.ty().display()
-                        ),
-                        Some(*span),
-                    );
-                    return None;
-                }
-                let expected_result = if matches!(op, KsirBinaryOp::Eq | KsirBinaryOp::Lt) {
-                    Type::bool()
-                } else {
-                    Type::u64()
+                let expected_result = match op {
+                    KsirBinaryOp::Eq
+                    | KsirBinaryOp::Ne
+                    | KsirBinaryOp::Lt
+                    | KsirBinaryOp::Le
+                    | KsirBinaryOp::Ge
+                    | KsirBinaryOp::And
+                    | KsirBinaryOp::Or => Type::bool(),
+                    KsirBinaryOp::Add
+                    | KsirBinaryOp::Sub
+                    | KsirBinaryOp::Mul
+                    | KsirBinaryOp::Div
+                    | KsirBinaryOp::Rem => Type::u64(),
                 };
                 if *ty != expected_result {
                     self.error(
@@ -594,17 +707,156 @@ impl SsaBuilder<'_> {
                     );
                     return None;
                 }
-                if !self.signature_matches(
-                    opcode,
-                    &[lhs.ty().clone(), rhs.ty().clone()],
-                    ty,
-                    Some(*span),
-                ) {
-                    return None;
+                match op {
+                    KsirBinaryOp::Add
+                    | KsirBinaryOp::Sub
+                    | KsirBinaryOp::Mul
+                    | KsirBinaryOp::Div
+                    | KsirBinaryOp::Eq
+                    | KsirBinaryOp::Lt => {
+                        let opcode = match op {
+                            KsirBinaryOp::Add => ids::ADD_U64,
+                            KsirBinaryOp::Sub => ids::SUB_U64,
+                            KsirBinaryOp::Mul => ids::MUL_U64,
+                            KsirBinaryOp::Div => ids::DIV_U64,
+                            KsirBinaryOp::Eq => ids::EQ_U64,
+                            KsirBinaryOp::Lt => ids::LT_U64,
+                            _ => unreachable!(),
+                        };
+                        // BSIR 0.1 only registers U64 arithmetic and U64 comparisons:
+                        // Eq on bool/bytes/hash256 has no legal opcode and must be
+                        // refused instead of emitting EQ.U64 with ill-typed operands.
+                        if *lhs.ty() != Type::u64() || *rhs.ty() != Type::u64() {
+                            self.error(
+                                DiagnosticCode::K801,
+                                format!(
+                                    "operator {op:?} requires u64 operands in LBM 0.1, got {} and {}",
+                                    lhs.ty().display(),
+                                    rhs.ty().display()
+                                ),
+                                Some(*span),
+                            );
+                            return None;
+                        }
+                        if !self.signature_matches(
+                            opcode,
+                            &[lhs.ty().clone(), rhs.ty().clone()],
+                            ty,
+                            Some(*span),
+                        ) {
+                            return None;
+                        }
+                        let result = self.alloc_value();
+                        self.emit(Some(result), opcode, &[lhs_id, rhs_id], Immediate::None);
+                        Some(result)
+                    }
+                    KsirBinaryOp::Rem => {
+                        if *lhs.ty() != Type::u64() || *rhs.ty() != Type::u64() {
+                            self.error(
+                                DiagnosticCode::K801,
+                                format!(
+                                    "operator {op:?} requires u64 operands in LBM 0.1, got {} and {}",
+                                    lhs.ty().display(),
+                                    rhs.ty().display()
+                                ),
+                                Some(*span),
+                            );
+                            return None;
+                        }
+                        let operands = [Type::u64(), Type::u64()];
+                        if !self.signature_matches(ids::DIV_U64, &operands, ty, Some(*span))
+                            || !self.signature_matches(ids::MUL_U64, &operands, ty, Some(*span))
+                            || !self.signature_matches(ids::SUB_U64, &operands, ty, Some(*span))
+                        {
+                            return None;
+                        }
+                        // `a % b = a - (a / b) * b`. DIV_U64 executes first so a
+                        // zero divisor traps with DIVISION_BY_ZERO as in `/`.
+                        let quotient = self.alloc_value();
+                        let product = self.alloc_value();
+                        let result = self.alloc_value();
+                        self.emit(
+                            Some(quotient),
+                            ids::DIV_U64,
+                            &[lhs_id, rhs_id],
+                            Immediate::None,
+                        );
+                        self.emit(
+                            Some(product),
+                            ids::MUL_U64,
+                            &[quotient, rhs_id],
+                            Immediate::None,
+                        );
+                        self.emit(
+                            Some(result),
+                            ids::SUB_U64,
+                            &[lhs_id, product],
+                            Immediate::None,
+                        );
+                        Some(result)
+                    }
+                    KsirBinaryOp::Ne | KsirBinaryOp::Le | KsirBinaryOp::Ge => {
+                        if *lhs.ty() != Type::u64() || *rhs.ty() != Type::u64() {
+                            self.error(
+                                DiagnosticCode::K801,
+                                format!(
+                                    "operator {op:?} requires u64 operands in LBM 0.1, got {} and {}",
+                                    lhs.ty().display(),
+                                    rhs.ty().display()
+                                ),
+                                Some(*span),
+                            );
+                            return None;
+                        }
+                        let (opcode, operands) = match op {
+                            KsirBinaryOp::Ne => (ids::EQ_U64, [lhs_id, rhs_id]),
+                            KsirBinaryOp::Le => (ids::LT_U64, [rhs_id, lhs_id]),
+                            KsirBinaryOp::Ge => (ids::LT_U64, [lhs_id, rhs_id]),
+                            _ => unreachable!(),
+                        };
+                        if !self.signature_matches(
+                            opcode,
+                            &[Type::u64(), Type::u64()],
+                            ty,
+                            Some(*span),
+                        ) {
+                            return None;
+                        }
+                        let condition = self.alloc_value();
+                        self.emit(Some(condition), opcode, &operands, Immediate::None);
+                        // Negate the base comparison: `!(a == b)`, `!(b < a)`,
+                        // `!(a < b)`.
+                        self.lower_bool_diamond(
+                            condition,
+                            BoolArm::Const(false),
+                            BoolArm::Const(true),
+                            Some(*span),
+                        )
+                    }
+                    KsirBinaryOp::And | KsirBinaryOp::Or => {
+                        if *lhs.ty() != Type::bool() || *rhs.ty() != Type::bool() {
+                            self.error(
+                                DiagnosticCode::K801,
+                                format!(
+                                    "operator {op:?} requires bool operands, got {} and {}",
+                                    lhs.ty().display(),
+                                    rhs.ty().display()
+                                ),
+                                Some(*span),
+                            );
+                            return None;
+                        }
+                        // Both operands are statically 0/1 bools, so the
+                        // diamond yields `a && b` (b when a is true, else
+                        // false) or `a || b` (true when a is true, else b).
+                        let (then_arm, else_arm) = match op {
+                            KsirBinaryOp::And => (BoolArm::Value(rhs_id), BoolArm::Const(false)),
+                            KsirBinaryOp::Or => (BoolArm::Const(true), BoolArm::Value(rhs_id)),
+                            _ => unreachable!(),
+                        };
+                        self.lower_bool_diamond(lhs_id, then_arm, else_arm, Some(*span))
+                    }
                 }
-                let result = self.alloc_value();
-                self.emit(Some(result), opcode, &[lhs_id, rhs_id], Immediate::None);
-                Some(result)
             }
             KsirExpr::Hash(inner, ty, span) => {
                 let inner_id = self.lower_expr(inner)?;
