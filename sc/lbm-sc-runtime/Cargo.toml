@@ -7,7 +7,7 @@ rust-version = "1.85"
 description = "Deterministic fuel-only interpreter and execution evidence for LBM 0.2 Semantic Contract modules"
 
 [dependencies]
-lbm-sc-core = { path = "../lbm-sc-core" }
-lbm-sc-verifier = { path = "../lbm-sc-verifier" }
+lbm-sc-core = { path = "../lbm-sc-core", version = "0.2.0" }
+lbm-sc-verifier = { path = "../lbm-sc-verifier", version = "0.2.0" }
 sha2 = "0.10"
 hex = "0.4"

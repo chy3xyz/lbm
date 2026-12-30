@@ -7,6 +7,6 @@ rust-version = "1.85"
 description = "Fail-closed V1-V9 verifier for the LBM 0.2 Semantic Contract binary format"
 
 [dependencies]
-lbm-sc-core = { path = "../lbm-sc-core" }
+lbm-sc-core = { path = "../lbm-sc-core", version = "0.2.0" }
 sha2 = "0.10"
 hex = "0.4"
