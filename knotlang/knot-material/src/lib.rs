@@ -6,6 +6,8 @@
 //! Materials represent objective objects, physical resources and observable
 //! state. Descriptive text never becomes a verified fact automatically.
 
+use std::collections::HashSet;
+
 use knot_diagnostics::Span;
 use knot_types::{NodeId, SemanticTypeId, Type};
 
@@ -74,12 +76,21 @@ pub struct MaterialNode {
 }
 
 impl MaterialNode {
-    /// True when every property has a type and a state is declared (H1).
+    /// True when every property has a unique identifier and a legal type, and
+    /// a state is declared (H1).
     pub fn has_valid_structure(&self) -> bool {
+        let mut ids = HashSet::new();
         self.state.is_declared()
             && !self.type_id.0.is_empty()
             && self.properties.iter().all(|property| {
-                !property.property_id.is_empty() && property.value_type.is_lbm_executable()
+                !property.property_id.is_empty()
+                    && property.value_type.is_lbm_executable()
+                    && ids.insert(property.property_id.as_str())
             })
+    }
+
+    /// True when this material refers to an external resource (§6.4).
+    pub fn declares_external_resource(&self) -> bool {
+        self.provenance.is_some() || self.effects != 0
     }
 }

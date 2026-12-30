@@ -6,7 +6,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use knot_compiler::{CompilationError, CompilerConfig, compile};
-use knot_diagnostics::{CATALOG, Diagnostic};
+use knot_diagnostics::{CATALOG, Diagnostic, Severity};
 use knot_harmony::HarmonyStatus;
 use knot_ksir::{canonical_bytes, from_canonical_bytes, ksir_hash};
 use knot_lowering::{LoweringContext, TargetVersion, lower_ksir};
@@ -52,6 +52,24 @@ fn codes(error: &CompilationError) -> HashSet<String> {
         .into_iter()
         .map(|diagnostic| diagnostic.code.as_str().to_string())
         .collect()
+}
+
+/// Assert that a negative program fails with a stable diagnostic code emitted
+/// at `error` severity (§12.2).
+fn assert_error_code(source: &str, code: &str) {
+    let error = compile(source, &config()).expect_err("invalid program must be rejected");
+    let diagnostics = error_diagnostics(&error);
+    assert!(!diagnostics.is_empty(), "expected diagnostics for {code}");
+    assert!(
+        diagnostics.iter().all(|d| CATALOG.contains(&d.code)),
+        "diagnostic outside stable catalog: {error}"
+    );
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.code.as_str() == code && d.severity == Severity::Error),
+        "expected error diagnostic {code}, got: {error}"
+    );
 }
 
 fn ksir_of(source: &str) -> (knot_ksir::KsirModule, knot_harmony::HarmonyResult) {
@@ -216,6 +234,16 @@ fn T2_material_symbol_mapping_error() {
     let source = valid_program().replace("    mapping \"scalar projection\";\n", "");
     let error = compile(&source, &config()).expect_err("missing mapping rejected");
     assert!(codes(&error).contains("K701"), "diagnostics: {error}");
+
+    // Mapping text is present, but the material property type is incompatible
+    // with the `Scalar` representation (§13.2 T2).
+    let incompatible =
+        valid_program().replace("    property value: u64;", "    property value: f64;");
+    assert!(
+        incompatible.contains("mapping \"scalar projection\";"),
+        "mapping text must remain present"
+    );
+    assert_error_code(&incompatible, "K701");
 }
 
 #[test]
@@ -232,9 +260,17 @@ fn T3_symbol_meaning_assignment_error() {
 fn T4_material_meaning_conflict() {
     let source = valid_program().replace("    scope Counter;", "    scope CountView;");
     let error = compile(&source, &config()).expect_err("scope conflict rejected");
-    let diagnostics = codes(&error);
+    let diagnostics = error_diagnostics(&error);
+    let (_, harmony) = ksir_of(&source);
+    // §13.2 T4 allows either K703 or Undetermined, depending on rule definition.
     assert!(
-        diagnostics.contains("K703") || diagnostics.contains("K702"),
+        diagnostics
+            .iter()
+            .any(|d| d.code.as_str() == "K703" && d.severity == Severity::Error)
+            || harmony
+                .statuses
+                .iter()
+                .any(|(_, status)| *status == HarmonyStatus::Undetermined),
         "diagnostics: {error}"
     );
 }
@@ -249,7 +285,13 @@ fn T5_capability_missing() {
         );
     let error = compile(&source, &config()).expect_err("missing capability rejected");
     assert!(
-        codes(&error).contains("K601") || codes(&error).contains("K801"),
+        codes(&error).contains("K601"),
+        "capability-missing path must emit K601: {error}"
+    );
+    assert!(
+        error_diagnostics(&error)
+            .iter()
+            .any(|d| d.message.contains("capability index 0 is not declared")),
         "diagnostics: {error}"
     );
 }
@@ -368,4 +410,79 @@ fn ksir_canonical_round_trip_from_compiled_source() {
 #[test]
 fn lowering_target_is_lbm_01() {
     assert_eq!(TargetVersion::Lbm01.abi(), 1);
+}
+
+// §12.2 diagnostic-code trigger coverage. K601 is covered by
+// `verified_authority_is_rejected_by_compiler` and T5, K701 by T2, K702 by T3,
+// K703 by T4, K801 by T6 and `lowering_rejects_unsupported_types`, and the
+// remaining reachable codes by the negative tests below.
+//
+// K901 (LBM canonical encoding failure) is defense-in-depth only: `compile`
+// reaches `encode_to_canonical` after lowering has accepted the KSIR module and
+// produced a canonicalizable BSIR. No KnotLang source can force the encoder to
+// fail, so no synthetic trigger is fabricated.
+
+#[test]
+fn diagnostic_K001_lexical_error() {
+    let source = format!("{}\n@", valid_program());
+    assert_error_code(&source, "K001");
+}
+
+#[test]
+fn diagnostic_K101_syntax_error() {
+    let source = valid_program().replace("fn main() -> u64 {", "fn main( -> u64 {");
+    assert_error_code(&source, "K101");
+}
+
+#[test]
+fn diagnostic_K201_name_resolution_error() {
+    let source = valid_program().replace("    source Counter;", "    source MissingMaterial;");
+    assert_error_code(&source, "K201");
+}
+
+#[test]
+fn diagnostic_K301_type_mismatch() {
+    let source = valid_program().replace("    let a: u64 = 1024;", "    let a: u64 = true;");
+    assert_error_code(&source, "K301");
+}
+
+#[test]
+fn diagnostic_K401_material_definition_incomplete() {
+    let source = valid_program().replace("    state Ready;\n", "");
+    assert_error_code(&source, "K401");
+}
+
+#[test]
+fn diagnostic_K501_symbol_mapping_incomplete() {
+    let source = valid_program().replace(
+        "symbol CountView {\n    representation Scalar;\n    source Counter;\n}",
+        "symbol CountView {\n    representation Scalar;\n    source Counter;\n    property view: string;\n}",
+    );
+    assert_error_code(&source, "K501");
+}
+
+#[test]
+fn diagnostic_K704_global_harmony_failure() {
+    let source = valid_program().replace(
+        "harmony material_meaning Counter -> Compute {\n    condition \"pure state\";\n}\n",
+        "",
+    );
+    assert_error_code(&source, "K704");
+}
+
+#[test]
+fn diagnostic_K1001_independent_verification_failure() {
+    let mut strict = config();
+    strict.policy = lbm_verifier::VerifyPolicy {
+        max_fuel: 1,
+        ..lbm_verifier::VerifyPolicy::default()
+    };
+    let error = compile(valid_program(), &strict).expect_err("strict policy must reject");
+    let diagnostics = error_diagnostics(&error);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.code.as_str() == "K1001" && d.severity == Severity::Error),
+        "diagnostics: {error}"
+    );
 }

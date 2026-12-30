@@ -2,7 +2,7 @@
 //!
 //! The decoder mirrors [`crate::canonical_bytes`] exactly. Untrusted bytes are
 //! bounded in size, item count and recursion depth before any allocation, and
-//! every tag, discriminant and trailing byte is checked.
+//! every tag, discriminant, version, span and trailing byte is checked.
 
 use std::fmt;
 
@@ -25,7 +25,7 @@ use crate::{
     KsirStmt, MappingDefinition, RelationId,
 };
 
-use crate::canonical::KSIR_HASH_DOMAIN;
+use crate::canonical::{KSIR_HASH_DOMAIN, representation_from_label, table};
 
 /// Maximum accepted canonical KSIR byte length.
 const MAX_INPUT_BYTES: usize = 4 * 1024 * 1024;
@@ -156,17 +156,23 @@ impl<'a> Reader<'a> {
 
     fn bool_u32(&mut self) -> Result<bool, KsirDecodeError> {
         match self.u32()? {
-            0 => Ok(false),
-            1 => Ok(true),
+            table::boolean::FALSE => Ok(false),
+            table::boolean::TRUE => Ok(true),
             other => Err(self.fail(format!("invalid boolean discriminant {other}"))),
         }
     }
 
     fn span(&mut self) -> Result<Span, KsirDecodeError> {
+        let source_id = SourceId(self.u32()?);
+        let start = self.u32()?;
+        let end = self.u32()?;
+        if start > end {
+            return Err(self.fail(format!("span start {start} exceeds span end {end}")));
+        }
         Ok(Span {
-            source_id: SourceId(self.u32()?),
-            start: self.u32()?,
-            end: self.u32()?,
+            source_id,
+            start,
+            end,
         })
     }
 
@@ -192,31 +198,31 @@ impl<'a> Reader<'a> {
 fn read_primitive(reader: &mut Reader<'_>) -> Result<PrimitiveType, KsirDecodeError> {
     let name = reader.str()?;
     Ok(match name.as_str() {
-        "unit" => PrimitiveType::Unit,
-        "bool" => PrimitiveType::Bool,
-        "i8" => PrimitiveType::I8,
-        "i16" => PrimitiveType::I16,
-        "i32" => PrimitiveType::I32,
-        "i64" => PrimitiveType::I64,
-        "u8" => PrimitiveType::U8,
-        "u16" => PrimitiveType::U16,
-        "u32" => PrimitiveType::U32,
-        "u64" => PrimitiveType::U64,
-        "f32" => PrimitiveType::F32,
-        "f64" => PrimitiveType::F64,
-        "string" => PrimitiveType::String,
-        "bytes" => PrimitiveType::Bytes,
+        table::primitive::UNIT => PrimitiveType::Unit,
+        table::primitive::BOOL => PrimitiveType::Bool,
+        table::primitive::I8 => PrimitiveType::I8,
+        table::primitive::I16 => PrimitiveType::I16,
+        table::primitive::I32 => PrimitiveType::I32,
+        table::primitive::I64 => PrimitiveType::I64,
+        table::primitive::U8 => PrimitiveType::U8,
+        table::primitive::U16 => PrimitiveType::U16,
+        table::primitive::U32 => PrimitiveType::U32,
+        table::primitive::U64 => PrimitiveType::U64,
+        table::primitive::F32 => PrimitiveType::F32,
+        table::primitive::F64 => PrimitiveType::F64,
+        table::primitive::STRING => PrimitiveType::String,
+        table::primitive::BYTES => PrimitiveType::Bytes,
         other => return Err(reader.fail(format!("unknown primitive type `{other}`"))),
     })
 }
 
 fn read_type(reader: &mut Reader<'_>, depth: usize) -> Result<Type, KsirDecodeError> {
     Reader::depth(depth)?;
-    reader.tag("type")?;
+    reader.tag(table::tag::TYPE)?;
     let next = depth + 1;
     Ok(match reader.u32()? {
-        0 => Type::Primitive(read_primitive(reader)?),
-        1 => {
+        table::type_discriminant::PRIMITIVE => Type::Primitive(read_primitive(reader)?),
+        table::type_discriminant::TUPLE => {
             let count = reader.count()?;
             let mut fields = Vec::with_capacity(count);
             for _ in 0..count {
@@ -224,14 +230,14 @@ fn read_type(reader: &mut Reader<'_>, depth: usize) -> Result<Type, KsirDecodeEr
             }
             Type::Tuple(fields)
         }
-        2 => {
+        table::type_discriminant::ARRAY => {
             let inner = read_type(reader, next)?;
             let len = usize::try_from(reader.u64()?)
                 .map_err(|_| reader.fail("array length exceeds usize"))?;
             Type::Array(Box::new(inner), len)
         }
-        3 => Type::Vector(Box::new(read_type(reader, next)?)),
-        4 => {
+        table::type_discriminant::VECTOR => Type::Vector(Box::new(read_type(reader, next)?)),
+        table::type_discriminant::STRUCT => {
             let name = reader.str()?;
             let count = reader.count()?;
             let mut fields = Vec::with_capacity(count);
@@ -242,7 +248,7 @@ fn read_type(reader: &mut Reader<'_>, depth: usize) -> Result<Type, KsirDecodeEr
             }
             Type::Struct(StructType { name, fields })
         }
-        5 => {
+        table::type_discriminant::ENUM => {
             let name = reader.str()?;
             let count = reader.count()?;
             let mut variants = Vec::with_capacity(count);
@@ -257,13 +263,13 @@ fn read_type(reader: &mut Reader<'_>, depth: usize) -> Result<Type, KsirDecodeEr
             }
             Type::Enum(EnumType { name, variants })
         }
-        6 => Type::Option(Box::new(read_type(reader, next)?)),
-        7 => {
+        table::type_discriminant::OPTION => Type::Option(Box::new(read_type(reader, next)?)),
+        table::type_discriminant::RESULT => {
             let ok = read_type(reader, next)?;
             let err = read_type(reader, next)?;
             Type::Result(Box::new(ok), Box::new(err))
         }
-        8 => {
+        table::type_discriminant::FUNCTION => {
             let count = reader.count()?;
             let mut params = Vec::with_capacity(count);
             for _ in 0..count {
@@ -275,8 +281,8 @@ fn read_type(reader: &mut Reader<'_>, depth: usize) -> Result<Type, KsirDecodeEr
                 returns: Box::new(returns),
             })
         }
-        9 => Type::Reference(Box::new(read_type(reader, next)?)),
-        10 => {
+        table::type_discriminant::REFERENCE => Type::Reference(Box::new(read_type(reader, next)?)),
+        table::type_discriminant::CAPABILITY => {
             let operation = reader.str()?;
             let resource = reader.str()?;
             Type::Capability(CapabilityType {
@@ -284,24 +290,30 @@ fn read_type(reader: &mut Reader<'_>, depth: usize) -> Result<Type, KsirDecodeEr
                 resource,
             })
         }
-        11 => {
+        table::type_discriminant::SEMANTIC => {
             let domain = match reader.u32()? {
-                0 => SemanticDomain::Material,
-                1 => SemanticDomain::Symbol,
-                2 => SemanticDomain::Meaning,
+                table::semantic_domain::MATERIAL => SemanticDomain::Material,
+                table::semantic_domain::SYMBOL => SemanticDomain::Symbol,
+                table::semantic_domain::MEANING => SemanticDomain::Meaning,
                 other => return Err(reader.fail(format!("unknown semantic domain {other}"))),
             };
             let type_id = SemanticTypeId(reader.str()?);
             Type::Semantic(SemanticType { domain, type_id })
         }
-        12 => Type::Hash256,
+        table::type_discriminant::HASH256 => Type::Hash256,
         other => return Err(reader.fail(format!("unknown type discriminant {other}"))),
     })
 }
 
 fn read_header(reader: &mut Reader<'_>) -> Result<KsirHeader, KsirDecodeError> {
-    reader.tag("header")?;
+    reader.tag(table::tag::HEADER)?;
     let ksir_version = reader.str()?;
+    if ksir_version != crate::KSIR_VERSION {
+        return Err(reader.fail(format!(
+            "unsupported KSIR version `{ksir_version}` (expected `{}`)",
+            crate::KSIR_VERSION
+        )));
+    }
     let module_id = reader.str()?;
     let source_hash = reader.str()?;
     let target_abi =
@@ -315,7 +327,7 @@ fn read_header(reader: &mut Reader<'_>) -> Result<KsirHeader, KsirDecodeError> {
 }
 
 fn read_budget(reader: &mut Reader<'_>) -> Result<BudgetSpec, KsirDecodeError> {
-    reader.tag("budget")?;
+    reader.tag(table::tag::BUDGET)?;
     Ok(BudgetSpec {
         fuel: reader.u64()?,
         memory: reader.u64()?,
@@ -327,7 +339,7 @@ fn read_budget(reader: &mut Reader<'_>) -> Result<BudgetSpec, KsirDecodeError> {
 }
 
 fn read_capability(reader: &mut Reader<'_>) -> Result<CapabilitySpec, KsirDecodeError> {
-    reader.tag("capability")?;
+    reader.tag(table::tag::CAPABILITY)?;
     Ok(CapabilitySpec {
         id: reader.str()?,
         operation: reader.str()?,
@@ -337,7 +349,7 @@ fn read_capability(reader: &mut Reader<'_>) -> Result<CapabilitySpec, KsirDecode
 }
 
 fn read_material(reader: &mut Reader<'_>) -> Result<MaterialNode, KsirDecodeError> {
-    reader.tag("material")?;
+    reader.tag(table::tag::MATERIAL)?;
     let id = NodeId(reader.str()?);
     let type_id = SemanticTypeId(reader.str()?);
     let span = reader.span()?;
@@ -348,8 +360,8 @@ fn read_material(reader: &mut Reader<'_>) -> Result<MaterialNode, KsirDecodeErro
         let property_id = reader.str()?;
         let value_type = read_type(reader, 0)?;
         let mutability = match reader.u32()? {
-            0 => Mutability::Immutable,
-            1 => Mutability::Mutable,
+            table::mutability::IMMUTABLE => Mutability::Immutable,
+            table::mutability::MUTABLE => Mutability::Mutable,
             other => return Err(reader.fail(format!("unknown mutability {other}"))),
         };
         properties.push(MaterialProperty {
@@ -359,13 +371,13 @@ fn read_material(reader: &mut Reader<'_>) -> Result<MaterialNode, KsirDecodeErro
         });
     }
     let state = match reader.u32()? {
-        0 => MaterialState::Undeclared,
-        1 => MaterialState::Declared(reader.str()?),
+        table::material_state::UNDECLARED => MaterialState::Undeclared,
+        table::material_state::DECLARED => MaterialState::Declared(reader.str()?),
         other => return Err(reader.fail(format!("unknown material state {other}"))),
     };
     let provenance = match reader.u32()? {
-        0 => None,
-        1 => Some(Provenance {
+        table::provenance::NONE => None,
+        table::provenance::SOME => Some(Provenance {
             source: reader.str()?,
             description: reader.str()?,
         }),
@@ -383,20 +395,22 @@ fn read_material(reader: &mut Reader<'_>) -> Result<MaterialNode, KsirDecodeErro
 }
 
 fn read_symbol(reader: &mut Reader<'_>) -> Result<SymbolNode, KsirDecodeError> {
-    reader.tag("symbol")?;
+    reader.tag(table::tag::SYMBOL)?;
     let id = NodeId(reader.str()?);
     let type_id = SemanticTypeId(reader.str()?);
     let span = reader.span()?;
     let kind_name = reader.str()?;
-    let representation = if kind_name == "Custom" {
+    // Only the explicit `Custom` tag carries a trailing custom name. Any other
+    // unknown label must be rejected so `encode(decode(b)) == b` is preserved.
+    let representation = if kind_name.as_str() == table::representation::CUSTOM {
         RepresentationKind::Custom(reader.str()?)
     } else {
-        RepresentationKind::parse_name(&kind_name)
+        representation_from_label(&kind_name)
             .ok_or_else(|| reader.fail(format!("invalid representation `{kind_name}`")))?
     };
     let source = match reader.u32()? {
-        0 => None,
-        1 => Some(NodeId(reader.str()?)),
+        table::symbol_source::NONE => None,
+        table::symbol_source::SOME => Some(NodeId(reader.str()?)),
         other => return Err(reader.fail(format!("unknown symbol source tag {other}"))),
     };
     let count = reader.count()?;
@@ -418,7 +432,7 @@ fn read_symbol(reader: &mut Reader<'_>) -> Result<SymbolNode, KsirDecodeError> {
 }
 
 fn read_meaning(reader: &mut Reader<'_>) -> Result<MeaningNode, KsirDecodeError> {
-    reader.tag("meaning")?;
+    reader.tag(table::tag::MEANING)?;
     let id = NodeId(reader.str()?);
     let type_id = SemanticTypeId(reader.str()?);
     let span = reader.span()?;
@@ -430,8 +444,13 @@ fn read_meaning(reader: &mut Reader<'_>) -> Result<MeaningNode, KsirDecodeError>
     };
     let priority = Priority(reader.u32()?);
     let authority_name = reader.str()?;
-    let authority = MeaningAuthority::parse_name(&authority_name)
-        .ok_or_else(|| reader.fail(format!("unknown authority `{authority_name}`")))?;
+    let authority = match authority_name.as_str() {
+        table::authority::DECLARED => MeaningAuthority::Declared,
+        table::authority::DERIVED => MeaningAuthority::Derived,
+        table::authority::AUTHORIZED => MeaningAuthority::Authorized,
+        table::authority::VERIFIED => MeaningAuthority::Verified,
+        other => return Err(reader.fail(format!("unknown authority `{other}`"))),
+    };
     let condition_count = reader.count()?;
     let mut conditions = Vec::with_capacity(condition_count);
     for _ in 0..condition_count {
@@ -459,16 +478,16 @@ fn read_meaning(reader: &mut Reader<'_>) -> Result<MeaningNode, KsirDecodeError>
 }
 
 fn read_relation(reader: &mut Reader<'_>) -> Result<HarmonyRelation, KsirDecodeError> {
-    reader.tag("relation")?;
+    reader.tag(table::tag::RELATION)?;
     let id = RelationId(reader.str()?);
     let source = NodeId(reader.str()?);
     let target = NodeId(reader.str()?);
     let kind_name = reader.str()?;
     let kind = match kind_name.as_str() {
-        "material_symbol" => HarmonyRelationKind::MaterialSymbol,
-        "symbol_meaning" => HarmonyRelationKind::SymbolMeaning,
-        "material_meaning" => HarmonyRelationKind::MaterialMeaning,
-        "cross_source" => HarmonyRelationKind::CrossSource,
+        table::relation_kind::MATERIAL_SYMBOL => HarmonyRelationKind::MaterialSymbol,
+        table::relation_kind::SYMBOL_MEANING => HarmonyRelationKind::SymbolMeaning,
+        table::relation_kind::MATERIAL_MEANING => HarmonyRelationKind::MaterialMeaning,
+        table::relation_kind::CROSS_SOURCE => HarmonyRelationKind::CrossSource,
         other => return Err(reader.fail(format!("unknown relation kind `{other}`"))),
     };
     let rule = reader.str()?;
@@ -491,7 +510,7 @@ fn read_relation(reader: &mut Reader<'_>) -> Result<HarmonyRelation, KsirDecodeE
 }
 
 fn read_constraint(reader: &mut Reader<'_>) -> Result<HarmonyConstraint, KsirDecodeError> {
-    reader.tag("constraint")?;
+    reader.tag(table::tag::CONSTRAINT)?;
     Ok(HarmonyConstraint {
         id: ConstraintId(reader.str()?),
         subject: NodeId(reader.str()?),
@@ -506,22 +525,26 @@ fn read_constraint(reader: &mut Reader<'_>) -> Result<HarmonyConstraint, KsirDec
 
 fn read_expr(reader: &mut Reader<'_>, depth: usize) -> Result<KsirExpr, KsirDecodeError> {
     Reader::depth(depth)?;
-    reader.tag("expr")?;
+    reader.tag(table::tag::EXPR)?;
     let next = depth + 1;
     Ok(match reader.u32()? {
-        0 => KsirExpr::Int(reader.u64()?, read_type(reader, 0)?, reader.span()?),
-        1 => KsirExpr::Bool(reader.bool_u32()?, read_type(reader, 0)?, reader.span()?),
-        2 => KsirExpr::Str(reader.str()?, read_type(reader, 0)?, reader.span()?),
-        3 => KsirExpr::Bytes(reader.bytes()?, read_type(reader, 0)?, reader.span()?),
-        4 => KsirExpr::Var(reader.str()?, read_type(reader, 0)?, reader.span()?),
-        5 => {
+        table::expr::INT => KsirExpr::Int(reader.u64()?, read_type(reader, 0)?, reader.span()?),
+        table::expr::BOOL => {
+            KsirExpr::Bool(reader.bool_u32()?, read_type(reader, 0)?, reader.span()?)
+        }
+        table::expr::STR => KsirExpr::Str(reader.str()?, read_type(reader, 0)?, reader.span()?),
+        table::expr::BYTES => {
+            KsirExpr::Bytes(reader.bytes()?, read_type(reader, 0)?, reader.span()?)
+        }
+        table::expr::VAR => KsirExpr::Var(reader.str()?, read_type(reader, 0)?, reader.span()?),
+        table::expr::BINARY => {
             let op = match reader.u32()? {
-                0 => KsirBinaryOp::Add,
-                1 => KsirBinaryOp::Sub,
-                2 => KsirBinaryOp::Mul,
-                3 => KsirBinaryOp::Div,
-                4 => KsirBinaryOp::Eq,
-                5 => KsirBinaryOp::Lt,
+                table::binary_op::ADD => KsirBinaryOp::Add,
+                table::binary_op::SUB => KsirBinaryOp::Sub,
+                table::binary_op::MUL => KsirBinaryOp::Mul,
+                table::binary_op::DIV => KsirBinaryOp::Div,
+                table::binary_op::EQ => KsirBinaryOp::Eq,
+                table::binary_op::LT => KsirBinaryOp::Lt,
                 other => return Err(reader.fail(format!("unknown binary op {other}"))),
             };
             let lhs = Box::new(read_expr(reader, next)?);
@@ -536,12 +559,12 @@ fn read_expr(reader: &mut Reader<'_>, depth: usize) -> Result<KsirExpr, KsirDeco
                 span,
             }
         }
-        6 => KsirExpr::Hash(
+        table::expr::HASH => KsirExpr::Hash(
             Box::new(read_expr(reader, next)?),
             read_type(reader, 0)?,
             reader.span()?,
         ),
-        7 => {
+        table::expr::CAP_CALL => {
             let index = reader.u32()?;
             let arg = Box::new(read_expr(reader, next)?);
             let ty = read_type(reader, 0)?;
@@ -553,7 +576,7 @@ fn read_expr(reader: &mut Reader<'_>, depth: usize) -> Result<KsirExpr, KsirDeco
                 span,
             }
         }
-        8 => {
+        table::expr::CALL => {
             let name = reader.str()?;
             let count = reader.count()?;
             let mut args = Vec::with_capacity(count);
@@ -575,16 +598,16 @@ fn read_expr(reader: &mut Reader<'_>, depth: usize) -> Result<KsirExpr, KsirDeco
 
 fn read_stmt(reader: &mut Reader<'_>, depth: usize) -> Result<KsirStmt, KsirDecodeError> {
     Reader::depth(depth)?;
-    reader.tag("stmt")?;
+    reader.tag(table::tag::STMT)?;
     let next = depth + 1;
     Ok(match reader.u32()? {
-        0 => KsirStmt::Let {
+        table::stmt::LET => KsirStmt::Let {
             name: reader.str()?,
             ty: read_type(reader, 0)?,
             value: read_expr(reader, next)?,
             span: reader.span()?,
         },
-        1 => {
+        table::stmt::RETURN => {
             let has_value = reader.bool_u32()?;
             let value = if has_value {
                 Some(read_expr(reader, next)?)
@@ -596,7 +619,7 @@ fn read_stmt(reader: &mut Reader<'_>, depth: usize) -> Result<KsirStmt, KsirDeco
                 span: reader.span()?,
             }
         }
-        2 => {
+        table::stmt::IF => {
             let condition = read_expr(reader, next)?;
             let then_count = reader.count()?;
             let mut then_body = Vec::with_capacity(then_count);
@@ -620,7 +643,7 @@ fn read_stmt(reader: &mut Reader<'_>, depth: usize) -> Result<KsirStmt, KsirDeco
 }
 
 fn read_function(reader: &mut Reader<'_>) -> Result<KsirFunction, KsirDecodeError> {
-    reader.tag("function")?;
+    reader.tag(table::tag::FUNCTION)?;
     let id = crate::FunctionId(reader.u32()?);
     let name = reader.str()?;
     let effects = reader.u64()?;
@@ -656,8 +679,9 @@ fn read_function(reader: &mut Reader<'_>) -> Result<KsirFunction, KsirDecodeErro
 
 /// Decode canonical KSIR bytes produced by [`crate::canonical_bytes`].
 ///
-/// Fails closed on malformed domain prefix, tags, discriminants, UTF-8,
-/// out-of-range lengths, trailing bytes or excessive nesting.
+/// Fails closed on malformed domain prefix, KSIR version, tags, discriminants,
+/// reversed spans, invalid representations, UTF-8, out-of-range lengths,
+/// trailing bytes or excessive nesting.
 pub fn from_canonical_bytes(bytes: &[u8]) -> Result<KsirModule, KsirDecodeError> {
     let mut reader = Reader::new(bytes)?;
     let header = read_header(&mut reader)?;

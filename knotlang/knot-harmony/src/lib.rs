@@ -6,14 +6,16 @@
 //! The engine answers H1–H7 over a KSIR module and returns one of
 //! `Valid`, `Invalid` or `Undetermined` per check. `Undetermined` is never
 //! silently promoted to `Valid`, and external facts are never forged as
-//! static proofs.
+//! static proofs (§7.5, §11.3.5-6).
 
 use knot_diagnostics::{DiagnosticCode, Span};
-use knot_ksir::{HarmonyConstraint, HarmonyRelation, HarmonyRelationKind, KsirModule};
-use knot_material::MaterialNode;
-use knot_meaning::{MeaningAuthority, MeaningNode};
+use knot_ksir::{
+    ConstraintId, HarmonyConstraint, HarmonyRelation, HarmonyRelationKind, KsirModule, RelationId,
+};
+use knot_material::{MaterialNode, MaterialState};
+use knot_meaning::{MeaningAuthority, MeaningCondition, MeaningNode};
 use knot_symbol::{RepresentationKind, SymbolNode};
-use knot_types::effect_compatible;
+use knot_types::{NodeId, effect_compatible};
 
 /// One of the seven Harmony checks (§7.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -142,6 +144,8 @@ pub struct HarmonyResult {
     pub diagnostics: Vec<HarmonyDiagnostic>,
     /// Evidence records for every evaluated subject.
     pub evidence: Vec<HarmonyEvidence>,
+    /// Per-relation outcomes of H4–H6, used by H7 combination checks.
+    pub relation_statuses: Vec<(RelationId, HarmonyStatus)>,
 }
 
 /// Run H1–H7 on `module`.
@@ -152,147 +156,30 @@ pub fn verify(module: &KsirModule) -> HarmonyResult {
         statuses: Vec::new(),
         diagnostics: Vec::new(),
         evidence: Vec::new(),
+        relation_statuses: Vec::new(),
     };
 
     // H1: material validity.
     let mut h1 = HarmonyStatus::Valid;
     for material in &module.materials {
-        if !material_valid(material) {
-            h1 = HarmonyStatus::Invalid;
-            report(
-                HarmonyEvidence {
-                    check: HarmonyCheck::MaterialValidity,
-                    status: HarmonyStatus::Invalid,
-                    subject: material.id.0.to_string(),
-                    required_effect: material.effects,
-                    required_capability: None,
-                    require_runtime_check: false,
-                },
-                Some(format!(
-                    "material `{}` lacks typed properties or a declared state",
-                    material.id.0
-                )),
-                Some(material.span),
-                Some("declare `state` and at least one typed `property`".into()),
-                &mut result,
-            );
-        } else {
-            report(
-                HarmonyEvidence {
-                    check: HarmonyCheck::MaterialValidity,
-                    status: HarmonyStatus::Valid,
-                    subject: material.id.0.to_string(),
-                    required_effect: material.effects,
-                    required_capability: None,
-                    require_runtime_check: false,
-                },
-                None,
-                None,
-                None,
-                &mut result,
-            );
-        }
+        let status = check_material(module, material, &mut result);
+        h1 = merge_status(h1, status);
     }
     result.statuses.push((HarmonyCheck::MaterialValidity, h1));
 
     // H2: symbol validity.
     let mut h2 = HarmonyStatus::Valid;
     for symbol in &module.symbols {
-        if !symbol.has_valid_structure() {
-            h2 = HarmonyStatus::Invalid;
-            report(
-                HarmonyEvidence {
-                    check: HarmonyCheck::SymbolValidity,
-                    status: HarmonyStatus::Invalid,
-                    subject: symbol.id.0.to_string(),
-                    required_effect: 0,
-                    required_capability: None,
-                    require_runtime_check: false,
-                },
-                Some(format!(
-                    "symbol `{}` lacks a valid representation or typed properties",
-                    symbol.id.0
-                )),
-                Some(symbol.span),
-                Some("declare `representation` and typed `property` fields".into()),
-                &mut result,
-            );
-        } else {
-            report(
-                HarmonyEvidence {
-                    check: HarmonyCheck::SymbolValidity,
-                    status: HarmonyStatus::Valid,
-                    subject: symbol.id.0.to_string(),
-                    required_effect: 0,
-                    required_capability: None,
-                    require_runtime_check: false,
-                },
-                None,
-                None,
-                None,
-                &mut result,
-            );
-        }
+        let status = check_symbol(module, symbol, &mut result);
+        h2 = merge_status(h2, status);
     }
     result.statuses.push((HarmonyCheck::SymbolValidity, h2));
 
     // H3: meaning validity.
     let mut h3 = HarmonyStatus::Valid;
     for meaning in &module.meanings {
-        if meaning.authority == MeaningAuthority::Verified {
-            h3 = HarmonyStatus::Invalid;
-            report(
-                HarmonyEvidence {
-            check: HarmonyCheck::MeaningValidity,
-            status: HarmonyStatus::Invalid,
-            subject: meaning.id.0.to_string(),
-            required_effect: meaning.evidence_policy.allowed_effects,
-            required_capability: None,
-            require_runtime_check: false,
-        },
-                Some(format!(
-                    "meaning `{}` declares `Verified` authority; the compiler MUST NOT assign Verified from source text",
-                    meaning.id.0
-                )),
-                Some(meaning.span),
-                Some("use `Declared`, `Derived` or `Authorized` and record verification evidence separately".into()),
-                &mut result,
-            );
-        } else if !meaning.has_valid_structure() {
-            h3 = HarmonyStatus::Invalid;
-            report(
-                HarmonyEvidence {
-                    check: HarmonyCheck::MeaningValidity,
-                    status: HarmonyStatus::Invalid,
-                    subject: meaning.id.0.to_string(),
-                    required_effect: meaning.evidence_policy.allowed_effects,
-                    required_capability: None,
-                    require_runtime_check: false,
-                },
-                Some(format!(
-                    "meaning `{}` lacks an intent, scope or explicit condition",
-                    meaning.id.0
-                )),
-                Some(meaning.span),
-                Some("declare `intent`, `scope` and at least one `condition`".into()),
-                &mut result,
-            );
-        } else {
-            report(
-                HarmonyEvidence {
-                    check: HarmonyCheck::MeaningValidity,
-                    status: HarmonyStatus::Valid,
-                    subject: meaning.id.0.to_string(),
-                    required_effect: meaning.evidence_policy.allowed_effects,
-                    required_capability: None,
-                    require_runtime_check: meaning.evidence_policy.require_runtime_check,
-                },
-                None,
-                None,
-                None,
-                &mut result,
-            );
-        }
+        let status = check_meaning(module, meaning, &mut result);
+        h3 = merge_status(h3, status);
     }
     result.statuses.push((HarmonyCheck::MeaningValidity, h3));
 
@@ -300,9 +187,8 @@ pub fn verify(module: &KsirModule) -> HarmonyResult {
     let mut h4 = HarmonyStatus::Valid;
     for relation in relations_of(module, HarmonyRelationKind::MaterialSymbol) {
         let status = check_material_symbol(module, relation, &mut result);
-        if status != HarmonyStatus::Valid {
-            h4 = merge_status(h4, status);
-        }
+        result.relation_statuses.push((relation.id.clone(), status));
+        h4 = merge_status(h4, status);
     }
     result
         .statuses
@@ -312,9 +198,8 @@ pub fn verify(module: &KsirModule) -> HarmonyResult {
     let mut h5 = HarmonyStatus::Valid;
     for relation in relations_of(module, HarmonyRelationKind::SymbolMeaning) {
         let status = check_symbol_meaning(module, relation, &mut result);
-        if status != HarmonyStatus::Valid {
-            h5 = merge_status(h5, status);
-        }
+        result.relation_statuses.push((relation.id.clone(), status));
+        h5 = merge_status(h5, status);
     }
     result
         .statuses
@@ -324,15 +209,14 @@ pub fn verify(module: &KsirModule) -> HarmonyResult {
     let mut h6 = HarmonyStatus::Valid;
     for relation in relations_of(module, HarmonyRelationKind::MaterialMeaning) {
         let status = check_material_meaning(module, relation, &mut result);
-        if status != HarmonyStatus::Valid {
-            h6 = merge_status(h6, status);
-        }
+        result.relation_statuses.push((relation.id.clone(), status));
+        h6 = merge_status(h6, status);
     }
     result
         .statuses
         .push((HarmonyCheck::MaterialMeaningConsistency, h6));
 
-    // H7: global harmony consistency.
+    // H7: global harmony consistency (includes CrossSource combination checks).
     let h7 = check_global(module, &mut result);
     result
         .statuses
@@ -354,10 +238,6 @@ fn merge_status(current: HarmonyStatus, next: HarmonyStatus) -> HarmonyStatus {
         }
         _ => HarmonyStatus::Valid,
     }
-}
-
-fn material_valid(material: &MaterialNode) -> bool {
-    material.has_valid_structure()
 }
 
 fn relations_of(
@@ -382,11 +262,71 @@ fn find_meaning<'a>(module: &'a KsirModule, name: &str) -> Option<&'a MeaningNod
     module.meanings.iter().find(|node| node.id.0 == name)
 }
 
+fn find_constraint<'a>(module: &'a KsirModule, id: &ConstraintId) -> Option<&'a HarmonyConstraint> {
+    module
+        .constraints
+        .iter()
+        .find(|constraint| &constraint.id == id)
+}
+
+/// Any declared semantic node, used to verify endpoint existence across domains.
+#[derive(Clone, Copy)]
+enum NodeRef<'a> {
+    Material(&'a MaterialNode),
+    Symbol(&'a SymbolNode),
+    Meaning(&'a MeaningNode),
+}
+
+impl<'a> NodeRef<'a> {
+    fn id(&self) -> &'a NodeId {
+        match self {
+            Self::Material(node) => &node.id,
+            Self::Symbol(node) => &node.id,
+            Self::Meaning(node) => &node.id,
+        }
+    }
+
+    fn effects(&self) -> u64 {
+        match self {
+            Self::Material(node) => node.effects,
+            Self::Symbol(_) => 0,
+            Self::Meaning(node) => node.evidence_policy.allowed_effects,
+        }
+    }
+
+    fn needs_runtime_observation(&self) -> bool {
+        match self {
+            Self::Material(node) => node.declares_external_resource(),
+            Self::Symbol(_) => false,
+            Self::Meaning(node) => {
+                node.evidence_policy.allowed_effects != 0
+                    || node.evidence_policy.require_runtime_check
+            }
+        }
+    }
+}
+
+fn find_node<'a>(module: &'a KsirModule, name: &str) -> Option<NodeRef<'a>> {
+    if let Some(material) = find_material(module, name) {
+        return Some(NodeRef::Material(material));
+    }
+    if let Some(symbol) = find_symbol(module, name) {
+        return Some(NodeRef::Symbol(symbol));
+    }
+    find_meaning(module, name).map(NodeRef::Meaning)
+}
+
 fn record(
-    evidence: HarmonyEvidence,
+    mut evidence: HarmonyEvidence,
     diagnostic: Option<HarmonyDiagnostic>,
+    module: &KsirModule,
     result: &mut HarmonyResult,
 ) {
+    // §7.5 / §11.3.6: every effectful evidence record must name the capability
+    // needed for its runtime check, even when no grant was declared.
+    if evidence.required_effect != 0 && evidence.required_capability.is_none() {
+        evidence.required_capability = find_capability_for_effect(module, evidence.required_effect);
+    }
     if let Some(diagnostic) = diagnostic {
         result.diagnostics.push(diagnostic);
     }
@@ -399,6 +339,7 @@ fn report(
     message: Option<String>,
     span: Option<Span>,
     help: Option<String>,
+    module: &KsirModule,
     result: &mut HarmonyResult,
 ) {
     let diagnostic = message.map(|message| HarmonyDiagnostic {
@@ -409,7 +350,7 @@ fn report(
         span,
         help,
     });
-    record(evidence, diagnostic, result);
+    record(evidence, diagnostic, module, result);
 }
 
 fn emit(
@@ -417,6 +358,7 @@ fn emit(
     message: impl Into<String>,
     span: Option<Span>,
     help: Option<String>,
+    module: &KsirModule,
     result: &mut HarmonyResult,
 ) -> HarmonyStatus {
     let status = evidence.status;
@@ -428,8 +370,293 @@ fn emit(
         span,
         help,
     };
-    record(evidence, Some(diagnostic), result);
+    record(evidence, Some(diagnostic), module, result);
     status
+}
+
+fn check_material(
+    module: &KsirModule,
+    material: &MaterialNode,
+    result: &mut HarmonyResult,
+) -> HarmonyStatus {
+    let check = HarmonyCheck::MaterialValidity;
+    let evidence = |status: HarmonyStatus, require_runtime_check: bool| HarmonyEvidence {
+        check,
+        status,
+        subject: material.id.0.clone(),
+        required_effect: material.effects,
+        required_capability: None,
+        require_runtime_check,
+    };
+    if !material.has_valid_structure() {
+        return emit(
+            evidence(HarmonyStatus::Invalid, false),
+            format!(
+                "material `{}` lacks typed properties, unique property ids or a declared state",
+                material.id.0
+            ),
+            Some(material.span),
+            Some("declare `state` and at least one uniquely named typed `property`".into()),
+            module,
+            result,
+        );
+    }
+    if !effect_compatible(module.effects, material.effects) {
+        return emit(
+            evidence(HarmonyStatus::Invalid, false),
+            format!(
+                "material `{}` requires effects not declared by the module",
+                material.id.0
+            ),
+            Some(material.span),
+            None,
+            module,
+            result,
+        );
+    }
+    let provenance_complete = material.provenance.as_ref().is_some_and(|provenance| {
+        !provenance.source.is_empty() && !provenance.description.is_empty()
+    });
+    if material.provenance.is_some() && !provenance_complete {
+        return emit(
+            evidence(HarmonyStatus::Invalid, false),
+            format!(
+                "material `{}` declares incomplete external provenance",
+                material.id.0
+            ),
+            Some(material.span),
+            Some("record both the external source and its provenance description".into()),
+            module,
+            result,
+        );
+    }
+    if material.provenance.is_some() && material.effects == 0 {
+        return emit(
+            evidence(HarmonyStatus::Invalid, false),
+            format!(
+                "material `{}` declares an external resource without any effect",
+                material.id.0
+            ),
+            Some(material.span),
+            Some("declare the effect required to observe or mutate the external resource".into()),
+            module,
+            result,
+        );
+    }
+    // §6.4 / §7.5: an effectful external resource needs both provenance and a
+    // matching capability; lacking either one cannot be statically proven.
+    if material.effects != 0 && material.provenance.is_none() {
+        return emit(
+            evidence(HarmonyStatus::Undetermined, true),
+            format!(
+                "material `{}` has external effects but no provenance for the external resource",
+                material.id.0
+            ),
+            Some(material.span),
+            Some("declare provenance and a matching capability for the external resource".into()),
+            module,
+            result,
+        );
+    }
+    if material.effects != 0 && find_capability_for_effect(module, material.effects).is_none() {
+        return emit(
+            evidence(HarmonyStatus::Undetermined, true),
+            format!(
+                "material `{}` depends on external effects without a matching capability",
+                material.id.0
+            ),
+            Some(material.span),
+            Some("declare a capability covering the material effects".into()),
+            module,
+            result,
+        );
+    }
+    report(
+        evidence(HarmonyStatus::Valid, false),
+        None,
+        None,
+        None,
+        module,
+        result,
+    );
+    HarmonyStatus::Valid
+}
+
+fn check_symbol(
+    module: &KsirModule,
+    symbol: &SymbolNode,
+    result: &mut HarmonyResult,
+) -> HarmonyStatus {
+    let check = HarmonyCheck::SymbolValidity;
+    let source_material = symbol
+        .source
+        .as_ref()
+        .and_then(|source| find_material(module, &source.0));
+    let required_effect = source_material.map_or(0, |material| material.effects);
+    let evidence = |status: HarmonyStatus, require_runtime_check: bool| HarmonyEvidence {
+        check,
+        status,
+        subject: symbol.id.0.clone(),
+        required_effect,
+        required_capability: None,
+        require_runtime_check,
+    };
+    if !symbol.has_valid_structure() {
+        return emit(
+            evidence(HarmonyStatus::Invalid, false),
+            format!(
+                "symbol `{}` lacks a valid type, unique typed properties or legal property types",
+                symbol.id.0
+            ),
+            Some(symbol.span),
+            Some("declare unique property identifiers with LBM-executable types".into()),
+            module,
+            result,
+        );
+    }
+    if !symbol.representation.is_known() {
+        return emit(
+            evidence(HarmonyStatus::Undetermined, true),
+            format!(
+                "symbol `{}` uses unknown representation {:?}; no static mapping rule exists",
+                symbol.id.0, symbol.representation
+            ),
+            Some(symbol.span),
+            Some("declare a known RepresentationKind variant".into()),
+            module,
+            result,
+        );
+    }
+    if let Some(source) = &symbol.source {
+        match find_node(module, &source.0) {
+            None => {
+                return emit(
+                    evidence(HarmonyStatus::Invalid, false),
+                    format!(
+                        "symbol `{}` declares undeclared source `{}`",
+                        symbol.id.0, source.0
+                    ),
+                    Some(symbol.span),
+                    Some("point `source` to a declared material node".into()),
+                    module,
+                    result,
+                );
+            }
+            Some(NodeRef::Material(_)) => {}
+            Some(other) => {
+                return emit(
+                    evidence(HarmonyStatus::Invalid, false),
+                    format!(
+                        "symbol `{}` source `{}` must refer to a declared material",
+                        symbol.id.0,
+                        other.id().0
+                    ),
+                    Some(symbol.span),
+                    None,
+                    module,
+                    result,
+                );
+            }
+        }
+    }
+    report(
+        evidence(HarmonyStatus::Valid, false),
+        None,
+        None,
+        None,
+        module,
+        result,
+    );
+    HarmonyStatus::Valid
+}
+
+fn check_meaning(
+    module: &KsirModule,
+    meaning: &MeaningNode,
+    result: &mut HarmonyResult,
+) -> HarmonyStatus {
+    let check = HarmonyCheck::MeaningValidity;
+    let evidence = |status: HarmonyStatus, require_runtime_check: bool| HarmonyEvidence {
+        check,
+        status,
+        subject: meaning.id.0.clone(),
+        required_effect: meaning.evidence_policy.allowed_effects,
+        required_capability: None,
+        require_runtime_check,
+    };
+    if meaning.authority == MeaningAuthority::Verified {
+        return emit(
+            evidence(HarmonyStatus::Invalid, false),
+            format!(
+                "meaning `{}` declares `Verified` authority; the compiler MUST NOT assign Verified from source text",
+                meaning.id.0
+            ),
+            Some(meaning.span),
+            Some("use `Declared`, `Derived` or `Authorized` and record verification evidence separately".into()),
+            module,
+            result,
+        );
+    }
+    if !meaning.has_valid_structure() {
+        return emit(
+            evidence(HarmonyStatus::Invalid, false),
+            format!(
+                "meaning `{}` lacks an intent, scope or explicit condition",
+                meaning.id.0
+            ),
+            Some(meaning.span),
+            Some("declare `intent`, `scope` and at least one `condition`".into()),
+            module,
+            result,
+        );
+    }
+    if find_node(module, &meaning.intent.scope.target.0).is_none() {
+        return emit(
+            evidence(HarmonyStatus::Invalid, false),
+            format!(
+                "meaning `{}` intent scope `{}` is not declared",
+                meaning.id.0, meaning.intent.scope.target.0
+            ),
+            Some(meaning.span),
+            Some("point `scope` to a declared material, symbol or meaning node".into()),
+            module,
+            result,
+        );
+    }
+    // §6.6 / H3: `Authorized` asserts an external grant. Natural-language
+    // conditions are documentation and never establish traceable authority.
+    if meaning.authority.requires_external_grant() {
+        let grant = find_capability_for_effect(module, meaning.evidence_policy.allowed_effects)
+            .and_then(|index| module.capabilities.get(index as usize));
+        let traceable = grant
+            .is_some_and(|capability| !capability.id.is_empty() && !capability.resource.is_empty())
+            && meaning.evidence_policy.allowed_effects != 0;
+        if !traceable {
+            return emit(
+                evidence(HarmonyStatus::Undetermined, true),
+                format!(
+                    "meaning `{}` declares `Authorized` authority without a traceable capability grant",
+                    meaning.id.0
+                ),
+                Some(meaning.span),
+                Some("declare a capability with an explicit id and target resource covering the meaning effects".into()),
+                module,
+                result,
+            );
+        }
+    }
+    report(
+        evidence(
+            HarmonyStatus::Valid,
+            meaning.evidence_policy.require_runtime_check,
+        ),
+        None,
+        None,
+        None,
+        module,
+        result,
+    );
+    HarmonyStatus::Valid
 }
 
 fn check_material_symbol(
@@ -438,77 +665,77 @@ fn check_material_symbol(
     result: &mut HarmonyResult,
 ) -> HarmonyStatus {
     let check = HarmonyCheck::MaterialSymbolConsistency;
+    let mut required_effect = 0;
+    let evidence =
+        |status: HarmonyStatus, effect: u64, require_runtime_check: bool| HarmonyEvidence {
+            check,
+            status,
+            subject: relation.id.0.to_string(),
+            required_effect: effect,
+            required_capability: None,
+            require_runtime_check,
+        };
     let Some(material) = find_material(module, &relation.source.0) else {
         return emit(
-            HarmonyEvidence {
-                check,
-                status: HarmonyStatus::Invalid,
-                subject: relation.id.0.to_string(),
-                required_effect: 0,
-                required_capability: None,
-                require_runtime_check: false,
-            },
+            evidence(HarmonyStatus::Invalid, 0, false),
             format!(
                 "material-symbol source `{}` is not declared",
                 relation.source.0
             ),
             Some(relation.span),
             None,
+            module,
             result,
         );
     };
+    required_effect |= material.effects;
     let Some(symbol) = find_symbol(module, &relation.target.0) else {
         return emit(
-            HarmonyEvidence {
-                check,
-                status: HarmonyStatus::Invalid,
-                subject: relation.id.0.to_string(),
-                required_effect: material.effects,
-                required_capability: None,
-                require_runtime_check: false,
-            },
+            evidence(HarmonyStatus::Invalid, required_effect, false),
             format!(
                 "material-symbol target `{}` is not declared",
                 relation.target.0
             ),
             Some(relation.span),
             None,
+            module,
             result,
         );
     };
     if !relation.mapping.declared || relation.mapping.rule.is_empty() {
         return emit(
-            HarmonyEvidence {
-                check,
-                status: HarmonyStatus::Invalid,
-                subject: relation.id.0.to_string(),
-                required_effect: material.effects,
-                required_capability: None,
-                require_runtime_check: false,
-            },
+            evidence(HarmonyStatus::Invalid, required_effect, false),
             format!("relation `{}` has no explicit mapping rule", relation.id.0),
             Some(relation.span),
             Some("add `mapping \"...\";` inside the harmony block".into()),
+            module,
+            result,
+        );
+    }
+    if !effect_compatible(module.effects, required_effect) {
+        return emit(
+            evidence(HarmonyStatus::Invalid, required_effect, false),
+            format!(
+                "material `{}` requires effects not declared by the module",
+                material.id.0
+            ),
+            Some(material.span),
+            None,
+            module,
             result,
         );
     }
     if let Some(source) = &symbol.source {
         if source != &material.id {
             return emit(
-                HarmonyEvidence {
-                    check,
-                    status: HarmonyStatus::Invalid,
-                    subject: relation.id.0.to_string(),
-                    required_effect: material.effects,
-                    required_capability: None,
-                    require_runtime_check: false,
-                },
+                evidence(HarmonyStatus::Invalid, required_effect, false),
                 format!(
                     "symbol `{}` declares source `{}`, conflicting with material `{}`",
                     symbol.id.0, source.0, material.id.0
                 ),
                 Some(symbol.span),
                 None,
+                module,
                 result,
             );
         }
@@ -523,51 +750,50 @@ fn check_material_symbol(
     };
     if !representation_compatible {
         return emit(
-            HarmonyEvidence {
-                check,
-                status: HarmonyStatus::Invalid,
-                subject: relation.id.0.to_string(),
-                required_effect: material.effects,
-                required_capability: None,
-                require_runtime_check: false,
-            },
+            evidence(HarmonyStatus::Invalid, required_effect, false),
             format!(
                 "representation {:?} cannot map from material `{}`",
                 symbol.representation, material.id.0
             ),
             Some(relation.span),
             None,
+            module,
             result,
         );
     }
-    // External effects cannot be proven as real-world facts statically.
-    if material.effects != 0 {
-        return emit(
-            HarmonyEvidence {
-                check,
-                status: HarmonyStatus::Undetermined,
-                subject: relation.id.0.to_string(),
-                required_effect: material.effects,
-                required_capability: None,
-                require_runtime_check: true,
-            },
+    // §7.5 / §11.3.5: descriptive mapping text never discharges external facts.
+    // An effectful or provenance-bearing material always stays Undetermined and
+    // names the capability required for the runtime check.
+    if material.declares_external_resource() {
+        let capability = find_capability_for_effect(module, required_effect);
+        let message = if capability.is_none() && required_effect != 0 {
             format!(
-                "material `{}` depends on external effects; its representation cannot be statically proven true",
+                "material `{}` depends on external effects with no matching capability; representation cannot be statically proven",
                 material.id.0
-            ),
+            )
+        } else {
+            format!(
+                "material `{}` depends on external facts; its representation requires runtime verification",
+                material.id.0
+            )
+        };
+        return emit(
+            evidence(HarmonyStatus::Undetermined, required_effect, true),
+            message,
             Some(relation.span),
-            Some("provide a runtime check requirement and explicit capability".into()),
+            Some("declare explicit provenance and a matching capability, then supply runtime evidence".into()),
+            module,
             result,
         );
     }
-    result.evidence.push(HarmonyEvidence {
-        check,
-        status: HarmonyStatus::Valid,
-        subject: relation.id.0.clone(),
-        required_effect: material.effects,
-        required_capability: None,
-        require_runtime_check: false,
-    });
+    report(
+        evidence(HarmonyStatus::Valid, required_effect, false),
+        None,
+        None,
+        None,
+        module,
+        result,
+    );
     HarmonyStatus::Valid
 }
 
@@ -577,60 +803,58 @@ fn check_symbol_meaning(
     result: &mut HarmonyResult,
 ) -> HarmonyStatus {
     let check = HarmonyCheck::SymbolMeaningConsistency;
+    let evidence =
+        |status: HarmonyStatus, effect: u64, require_runtime_check: bool| HarmonyEvidence {
+            check,
+            status,
+            subject: relation.id.0.to_string(),
+            required_effect: effect,
+            required_capability: None,
+            require_runtime_check,
+        };
     let Some(symbol) = find_symbol(module, &relation.source.0) else {
         return emit(
-            HarmonyEvidence {
-                check,
-                status: HarmonyStatus::Invalid,
-                subject: relation.id.0.to_string(),
-                required_effect: 0,
-                required_capability: None,
-                require_runtime_check: false,
-            },
+            evidence(HarmonyStatus::Invalid, 0, false),
             format!(
                 "symbol-meaning source `{}` is not declared",
                 relation.source.0
             ),
             Some(relation.span),
             None,
+            module,
             result,
         );
     };
     let Some(meaning) = find_meaning(module, &relation.target.0) else {
         return emit(
-            HarmonyEvidence {
-                check,
-                status: HarmonyStatus::Invalid,
-                subject: relation.id.0.to_string(),
-                required_effect: 0,
-                required_capability: None,
-                require_runtime_check: false,
-            },
+            evidence(HarmonyStatus::Invalid, 0, false),
             format!(
                 "symbol-meaning target `{}` is not declared",
                 relation.target.0
             ),
             Some(relation.span),
             None,
+            module,
             result,
         );
     };
-    if !relation.mapping.declared || meaning.conditions.is_empty() {
+    if !relation.mapping.declared
+        || relation.mapping.rule.is_empty()
+        || meaning.conditions.is_empty()
+    {
         return emit(
-            HarmonyEvidence {
-                check,
-                status: HarmonyStatus::Invalid,
-                subject: relation.id.0.to_string(),
-                required_effect: meaning.evidence_policy.allowed_effects,
-                required_capability: None,
-                require_runtime_check: false,
-            },
+            evidence(
+                HarmonyStatus::Invalid,
+                meaning.evidence_policy.allowed_effects,
+                false,
+            ),
             format!(
                 "meaning `{}` has no checkable assignment condition for symbol `{}`",
                 meaning.id.0, symbol.id.0
             ),
             Some(relation.span),
             Some("declare `condition \"...\";` in the harmony and meaning blocks".into()),
+            module,
             result,
         );
     }
@@ -641,37 +865,47 @@ fn check_symbol_meaning(
             .is_some_and(|source| source == &meaning.intent.scope.target);
     if !scope_matches {
         return emit(
-            HarmonyEvidence {
-                check,
-                status: HarmonyStatus::Invalid,
-                subject: relation.id.0.to_string(),
-                required_effect: meaning.evidence_policy.allowed_effects,
-                required_capability: None,
-                require_runtime_check: false,
-            },
+            evidence(
+                HarmonyStatus::Invalid,
+                meaning.evidence_policy.allowed_effects,
+                false,
+            ),
             format!(
                 "meaning `{}` scope `{}` does not cover symbol `{}`",
                 meaning.id.0, meaning.intent.scope.target.0, symbol.id.0
             ),
             Some(meaning.span),
             None,
+            module,
             result,
         );
     }
-    // AI-derived or declared meaning is not authorization for side effects.
+    let source_material = symbol
+        .source
+        .as_ref()
+        .and_then(|source| find_material(module, &source.0));
+    let required_effect = meaning.evidence_policy.allowed_effects
+        | source_material.map_or(0, |material| material.effects);
+    if !effect_compatible(module.effects, required_effect) {
+        return emit(
+            evidence(HarmonyStatus::Invalid, required_effect, false),
+            format!(
+                "symbol `{}` / meaning `{}` require effects not declared by the module",
+                symbol.id.0, meaning.id.0
+            ),
+            Some(meaning.span),
+            None,
+            module,
+            result,
+        );
+    }
+    // AI-derived or declared meaning is never authorization for side effects.
     if (meaning.authority == MeaningAuthority::Declared
         || meaning.authority == MeaningAuthority::Derived)
         && meaning.evidence_policy.allowed_effects != 0
     {
         return emit(
-            HarmonyEvidence {
-                check,
-                status: HarmonyStatus::Undetermined,
-                subject: relation.id.0.to_string(),
-                required_effect: meaning.evidence_policy.allowed_effects,
-                required_capability: None,
-                require_runtime_check: true,
-            },
+            evidence(HarmonyStatus::Undetermined, required_effect, true),
             format!(
                 "meaning `{}` has {} authority but requests effects; an explicit capability grant is required",
                 meaning.id.0,
@@ -679,18 +913,166 @@ fn check_symbol_meaning(
             ),
             Some(meaning.span),
             Some("declare an explicit capability and host authorization".into()),
+            module,
             result,
         );
     }
-    result.evidence.push(HarmonyEvidence {
-        check,
-        status: HarmonyStatus::Valid,
-        subject: relation.id.0.clone(),
-        required_effect: meaning.evidence_policy.allowed_effects,
-        required_capability: None,
-        require_runtime_check: meaning.evidence_policy.require_runtime_check,
-    });
+    // §7.5: natural-language `conditions` and `mapping.rule` are documentation,
+    // never static proofs of effectful or external-resource assignments.
+    let depends_on_external_facts = required_effect != 0
+        || meaning.evidence_policy.require_runtime_check
+        || source_material.is_some_and(|material| material.declares_external_resource());
+    if depends_on_external_facts {
+        return emit(
+            evidence(HarmonyStatus::Undetermined, required_effect, true),
+            format!(
+                "meaning `{}` assignment to symbol `{}` depends on external facts; condition text is not a static proof",
+                meaning.id.0, symbol.id.0
+            ),
+            Some(relation.span),
+            Some("supply a matching capability and a runtime check strategy".into()),
+            module,
+            result,
+        );
+    }
+    report(
+        evidence(HarmonyStatus::Valid, required_effect, false),
+        None,
+        None,
+        None,
+        module,
+        result,
+    );
     HarmonyStatus::Valid
+}
+
+/// Outcome of evaluating declared meaning conditions against a material state.
+enum StateCheck {
+    Satisfied,
+    Conflict(String),
+    Ambiguous(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum StatePredicate {
+    Equals(String),
+    NotEquals(String),
+    /// The condition explicitly mentions state but has no parseable predicate.
+    MentionsState,
+    /// No state predicate; descriptive documentation only.
+    None,
+}
+
+fn parse_state_predicate(condition: &MeaningCondition) -> StatePredicate {
+    let text = condition.description.trim();
+    let lower = text.to_ascii_lowercase();
+    let keyword = if lower.contains("state") {
+        "state"
+    } else if lower.contains("状态") {
+        "状态"
+    } else {
+        return StatePredicate::None;
+    };
+    let Some(position) = lower.find(keyword) else {
+        return StatePredicate::None;
+    };
+    let mut rest = text[position + keyword.len()..].trim_start();
+    let mut negated = false;
+    let mut explicit_predicate = false;
+    if let Some(after) = rest.strip_prefix("!=") {
+        negated = true;
+        explicit_predicate = true;
+        rest = after.trim_start();
+    } else if let Some(after) = rest.strip_prefix("==").or_else(|| rest.strip_prefix('=')) {
+        explicit_predicate = true;
+        rest = after.trim_start();
+    } else if let Some(after) = rest.strip_prefix(':') {
+        explicit_predicate = true;
+        rest = after.trim_start();
+    }
+    for prefix in [
+        "is not ",
+        "must not be ",
+        "should not be ",
+        "不是",
+        "is ",
+        "must be ",
+        "should be ",
+        "equals ",
+        "be ",
+        "是",
+        "为",
+        "not ",
+    ] {
+        if rest
+            .get(..prefix.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+        {
+            negated |= prefix.contains("not") || prefix == "不是";
+            explicit_predicate = true;
+            rest = rest[prefix.len()..].trim_start();
+            break;
+        }
+    }
+    let state: String = rest
+        .chars()
+        .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
+        .collect();
+    // Descriptive prose mentioning `state` is not a static proof of a state
+    // predicate; fail closed to an undecidable condition instead of guessing.
+    if !explicit_predicate || state.is_empty() {
+        return StatePredicate::MentionsState;
+    }
+    if negated {
+        StatePredicate::NotEquals(state)
+    } else {
+        StatePredicate::Equals(state)
+    }
+}
+
+fn check_state_conditions(material: &MaterialNode, meaning: &MeaningNode) -> StateCheck {
+    let mut ambiguous: Option<String> = None;
+    for condition in &meaning.conditions {
+        match parse_state_predicate(condition) {
+            StatePredicate::Equals(expected) => match &material.state {
+                MaterialState::Declared(actual) if actual == &expected => {}
+                MaterialState::Declared(actual) => {
+                    return StateCheck::Conflict(format!(
+                        "meaning `{}` requires state `{}` but material `{}` is in state `{}`",
+                        meaning.id.0, expected, material.id.0, actual
+                    ));
+                }
+                MaterialState::Undeclared => {
+                    return StateCheck::Conflict(format!(
+                        "meaning `{}` requires state `{}` but material `{}` has no declared state",
+                        meaning.id.0, expected, material.id.0
+                    ));
+                }
+            },
+            StatePredicate::NotEquals(forbidden) => {
+                if matches!(&material.state, MaterialState::Declared(actual) if actual == &forbidden)
+                {
+                    return StateCheck::Conflict(format!(
+                        "meaning `{}` forbids state `{}` which material `{}` currently declares",
+                        meaning.id.0, forbidden, material.id.0
+                    ));
+                }
+            }
+            StatePredicate::MentionsState => {
+                ambiguous.get_or_insert_with(|| {
+                    format!(
+                        "meaning `{}` condition `{}` mentions state without a statically checkable predicate",
+                        meaning.id.0, condition.description
+                    )
+                });
+            }
+            StatePredicate::None => {}
+        }
+    }
+    match ambiguous {
+        Some(message) => StateCheck::Ambiguous(message),
+        None => StateCheck::Satisfied,
+    }
 }
 
 fn check_material_meaning(
@@ -699,130 +1081,149 @@ fn check_material_meaning(
     result: &mut HarmonyResult,
 ) -> HarmonyStatus {
     let check = HarmonyCheck::MaterialMeaningConsistency;
+    let evidence =
+        |status: HarmonyStatus, effect: u64, require_runtime_check: bool| HarmonyEvidence {
+            check,
+            status,
+            subject: relation.id.0.to_string(),
+            required_effect: effect,
+            required_capability: None,
+            require_runtime_check,
+        };
     let Some(material) = find_material(module, &relation.source.0) else {
         return emit(
-            HarmonyEvidence {
-                check,
-                status: HarmonyStatus::Invalid,
-                subject: relation.id.0.to_string(),
-                required_effect: 0,
-                required_capability: None,
-                require_runtime_check: false,
-            },
+            evidence(HarmonyStatus::Invalid, 0, false),
             format!(
                 "material-meaning source `{}` is not declared",
                 relation.source.0
             ),
             Some(relation.span),
             None,
+            module,
             result,
         );
     };
     let Some(meaning) = find_meaning(module, &relation.target.0) else {
         return emit(
-            HarmonyEvidence {
-                check,
-                status: HarmonyStatus::Invalid,
-                subject: relation.id.0.to_string(),
-                required_effect: material.effects,
-                required_capability: None,
-                require_runtime_check: false,
-            },
+            evidence(HarmonyStatus::Invalid, material.effects, false),
             format!(
                 "material-meaning target `{}` is not declared",
                 relation.target.0
             ),
             Some(relation.span),
             None,
+            module,
             result,
         );
     };
     if meaning.intent.scope.target != material.id {
         return emit(
-            HarmonyEvidence {
-                check,
-                status: HarmonyStatus::Invalid,
-                subject: relation.id.0.to_string(),
-                required_effect: material.effects,
-                required_capability: None,
-                require_runtime_check: false,
-            },
+            evidence(HarmonyStatus::Invalid, material.effects, false),
             format!(
                 "meaning `{}` scope `{}` does not apply to material `{}`",
                 meaning.id.0, meaning.intent.scope.target.0, material.id.0
             ),
             Some(meaning.span),
             None,
+            module,
             result,
         );
     }
     if !effect_compatible(module.effects, material.effects) {
         return emit(
-            HarmonyEvidence {
-                check,
-                status: HarmonyStatus::Invalid,
-                subject: relation.id.0.to_string(),
-                required_effect: material.effects,
-                required_capability: None,
-                require_runtime_check: false,
-            },
+            evidence(HarmonyStatus::Invalid, material.effects, false),
             format!(
                 "material `{}` requires effects not declared by the module",
                 material.id.0
             ),
             Some(material.span),
             None,
+            module,
             result,
         );
     }
     if !effect_compatible(material.effects, meaning.evidence_policy.allowed_effects) {
         return emit(
-            HarmonyEvidence {
-                check,
-                status: HarmonyStatus::Invalid,
-                subject: relation.id.0.to_string(),
-                required_effect: meaning.evidence_policy.allowed_effects,
-                required_capability: None,
-                require_runtime_check: false,
-            },
+            evidence(
+                HarmonyStatus::Invalid,
+                meaning.evidence_policy.allowed_effects,
+                false,
+            ),
             format!(
                 "meaning `{}` requires effects outside material `{}` declaration",
                 meaning.id.0, material.id.0
             ),
             Some(meaning.span),
             None,
+            module,
             result,
         );
     }
-    let required_capability =
-        find_capability_for_effect(module, meaning.evidence_policy.allowed_effects);
-    if meaning.evidence_policy.allowed_effects != 0 && required_capability.is_none() {
-        return emit(
-            HarmonyEvidence {
-                check,
-                status: HarmonyStatus::Undetermined,
-                subject: relation.id.0.to_string(),
-                required_effect: meaning.evidence_policy.allowed_effects,
-                required_capability: None,
-                require_runtime_check: true,
-            },
+    // §7.3 H6 / §13.2 T4: check declared conditions against material state.
+    let required_effect = material.effects | meaning.evidence_policy.allowed_effects;
+    match check_state_conditions(material, meaning) {
+        StateCheck::Conflict(message) => {
+            return emit(
+                evidence(HarmonyStatus::Invalid, required_effect, false),
+                message,
+                Some(material.span),
+                Some("align the meaning conditions with the declared material state".into()),
+                module,
+                result,
+            );
+        }
+        StateCheck::Ambiguous(message) => {
+            // Descriptive conditions in a purely static module carry no external
+            // facts; once effects/provenance are involved they cannot be proven.
+            if material.declares_external_resource()
+                || meaning.evidence_policy.allowed_effects != 0
+                || meaning.evidence_policy.require_runtime_check
+            {
+                return emit(
+                    evidence(HarmonyStatus::Undetermined, required_effect, true),
+                    message,
+                    Some(material.span),
+                    Some("state a statically checkable `state = <Name>` condition or provide runtime evidence".into()),
+                    module,
+                    result,
+                );
+            }
+        }
+        StateCheck::Satisfied => {}
+    }
+    let required_capability = find_capability_for_effect(module, required_effect);
+    let depends_on_external_facts = material.declares_external_resource()
+        || meaning.evidence_policy.allowed_effects != 0
+        || meaning.evidence_policy.require_runtime_check;
+    if depends_on_external_facts {
+        let message = if required_effect != 0 && required_capability.is_none() {
             format!(
                 "meaning `{}` depends on external facts; no explicit runtime capability was declared",
                 meaning.id.0
-            ),
+            )
+        } else {
+            format!(
+                "meaning `{}` depends on external facts of material `{}`; runtime verification is required",
+                meaning.id.0, material.id.0
+            )
+        };
+        return emit(
+            evidence(HarmonyStatus::Undetermined, required_effect, true),
+            message,
             Some(meaning.span),
             Some("declare a matching capability grant or keep the module pure".into()),
+            module,
             result,
         );
     }
-    result.evidence.push(HarmonyEvidence {
-        check,
-        status: HarmonyStatus::Valid,
-        subject: relation.id.0.clone(),
-        required_effect: meaning.evidence_policy.allowed_effects,
-        required_capability,
-        require_runtime_check: meaning.evidence_policy.require_runtime_check,
-    });
+    report(
+        evidence(HarmonyStatus::Valid, required_effect, false),
+        None,
+        None,
+        None,
+        module,
+        result,
+    );
     HarmonyStatus::Valid
 }
 
@@ -851,6 +1252,11 @@ fn effect_for_operation(operation: &str) -> Option<u64> {
     })
 }
 
+fn relation_connects(relation: &HarmonyRelation, left: &NodeId, right: &NodeId) -> bool {
+    (&relation.source == left && &relation.target == right)
+        || (&relation.source == right && &relation.target == left)
+}
+
 fn check_global(module: &KsirModule, result: &mut HarmonyResult) -> HarmonyStatus {
     let check = HarmonyCheck::GlobalHarmonyConsistency;
     let mut status = HarmonyStatus::Valid;
@@ -873,9 +1279,17 @@ fn check_global(module: &KsirModule, result: &mut HarmonyResult) -> HarmonyStatu
                 format!("missing mandatory `{}` harmony relation", kind.as_str()),
                 None,
                 Some("declare all three material/symbol/meaning relations".into()),
+                module,
                 result,
             );
         }
+    }
+    // §6.7 / §7.3 H7: CrossSource relations participate in global harmony and
+    // are checked for endpoint existence, declared mapping and combination
+    // constraint consistency.
+    for relation in relations_of(module, HarmonyRelationKind::CrossSource) {
+        let cross_status = check_cross_source(module, relation, result);
+        status = merge_status(status, cross_status);
     }
     for constraint in &module.constraints {
         let constraint_status = check_constraint(module, constraint, result);
@@ -884,16 +1298,224 @@ fn check_global(module: &KsirModule, result: &mut HarmonyResult) -> HarmonyStatu
         }
     }
     if status == HarmonyStatus::Valid {
-        result.evidence.push(HarmonyEvidence {
-            check,
-            status: HarmonyStatus::Valid,
-            subject: "module".into(),
-            required_effect: module.effects,
-            required_capability: None,
-            require_runtime_check: false,
-        });
+        report(
+            HarmonyEvidence {
+                check,
+                status: HarmonyStatus::Valid,
+                subject: "module".into(),
+                required_effect: module.effects,
+                required_capability: None,
+                require_runtime_check: false,
+            },
+            None,
+            None,
+            None,
+            module,
+            result,
+        );
     }
     status
+}
+
+fn check_cross_source(
+    module: &KsirModule,
+    relation: &HarmonyRelation,
+    result: &mut HarmonyResult,
+) -> HarmonyStatus {
+    let check = HarmonyCheck::GlobalHarmonyConsistency;
+    let evidence =
+        |status: HarmonyStatus, effect: u64, require_runtime_check: bool| HarmonyEvidence {
+            check,
+            status,
+            subject: relation.id.0.to_string(),
+            required_effect: effect,
+            required_capability: None,
+            require_runtime_check,
+        };
+    let Some(source) = find_node(module, &relation.source.0) else {
+        return emit(
+            evidence(HarmonyStatus::Invalid, 0, false),
+            format!(
+                "cross-source endpoint `{}` is not declared",
+                relation.source.0
+            ),
+            Some(relation.span),
+            None,
+            module,
+            result,
+        );
+    };
+    let Some(target) = find_node(module, &relation.target.0) else {
+        return emit(
+            evidence(HarmonyStatus::Invalid, source.effects(), false),
+            format!(
+                "cross-source endpoint `{}` is not declared",
+                relation.target.0
+            ),
+            Some(relation.span),
+            None,
+            module,
+            result,
+        );
+    };
+    if !relation.mapping.declared || relation.mapping.rule.is_empty() {
+        return emit(
+            evidence(
+                HarmonyStatus::Invalid,
+                source.effects() | target.effects(),
+                false,
+            ),
+            format!(
+                "cross-source relation `{}` has no explicit mapping rule",
+                relation.id.0
+            ),
+            Some(relation.span),
+            Some(
+                "declare an explicit `mapping` or `condition` for the cross-source relation".into(),
+            ),
+            module,
+            result,
+        );
+    }
+    // Combination check: a cross-source relation cannot override or contradict
+    // an already-invalid pairwise relation over the same endpoints.
+    let conflicting_relation = module.relations.iter().find(|other| {
+        other.kind != HarmonyRelationKind::CrossSource
+            && relation_connects(other, &relation.source, &relation.target)
+            && (!other.mapping.declared
+                || result
+                    .relation_statuses
+                    .iter()
+                    .any(|(id, status)| id == &other.id && *status == HarmonyStatus::Invalid))
+    });
+    if let Some(other) = conflicting_relation {
+        return emit(
+            evidence(
+                HarmonyStatus::Invalid,
+                source.effects() | target.effects(),
+                false,
+            ),
+            format!(
+                "cross-source relation `{}` conflicts with pairwise relation `{}`",
+                relation.id.0, other.id.0
+            ),
+            Some(relation.span),
+            None,
+            module,
+            result,
+        );
+    }
+    let mut attached_constraints: Vec<&HarmonyConstraint> = Vec::new();
+    for id in &relation.constraints {
+        let Some(constraint) = find_constraint(module, id) else {
+            return emit(
+                evidence(
+                    HarmonyStatus::Invalid,
+                    source.effects() | target.effects(),
+                    false,
+                ),
+                format!(
+                    "cross-source relation `{}` references undeclared constraint `{}`",
+                    relation.id.0, id.0
+                ),
+                Some(relation.span),
+                None,
+                module,
+                result,
+            );
+        };
+        attached_constraints.push(constraint);
+    }
+    for constraint in module.constraints.iter().filter(|constraint| {
+        constraint.subject == relation.source || constraint.subject == relation.target
+    }) {
+        if !attached_constraints
+            .iter()
+            .any(|candidate| candidate.id == constraint.id)
+        {
+            attached_constraints.push(constraint);
+        }
+    }
+    let mut required_effect = source.effects() | target.effects();
+    for constraint in &attached_constraints {
+        required_effect |= constraint.required_effect;
+        if !constraint.mandatory {
+            continue;
+        }
+        if !effect_compatible(module.effects, constraint.required_effect) {
+            return emit(
+                evidence(HarmonyStatus::Invalid, required_effect, false),
+                format!(
+                    "constraint `{}` attached to cross-source relation `{}` conflicts with module effects",
+                    constraint.id.0, relation.id.0
+                ),
+                Some(constraint.span),
+                None,
+                module,
+                result,
+            );
+        }
+        if let Some(index) = constraint.required_capability {
+            let covered = module
+                .capabilities
+                .get(index as usize)
+                .and_then(|capability| effect_for_operation(&capability.operation))
+                .is_some_and(|bits| effect_compatible(bits, constraint.required_effect));
+            if !covered {
+                return emit(
+                    evidence(HarmonyStatus::Invalid, required_effect, false),
+                    format!(
+                        "constraint `{}` on cross-source relation `{}` has a conflicting capability {index}",
+                        constraint.id.0, relation.id.0
+                    ),
+                    Some(constraint.span),
+                    None,
+                    module,
+                    result,
+                );
+            }
+        }
+    }
+    if !effect_compatible(module.effects, required_effect) {
+        return emit(
+            evidence(HarmonyStatus::Invalid, required_effect, false),
+            format!(
+                "cross-source relation `{}` combines effects not declared by the module",
+                relation.id.0
+            ),
+            Some(relation.span),
+            None,
+            module,
+            result,
+        );
+    }
+    // External facts in a combined relation stay Undetermined; the evidence
+    // names the capability required for the runtime check (§7.5).
+    if source.needs_runtime_observation()
+        || target.needs_runtime_observation()
+        || required_effect != 0
+    {
+        return emit(
+            evidence(HarmonyStatus::Undetermined, required_effect, true),
+            format!(
+                "cross-source relation `{}` combines external facts that cannot be statically proven",
+                relation.id.0
+            ),
+            Some(relation.span),
+            Some("declare matching capabilities and supply runtime check evidence".into()),
+            module,
+            result,
+        );
+    }
+    report(
+        evidence(HarmonyStatus::Valid, required_effect, false),
+        None,
+        None,
+        None,
+        module,
+        result,
+    );
+    HarmonyStatus::Valid
 }
 
 fn check_constraint(
@@ -905,108 +1527,85 @@ fn check_constraint(
     if !constraint.mandatory {
         return HarmonyStatus::Valid;
     }
+    let evidence = |status: HarmonyStatus, require_runtime_check: bool| HarmonyEvidence {
+        check,
+        status,
+        subject: constraint.id.0.to_string(),
+        required_effect: constraint.required_effect,
+        required_capability: constraint.required_capability,
+        require_runtime_check,
+    };
     if !effect_compatible(module.effects, constraint.required_effect) {
         return emit(
-            HarmonyEvidence {
-                check,
-                status: HarmonyStatus::Invalid,
-                subject: constraint.id.0.to_string(),
-                required_effect: constraint.required_effect,
-                required_capability: constraint.required_capability,
-                require_runtime_check: false,
-            },
+            evidence(HarmonyStatus::Invalid, false),
             format!(
                 "constraint `{}` requires effects not declared by the module",
                 constraint.id.0
             ),
             Some(constraint.span),
             None,
+            module,
             result,
         );
     }
     if let Some(index) = constraint.required_capability {
         let Some(capability) = module.capabilities.get(index as usize) else {
             return emit(
-                HarmonyEvidence {
-                    check,
-                    status: HarmonyStatus::Invalid,
-                    subject: constraint.id.0.to_string(),
-                    required_effect: constraint.required_effect,
-                    required_capability: Some(index),
-                    require_runtime_check: false,
-                },
+                evidence(HarmonyStatus::Invalid, false),
                 format!(
                     "constraint `{}` references undeclared capability {index}",
                     constraint.id.0
                 ),
                 Some(constraint.span),
                 None,
+                module,
                 result,
             );
         };
         let Some(operation_effect) = effect_for_operation(&capability.operation) else {
             return emit(
-                HarmonyEvidence {
-                    check,
-                    status: HarmonyStatus::Invalid,
-                    subject: constraint.id.0.to_string(),
-                    required_effect: constraint.required_effect,
-                    required_capability: Some(index),
-                    require_runtime_check: false,
-                },
+                evidence(HarmonyStatus::Invalid, false),
                 format!("unknown capability operation `{}`", capability.operation),
                 Some(constraint.span),
                 None,
+                module,
                 result,
             );
         };
         if !effect_compatible(operation_effect, constraint.required_effect) {
             return emit(
-                HarmonyEvidence {
-                    check,
-                    status: HarmonyStatus::Invalid,
-                    subject: constraint.id.0.to_string(),
-                    required_effect: constraint.required_effect,
-                    required_capability: Some(index),
-                    require_runtime_check: false,
-                },
+                evidence(HarmonyStatus::Invalid, false),
                 format!("capability {index} does not cover required effects"),
                 Some(constraint.span),
                 None,
+                module,
                 result,
             );
         }
     }
-    // Undetermined external facts require an explicit runtime check strategy.
-    if constraint.required_effect != 0
-        && constraint.required_capability.is_none()
-        && constraint.condition.is_none()
-    {
+    // §7.5 / §11.3.5: a natural-language `condition` is documentation only and
+    // never proves an external fact. Mandatory effectful constraints remain
+    // Undetermined, carrying the capability index needed for runtime checking.
+    if constraint.required_effect != 0 {
         return emit(
-            HarmonyEvidence {
-                check,
-                status: HarmonyStatus::Undetermined,
-                subject: constraint.id.0.to_string(),
-                required_effect: constraint.required_effect,
-                required_capability: None,
-                require_runtime_check: true,
-            },
+            evidence(HarmonyStatus::Undetermined, true),
             format!(
-                "constraint `{}` depends on external facts without a runtime check strategy",
+                "constraint `{}` depends on external facts without a static proof",
                 constraint.id.0
             ),
             Some(constraint.span),
-            Some("attach a capability or an explicit runtime check condition".into()),
+            Some("attach an explicit capability and runtime check evidence".into()),
+            module,
             result,
         );
     }
-    result.evidence.push(HarmonyEvidence {
-        check,
-        status: HarmonyStatus::Valid,
-        subject: constraint.id.0.clone(),
-        required_effect: constraint.required_effect,
-        required_capability: constraint.required_capability,
-        require_runtime_check: constraint.required_effect != 0,
-    });
+    report(
+        evidence(HarmonyStatus::Valid, false),
+        None,
+        None,
+        None,
+        module,
+        result,
+    );
     HarmonyStatus::Valid
 }

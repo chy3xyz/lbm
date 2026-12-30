@@ -4,8 +4,8 @@
 
 use std::process::ExitCode;
 
-use knot_compiler::{CompilerConfig, analyze_source, compile};
-use knot_diagnostics::{CATALOG, Diagnostic};
+use knot_compiler::{CompilationError, CompilerConfig, analyze_source, compile};
+use knot_diagnostics::{CATALOG, Diagnostic, DiagnosticCode};
 use knot_harmony::HarmonyStatus;
 use knot_ksir::ksir_hash_hex;
 use lbm_canonical::CodecLimits;
@@ -16,10 +16,70 @@ use lbm_runtime::Runtime;
 use lbm_verifier::{VerifiedModule, VerifyPolicy, verify};
 use serde_json::{Value as Json, json};
 
+/// Upper bound on `--input` options and comma-separated input values (§11.2).
+const MAX_INPUTS: usize = 64;
+const VALUE_FLAGS: &[&str] = &["--out", "--effect", "--input"];
+
+/// Uniform CLI failure, rendered into the §10.3 JSON envelope by `main`.
+struct CliError {
+    command: String,
+    message: String,
+    diagnostics: Vec<Json>,
+}
+
+impl CliError {
+    fn new(command: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            command: command.into(),
+            message: message.into(),
+            diagnostics: Vec::new(),
+        }
+    }
+
+    fn with_diagnostics(
+        command: impl Into<String>,
+        message: impl Into<String>,
+        diagnostics: &[Diagnostic],
+    ) -> Self {
+        Self::with_json_diagnostics(
+            command,
+            message,
+            diagnostics.iter().map(diagnostic_json).collect(),
+        )
+    }
+
+    fn with_json_diagnostics(
+        command: impl Into<String>,
+        message: impl Into<String>,
+        diagnostics: Vec<Json>,
+    ) -> Self {
+        Self {
+            command: command.into(),
+            message: message.into(),
+            diagnostics,
+        }
+    }
+
+    fn envelope(&self) -> Json {
+        json!({
+            "command": self.command,
+            "ok": false,
+            "error": self.message,
+            "diagnostics": self.diagnostics,
+        })
+    }
+}
+
+type CliResult = Result<(), CliError>;
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let json = has_flag(&args, "--json");
     let Some(command) = args.first().cloned() else {
+        if json {
+            emit(CliError::new("", "missing command").envelope());
+            return ExitCode::FAILURE;
+        }
         print_help();
         return ExitCode::from(2);
     };
@@ -35,15 +95,15 @@ fn main() -> ExitCode {
             print_help();
             return ExitCode::SUCCESS;
         }
-        other => Err(format!("unknown command `{other}`")),
+        other => Err(CliError::new(other, format!("unknown command `{other}`"))),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
-        Err(message) => {
+        Err(error) => {
             if json {
-                emit(json!({"ok": false, "error": message}));
+                emit(error.envelope());
             } else {
-                eprintln!("knot: {message}");
+                eprintln!("knot: {}", error.message);
             }
             ExitCode::FAILURE
         }
@@ -67,7 +127,7 @@ fn print_help() {
     println!("  --json            structured JSON output");
     println!("  --out <path>      output path for `build`");
     println!("  --effect <NAME>   allow an LBM effect bit in the host policy");
-    println!("  --input <u64,..>  u64 inputs for `run`");
+    println!("  --input <u64,..>  u64 inputs for `run` (at most {MAX_INPUTS})");
 }
 
 fn has_flag(args: &[String], flag: &str) -> bool {
@@ -97,31 +157,63 @@ fn take_options(args: &[String], name: &str) -> Vec<String> {
     values
 }
 
-fn positional(args: &[String]) -> Vec<String> {
-    let flags = ["--json", "--out", "--effect", "--input"];
+/// Reject unknown flags, missing flag values and excessive `--input` options.
+fn validate_options(args: &[String]) -> Result<(), String> {
+    let mut iter = args.iter();
+    let mut input_options = 0usize;
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--json" => {}
+            "--out" | "--effect" | "--input" => {
+                let value = iter
+                    .next()
+                    .ok_or_else(|| format!("missing value for `{arg}`"))?;
+                if value.starts_with("--") {
+                    return Err(format!("missing value for `{arg}`"));
+                }
+                if arg == "--input" {
+                    input_options += 1;
+                    if input_options > MAX_INPUTS {
+                        return Err(format!("too many `--input` options (max {MAX_INPUTS})"));
+                    }
+                }
+            }
+            other if other.starts_with('-') => return Err(format!("unknown option `{other}`")),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Strict untrusted-input boundary: only known flags and at most `max` files.
+fn positional(args: &[String], max: usize) -> Result<Vec<String>, String> {
+    validate_options(args)?;
     let mut result = Vec::new();
-    let mut skip = false;
-    for arg in args {
-        if skip {
-            skip = false;
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        if arg == "--json" {
             continue;
         }
-        if flags.contains(&arg.as_str()) {
-            if *arg != "--json" {
-                skip = true;
-            }
+        if VALUE_FLAGS.contains(&arg.as_str()) {
+            iter.next();
             continue;
         }
         result.push(arg.clone());
     }
-    result
+    if result.len() > max {
+        return Err(format!(
+            "unexpected extra argument `{}` (expected at most {max} positional argument(s))",
+            result[max]
+        ));
+    }
+    Ok(result)
 }
 
-fn config_from(args: &[String]) -> Result<CompilerConfig, String> {
+fn config_from(command: &str, args: &[String]) -> Result<CompilerConfig, CliError> {
     let mut config = CompilerConfig::default();
     for effect in take_options(args, "--effect") {
-        let bits =
-            knot_types_effect(&effect).ok_or_else(|| format!("unknown effect `{effect}`"))?;
+        let bits = knot_types_effect(&effect)
+            .ok_or_else(|| CliError::new(command, format!("unknown effect `{effect}`")))?;
         config.policy.allowed_effects |= bits;
     }
     Ok(config)
@@ -143,22 +235,60 @@ fn knot_types_effect(name: &str) -> Option<lbm_core::EffectSet> {
     })
 }
 
-fn read_source(path: &str) -> Result<String, String> {
-    std::fs::read_to_string(path).map_err(|error| format!("cannot read `{path}`: {error}"))
+fn read_source(command: &str, path: &str) -> Result<String, CliError> {
+    std::fs::read_to_string(path)
+        .map_err(|error| CliError::new(command, format!("cannot read `{path}`: {error}")))
 }
 
 fn is_lbm_binary(bytes: &[u8]) -> bool {
     bytes.starts_with(b"LBM0")
 }
 
-fn verified_from_bytes(bytes: &[u8], policy: &VerifyPolicy) -> Result<VerifiedModule, String> {
-    let parsed = lbm_parser::parse_module(bytes, &ParserConfig::default())
-        .map_err(|error| format!("LBM binary parse failed: {error}"))?;
-    let canonical = lbm_canonical::from_parsed(&parsed, CodecLimits::default())
-        .map_err(|error| format!("LBM canonicalization failed: {error}"))?;
-    verify(&canonical, policy).map_err(|error| format!("{error}"))
+fn compilation_failure(command: &str, error: CompilationError) -> CliError {
+    let diagnostics: Vec<Diagnostic> = match &error {
+        CompilationError::Diagnostics(diagnostics)
+        | CompilationError::Verification(diagnostics) => diagnostics.clone(),
+        CompilationError::Encoding(diagnostic) => vec![diagnostic.clone()],
+    };
+    CliError::with_diagnostics(command, error.to_string(), &diagnostics)
 }
 
+fn verified_from_bytes(
+    command: &str,
+    bytes: &[u8],
+    policy: &VerifyPolicy,
+) -> Result<VerifiedModule, CliError> {
+    let parsed = lbm_parser::parse_module(bytes, &ParserConfig::default()).map_err(|error| {
+        let message = format!("LBM binary parse failed: {error}");
+        CliError::with_diagnostics(
+            command,
+            message.clone(),
+            &[Diagnostic::error(DiagnosticCode::K901, message, None)],
+        )
+    })?;
+    let canonical =
+        lbm_canonical::from_parsed(&parsed, CodecLimits::default()).map_err(|error| {
+            let message = format!("LBM canonicalization failed: {error}");
+            CliError::with_diagnostics(
+                command,
+                message.clone(),
+                &[Diagnostic::error(DiagnosticCode::K901, message, None)],
+            )
+        })?;
+    verify(&canonical, policy).map_err(|error| {
+        CliError::with_json_diagnostics(
+            command,
+            error.to_string(),
+            error
+                .diagnostics()
+                .iter()
+                .map(verifier_diagnostic_json)
+                .collect(),
+        )
+    })
+}
+
+/// §12.2 diagnostic JSON, including secondary `related` locations.
 fn diagnostic_json(diagnostic: &Diagnostic) -> Json {
     json!({
         "code": diagnostic.code.as_str(),
@@ -166,7 +296,30 @@ fn diagnostic_json(diagnostic: &Diagnostic) -> Json {
         "severity": diagnostic.severity.as_str(),
         "message": diagnostic.message,
         "span": diagnostic.span.map(|span| span.to_string()),
+        "related": diagnostic.related.iter().map(|related| json!({
+            "code": related.code.as_str(),
+            "message": related.message,
+            "span": related.span.map(|span| span.to_string()),
+        })).collect::<Vec<_>>(),
         "help": diagnostic.help,
+    })
+}
+
+/// Structured JSON view of an LBM verifier diagnostic (never a bare string).
+fn verifier_diagnostic_json(diagnostic: &lbm_core::Diagnostic) -> Json {
+    json!({
+        "code": DiagnosticCode::K1001.as_str(),
+        "lbm_code": format!("{:?}", diagnostic.code),
+        "category": "verification",
+        "severity": "error",
+        "message": diagnostic.message,
+        "function": diagnostic.function.map(|value| format!("{value:?}")),
+        "block": diagnostic.block.map(|value| format!("{value:?}")),
+        "instruction": diagnostic.instruction,
+        "opcode": diagnostic.opcode.map(|value| format!("{value:?}")),
+        "span": Json::Null,
+        "related": [],
+        "help": Json::Null,
     })
 }
 
@@ -177,83 +330,83 @@ fn emit(value: Json) {
     );
 }
 
-fn fail(command: &str, json: bool, message: impl AsRef<str>) -> Result<(), String> {
-    let message = message.as_ref();
-    if json {
-        emit(json!({"command": command, "ok": false, "error": message}));
-        Ok(())
-    } else {
-        Err(message.to_string())
-    }
-}
-
-fn cmd_check(args: &[String], json: bool) -> Result<(), String> {
-    let files = positional(args);
+fn cmd_check(args: &[String], json: bool) -> CliResult {
+    let files = positional(args, 1).map_err(|error| CliError::new("check", error))?;
     let Some(path) = files.first() else {
-        return Err("usage: knot check <file> [--json]".into());
+        return Err(CliError::new("check", "usage: knot check <file> [--json]"));
     };
-    let config = config_from(args)?;
-    let source = read_source(path)?;
+    let config = config_from("check", args)?;
+    let source = read_source("check", path)?;
     let (ksir, harmony, diagnostics) = analyze_source(&source, &config);
     let errors: Vec<_> = diagnostics.iter().filter(|d| d.is_error()).collect();
-    let statuses: Vec<Json> = harmony
-        .as_ref()
-        .map(|result| {
-            result
-                .statuses
-                .iter()
-                .map(|(check, status)| json!({"check": check.as_str(), "status": status.as_str()}))
-                .collect()
-        })
-        .unwrap_or_default();
+    let harmony_rejected = harmony.as_ref().is_some_and(|h| !h.passed);
+
+    if !json {
+        if diagnostics.is_empty() {
+            println!("check: OK ({path})");
+        } else {
+            for diagnostic in &diagnostics {
+                println!("{diagnostic}");
+            }
+        }
+        if let Some(harmony) = &harmony {
+            println!(
+                "Harmony Sema: {}",
+                if harmony.passed { "Valid" } else { "REJECTED" }
+            );
+            for (check, status) in &harmony.statuses {
+                if *status != HarmonyStatus::Valid {
+                    println!("  {}: {}", check.as_str(), status.as_str());
+                }
+            }
+        }
+    }
+    if !errors.is_empty() || harmony_rejected {
+        let message = if errors.is_empty() {
+            "check failed: Harmony Sema did not pass".to_string()
+        } else {
+            format!("check failed with {} error(s)", errors.len())
+        };
+        return Err(CliError::with_diagnostics("check", message, &diagnostics));
+    }
     if json {
+        let statuses: Vec<Json> = harmony
+            .as_ref()
+            .map(|result| {
+                result
+                    .statuses
+                    .iter()
+                    .map(|(check, status)| json!({"check": check.as_str(), "status": status.as_str()}))
+                    .collect()
+            })
+            .unwrap_or_default();
         emit(json!({
             "command": "check",
-            "ok": errors.is_empty(),
+            "ok": true,
             "file": path,
             "diagnostics": diagnostics.iter().map(diagnostic_json).collect::<Vec<_>>(),
             "harmony": statuses,
             "ksir_hash": ksir.as_ref().map(ksir_hash_hex),
         }));
-        return Ok(());
-    }
-    if diagnostics.is_empty() {
-        println!("check: OK ({path})");
-    } else {
-        for diagnostic in &diagnostics {
-            println!("{diagnostic}");
-        }
-    }
-    if let Some(harmony) = &harmony {
-        println!(
-            "Harmony Sema: {}",
-            if harmony.passed { "Valid" } else { "REJECTED" }
-        );
-        for (check, status) in &harmony.statuses {
-            if *status != HarmonyStatus::Valid {
-                println!("  {}: {}", check.as_str(), status.as_str());
-            }
-        }
-    }
-    if !errors.is_empty() {
-        return Err(format!("check failed with {} error(s)", errors.len()));
     }
     Ok(())
 }
 
-fn cmd_build(args: &[String], json: bool) -> Result<(), String> {
-    let files = positional(args);
+fn cmd_build(args: &[String], json: bool) -> CliResult {
+    let files = positional(args, 1).map_err(|error| CliError::new("build", error))?;
     let Some(path) = files.first() else {
-        return Err("usage: knot build <file> [--out <path>] [--json]".into());
+        return Err(CliError::new(
+            "build",
+            "usage: knot build <file> [--out <path>] [--json]",
+        ));
     };
-    let config = config_from(args)?;
-    let artifact = match compile(&read_source(path)?, &config) {
-        Ok(artifact) => artifact,
-        Err(error) => return fail("build", json, error.to_string()),
-    };
+    let config = config_from("build", args)?;
+    let source = read_source("build", path)?;
+    let artifact =
+        compile(&source, &config).map_err(|error| compilation_failure("build", error))?;
     let out_path = take_option(args, "--out").unwrap_or_else(|| format!("{path}.lbm"));
     std::fs::write(&out_path, &artifact.binary)
-        .map_err(|error| format!("cannot write `{out_path}`: {error}"))?;
+        .map_err(|error| CliError::new("build", format!("cannot write `{out_path}`: {error}")))?;
     if json {
         emit(json!({
             "command": "build",
@@ -281,8 +434,8 @@ fn cmd_build(args: &[String], json: bool) -> Result<(), String> {
     Ok(())
 }
 
-fn cmd_explain(args: &[String], json: bool) -> Result<(), String> {
-    let files = positional(args);
+fn cmd_explain(args: &[String], json: bool) -> CliResult {
+    let files = positional(args, 1).map_err(|error| CliError::new("explain", error))?;
     let Some(path) = files.first() else {
         if json {
             emit(json!({
@@ -307,14 +460,74 @@ fn cmd_explain(args: &[String], json: bool) -> Result<(), String> {
         }
         return Ok(());
     };
-    let config = config_from(args)?;
-    let source = read_source(path)?;
+    let config = config_from("explain", args)?;
+    let source = read_source("explain", path)?;
     let (ksir, harmony, diagnostics) = analyze_source(&source, &config);
+    let errors: Vec<_> = diagnostics.iter().filter(|d| d.is_error()).collect();
+    let harmony_rejected = harmony.as_ref().is_some_and(|h| !h.passed);
+
+    if !json {
+        println!("explain: {path}");
+        for diagnostic in &diagnostics {
+            println!("  {diagnostic}");
+            if let Some(help) = &diagnostic.help {
+                println!("    help: {help}");
+            }
+        }
+        if let Some(ksir) = &ksir {
+            println!(
+                "Materials: {}",
+                ksir.materials
+                    .iter()
+                    .map(|m| m.id.0.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+            println!(
+                "Symbols:   {}",
+                ksir.symbols
+                    .iter()
+                    .map(|s| s.id.0.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+            println!(
+                "Meanings:  {}",
+                ksir.meanings
+                    .iter()
+                    .map(|m| m.id.0.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+            for relation in &ksir.relations {
+                println!(
+                    "Relation: {} {} -> {} ({})",
+                    relation.kind.as_str(),
+                    relation.source.0,
+                    relation.target.0,
+                    relation.mapping.rule
+                );
+            }
+        }
+        if let Some(harmony) = &harmony {
+            for (check, status) in &harmony.statuses {
+                println!("Harmony {}: {}", check.as_str(), status.as_str());
+            }
+        }
+    }
+    if !errors.is_empty() || harmony_rejected {
+        let message = if errors.is_empty() {
+            "explain failed: Harmony Sema did not pass".to_string()
+        } else {
+            format!("explain failed with {} error(s)", errors.len())
+        };
+        return Err(CliError::with_diagnostics("explain", message, &diagnostics));
+    }
     if json {
         emit(json!({
-                "command": "explain",
-                "ok": true,
-                "file": path,
+            "command": "explain",
+            "ok": true,
+            "file": path,
             "diagnostics": diagnostics.iter().map(diagnostic_json).collect::<Vec<_>>(),
             "materials": ksir.as_ref().map(|k| k.materials.iter().map(|m| m.id.0.clone()).collect::<Vec<_>>()),
             "symbols": ksir.as_ref().map(|k| k.symbols.iter().map(|s| s.id.0.clone()).collect::<Vec<_>>()),
@@ -327,70 +540,40 @@ fn cmd_explain(args: &[String], json: bool) -> Result<(), String> {
                 "check": c.as_str(), "status": s.as_str(),
             })).collect::<Vec<_>>()),
         }));
-        return Ok(());
-    }
-    println!("explain: {path}");
-    for diagnostic in &diagnostics {
-        println!("  {diagnostic}");
-        if let Some(help) = &diagnostic.help {
-            println!("    help: {help}");
-        }
-    }
-    if let Some(ksir) = &ksir {
-        println!(
-            "Materials: {}",
-            ksir.materials
-                .iter()
-                .map(|m| m.id.0.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        );
-        println!(
-            "Symbols:   {}",
-            ksir.symbols
-                .iter()
-                .map(|s| s.id.0.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        );
-        println!(
-            "Meanings:  {}",
-            ksir.meanings
-                .iter()
-                .map(|m| m.id.0.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        );
-        for relation in &ksir.relations {
-            println!(
-                "Relation: {} {} -> {} ({})",
-                relation.kind.as_str(),
-                relation.source.0,
-                relation.target.0,
-                relation.mapping.rule
-            );
-        }
-    }
-    if let Some(harmony) = &harmony {
-        for (check, status) in &harmony.statuses {
-            println!("Harmony {}: {}", check.as_str(), status.as_str());
-        }
     }
     Ok(())
 }
 
-fn cmd_inspect(args: &[String], json: bool) -> Result<(), String> {
-    let files = positional(args);
+fn cmd_inspect(args: &[String], json: bool) -> CliResult {
+    let files = positional(args, 1).map_err(|error| CliError::new("inspect", error))?;
     let Some(path) = files.first() else {
-        return Err("usage: knot inspect <file> [--json]".into());
+        return Err(CliError::new(
+            "inspect",
+            "usage: knot inspect <file> [--json]",
+        ));
     };
-    let config = config_from(args)?;
-    let bytes = std::fs::read(path).map_err(|error| format!("cannot read `{path}`: {error}"))?;
+    let config = config_from("inspect", args)?;
+    let bytes = std::fs::read(path)
+        .map_err(|error| CliError::new("inspect", format!("cannot read `{path}`: {error}")))?;
     if is_lbm_binary(&bytes) {
-        let parsed = lbm_parser::parse_module(&bytes, &ParserConfig::default())
-            .map_err(|error| format!("LBM binary parse failed: {error}"))?;
-        let canonical = lbm_canonical::from_parsed(&parsed, CodecLimits::default())
-            .map_err(|error| format!("LBM canonicalization failed: {error}"))?;
+        let parsed =
+            lbm_parser::parse_module(&bytes, &ParserConfig::default()).map_err(|error| {
+                let message = format!("LBM binary parse failed: {error}");
+                CliError::with_diagnostics(
+                    "inspect",
+                    message.clone(),
+                    &[Diagnostic::error(DiagnosticCode::K901, message, None)],
+                )
+            })?;
+        let canonical =
+            lbm_canonical::from_parsed(&parsed, CodecLimits::default()).map_err(|error| {
+                let message = format!("LBM canonicalization failed: {error}");
+                CliError::with_diagnostics(
+                    "inspect",
+                    message.clone(),
+                    &[Diagnostic::error(DiagnosticCode::K901, message, None)],
+                )
+            })?;
         let module = canonical.module();
         let functions: Vec<String> = module
             .functions
@@ -421,27 +604,34 @@ fn cmd_inspect(args: &[String], json: bool) -> Result<(), String> {
         }
         return Ok(());
     }
-    let source = String::from_utf8(bytes)
-        .map_err(|_| format!("`{path}` is neither UTF-8 source nor LBM0 binary"))?;
-    let artifact = match compile(&source, &config) {
-        Ok(artifact) => artifact,
-        Err(error) => return fail("inspect", json, error.to_string()),
-    };
+    let source = String::from_utf8(bytes).map_err(|_| {
+        CliError::new(
+            "inspect",
+            format!("`{path}` is neither UTF-8 source nor LBM0 binary"),
+        )
+    })?;
+    let artifact =
+        compile(&source, &config).map_err(|error| compilation_failure("inspect", error))?;
     let canonical = artifact
         .canonical()
-        .ok_or("inspection could not parse generated binary")?;
+        .ok_or_else(|| CliError::new("inspect", "inspection could not parse generated binary"))?;
     let module = canonical.module();
     let functions: Vec<String> = module
         .functions
         .iter()
         .map(|function| format!("{} blocks={}", function.name_id, function.blocks.len()))
         .collect();
+    let materials = artifact
+        .ksir
+        .as_ref()
+        .map(|ksir| ksir.materials.len())
+        .unwrap_or(0);
     if json {
         emit(json!({
             "command": "inspect", "ok": true, "kind": "knot_source", "file": path,
             "ksir_hash": hex(&artifact.ksir_hash),
             "binary_hash": hex(&artifact.binary_hash),
-            "materials": artifact.evidence_metadata.harmony.as_ref().map(|_| 0),
+            "materials": materials,
             "bsir": {
                 "module_id": module.header.module_id.0,
                 "types": module.types.len(),
@@ -459,6 +649,7 @@ fn cmd_inspect(args: &[String], json: bool) -> Result<(), String> {
     } else {
         println!("KSIR hash:   {}", hex(&artifact.ksir_hash));
         println!("Binary hash: {}", hex(&artifact.binary_hash));
+        println!("materials:   {materials}");
         println!("BSIR module: {}", module.header.module_id);
         println!("types:       {}", module.types.len());
         println!("functions:   {}", functions.join(", "));
@@ -477,28 +668,41 @@ fn cmd_inspect(args: &[String], json: bool) -> Result<(), String> {
     Ok(())
 }
 
-fn cmd_verify(args: &[String], json: bool) -> Result<(), String> {
-    let files = positional(args);
+fn cmd_verify(args: &[String], json: bool) -> CliResult {
+    let files = positional(args, 1).map_err(|error| CliError::new("verify", error))?;
     let Some(path) = files.first() else {
-        return Err("usage: knot verify <file> [--json]".into());
+        return Err(CliError::new(
+            "verify",
+            "usage: knot verify <file> [--json]",
+        ));
     };
-    let config = config_from(args)?;
-    let bytes = std::fs::read(path).map_err(|error| format!("cannot read `{path}`: {error}"))?;
+    let config = config_from("verify", args)?;
+    let bytes = std::fs::read(path)
+        .map_err(|error| CliError::new("verify", format!("cannot read `{path}`: {error}")))?;
     let verified = if is_lbm_binary(&bytes) {
-        verified_from_bytes(&bytes, &config.policy)?
+        verified_from_bytes("verify", &bytes, &config.policy)?
     } else {
-        match compile(
-            &String::from_utf8(bytes).map_err(|_| "invalid UTF-8 source".to_string())?,
-            &config,
-        ) {
-            Ok(artifact) => verified_from_bytes(&artifact.binary, &config.policy)?,
-            Err(error) => return fail("verify", json, error.to_string()),
-        }
+        let source = String::from_utf8(bytes)
+            .map_err(|_| CliError::new("verify", "invalid UTF-8 source"))?;
+        let artifact =
+            compile(&source, &config).map_err(|error| compilation_failure("verify", error))?;
+        verified_from_bytes("verify", &artifact.binary, &config.policy)?
     };
     let report = verified.report();
+    if !report.accepted() {
+        return Err(CliError::with_json_diagnostics(
+            "verify",
+            "LBM verification failed",
+            report
+                .diagnostics
+                .iter()
+                .map(verifier_diagnostic_json)
+                .collect(),
+        ));
+    }
     if json {
         emit(json!({
-            "command": "verify", "ok": report.accepted(), "file": path,
+            "command": "verify", "ok": true, "file": path,
             "module_hash": hex(&report.module_hash), "policy_hash": hex(&report.policy_hash),
             "checks_performed": report.checks_performed,
             "syntax_valid": report.syntax_valid,
@@ -507,42 +711,42 @@ fn cmd_verify(args: &[String], json: bool) -> Result<(), String> {
             "effect_valid": report.effect_valid,
             "capability_valid": report.capability_valid,
             "resource_valid": report.resource_valid,
-            "diagnostics": report.diagnostics.iter().map(|d| format!("{:?}: {}", d.code, d.message)).collect::<Vec<_>>(),
+            "diagnostics": report.diagnostics.iter().map(verifier_diagnostic_json).collect::<Vec<_>>(),
         }));
         return Ok(());
     }
     print!("{report}");
-    if !report.accepted() {
-        return Err("LBM verification failed".into());
-    }
     Ok(())
 }
 
-fn cmd_run(args: &[String], json: bool) -> Result<(), String> {
-    let files = positional(args);
+fn cmd_run(args: &[String], json: bool) -> CliResult {
+    let files = positional(args, 1).map_err(|error| CliError::new("run", error))?;
     let Some(path) = files.first() else {
-        return Err("usage: knot run <file> [--input u64,..] [--json]".into());
+        return Err(CliError::new(
+            "run",
+            "usage: knot run <file> [--input u64,..] [--json]",
+        ));
     };
-    let config = config_from(args)?;
-    let bytes = std::fs::read(path).map_err(|error| format!("cannot read `{path}`: {error}"))?;
+    let config = config_from("run", args)?;
+    let bytes = std::fs::read(path)
+        .map_err(|error| CliError::new("run", format!("cannot read `{path}`: {error}")))?;
     let verified = if is_lbm_binary(&bytes) {
-        verified_from_bytes(&bytes, &config.policy)?
+        verified_from_bytes("run", &bytes, &config.policy)?
     } else {
-        match compile(
-            &String::from_utf8(bytes).map_err(|_| "invalid UTF-8 source".to_string())?,
-            &config,
-        ) {
-            Ok(artifact) => verified_from_bytes(&artifact.binary, &config.policy)?,
-            Err(error) => return fail("run", json, error.to_string()),
-        }
+        let source =
+            String::from_utf8(bytes).map_err(|_| CliError::new("run", "invalid UTF-8 source"))?;
+        let artifact =
+            compile(&source, &config).map_err(|error| compilation_failure("run", error))?;
+        verified_from_bytes("run", &artifact.binary, &config.policy)?
     };
     // `run` always re-verifies before execution (§10.3).
-    let inputs = parse_inputs(&take_option(args, "--input").unwrap_or_default())?;
+    let inputs = parse_inputs(&take_option(args, "--input").unwrap_or_default())
+        .map_err(|error| CliError::new("run", error))?;
     let runtime = Runtime::new(ExecutionConfig::default()).bind_policy(&config.policy);
     let mut host = DenyAllHost;
     let outcome = runtime
         .run_with_inputs(&verified, &inputs, &mut host)
-        .map_err(|error| format!("runtime refused execution: {error}"))?;
+        .map_err(|error| CliError::new("run", format!("runtime refused execution: {error}")))?;
     let outputs: Vec<String> = outcome
         .result
         .outputs
@@ -575,7 +779,15 @@ fn parse_inputs(text: &str) -> Result<Vec<lbm_interpreter::Value>, String> {
     if text.trim().is_empty() {
         return Ok(Vec::new());
     }
-    text.split(',')
+    let items: Vec<_> = text.split(',').collect();
+    if items.len() > MAX_INPUTS {
+        return Err(format!(
+            "too many --input values: {} (max {MAX_INPUTS})",
+            items.len()
+        ));
+    }
+    items
+        .iter()
         .map(|item| {
             let value = item
                 .trim()

@@ -9,13 +9,14 @@
 
 mod ssa;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
 use knot_diagnostics::{Diagnostic, DiagnosticCode, Span};
-use knot_harmony::{HarmonyResult, HarmonyStatus};
+use knot_harmony::{HarmonyCheck, HarmonyResult, HarmonyStatus};
 use knot_ksir::{KsirExpr, KsirModule, KsirStmt, ksir_hash};
 use knot_types::{PrimitiveType, Type};
+use lbm_capability::{is_supported_operation, operation_effect};
 use lbm_core::{ABI_VERSION, EffectSet, Hash256, ModuleVersion};
 use lbm_hash::schema_hash;
 use lbm_ir::{
@@ -59,6 +60,10 @@ pub struct ResourcePolicy {
     pub max_fuel: u64,
     /// Maximum memory limit a module may declare.
     pub max_memory: u64,
+    /// Maximum input size a module may declare.
+    pub max_input: u64,
+    /// Maximum capability call budget a module may declare.
+    pub max_capcalls: u32,
 }
 
 impl Default for ResourcePolicy {
@@ -66,6 +71,8 @@ impl Default for ResourcePolicy {
         Self {
             max_fuel: 1_000_000,
             max_memory: 1 << 20,
+            max_input: 1 << 20,
+            max_capcalls: 16,
         }
     }
 }
@@ -116,6 +123,8 @@ pub struct LoweringMetadata {
     pub target_abi: u16,
     /// Explicit mapping of every important KSIR node and constraint.
     pub semantic_mapping: Vec<SemanticMapping>,
+    /// Semantic constraints that LBM 0.1 cannot preserve executably (§8.5).
+    pub dropped_semantics: Vec<String>,
 }
 
 /// Result of a successful lowering pass.
@@ -161,89 +170,40 @@ pub fn lower_ksir(
         Diagnostic::error(DiagnosticCode::K801, message, span)
     };
 
-    // Rule 7: target ABI support.
+    // Rule 7: target ABI support and strict effect bitset decoding.
     if ksir.header.target_abi != ABI_VERSION || context.target.abi() != ABI_VERSION {
         diagnostics.push(reject(
             "target LBM ABI does not support the requested structure".into(),
             None,
         ));
     }
-
-    // Rule 1: unresolved mandatory harmony constraints.
-    for (check, status) in &harmony.statuses {
-        if *status != HarmonyStatus::Valid {
+    let module_effects = match EffectSet::from_bits(ksir.effects) {
+        Some(effects) => effects,
+        None => {
             diagnostics.push(reject(
                 format!(
-                    "unresolved mandatory harmony check {}: {}",
-                    check.as_str(),
-                    status.as_str()
+                    "module declares unknown effect bits 0x{:x}; refusing to degrade to PURE",
+                    ksir.effects
                 ),
                 None,
             ));
+            EffectSet::PURE
         }
-    }
-    if !harmony.passed {
-        for diagnostic in &harmony.diagnostics {
-            diagnostics.push(reject(
-                format!("[{}] {}", diagnostic.status.as_str(), diagnostic.message),
-                diagnostic.span,
-            ));
-        }
-    }
+    };
 
-    // Rule 2: meaning requires authorization without a capability.
-    for meaning in &ksir.meanings {
-        if meaning.evidence_policy.allowed_effects != 0
-            && !ksir.capabilities.iter().any(|capability| {
-                knot_types::effect_compatible(
-                    effect_for_operation(&capability.operation),
-                    meaning.evidence_policy.allowed_effects,
-                )
-            })
-        {
-            diagnostics.push(reject(
-                format!(
-                    "meaning `{}` requires authorization but no matching capability is declared",
-                    meaning.id.0
-                ),
-                Some(meaning.span),
-            ));
-        }
-    }
+    // §8.2: re-verify the supplied harmony evidence against the KSIR itself.
+    validate_harmony(ksir, harmony, module_effects, &mut diagnostics, &reject);
 
-    // Rule 6: required runtime checks must have an explicit implementation.
-    for evidence in &harmony.evidence {
-        if evidence.require_runtime_check
-            && evidence.required_capability.is_none()
-            && evidence.required_effect != 0
-        {
-            diagnostics.push(reject(
-                format!(
-                    "runtime check for {} / {} has no explicit capability or condition",
-                    evidence.check.as_str(),
-                    evidence.subject
-                ),
-                None,
-            ));
-        }
-    }
+    // Rules 2 & 7: capability vocabulary, host policy and meaning authorization.
+    validate_capabilities(ksir, context, module_effects, &mut diagnostics, &reject);
 
-    // Rule 5: resource budget can satisfy target execution requirements.
-    let budget = ksir.budget;
-    if budget.fuel == 0
-        || budget.memory == 0
-        || budget.timeout == 0
-        || budget.output == 0
-        || budget.fuel > context.resource_policy.max_fuel
-        || budget.memory > context.resource_policy.max_memory
-    {
-        diagnostics.push(reject(
-            "resource budget cannot satisfy target execution requirements".into(),
-            None,
-        ));
-    }
+    // Rule 6: runtime checks must be backed by an effect-matching capability.
+    validate_runtime_checks(ksir, harmony, module_effects, &mut diagnostics, &reject);
 
-    // Rule 3 & 4: every operation and type used in functions must map safely.
+    // Rule 5: budget bounds and a conservative static fuel lower bound.
+    validate_budget(ksir, context, &mut diagnostics, &reject);
+
+    // Rules 3 & 4: executable types, call graph, and propagated effects.
     for function in &ksir.functions {
         for param in &function.params {
             if !param.ty.is_lbm_executable() {
@@ -267,6 +227,8 @@ pub fn lower_ksir(
         }
         check_stmt_types(&function.body, &mut diagnostics);
     }
+    let effective_effects =
+        compute_effective_effects(ksir, module_effects, &mut diagnostics, &reject);
 
     if !diagnostics.is_empty() {
         return Err(LoweringError { diagnostics });
@@ -285,7 +247,15 @@ pub fn lower_ksir(
         type_map.entries.insert(ty.display(), id.0);
     }
 
-    let effects = EffectSet::from_bits(ksir.effects).unwrap_or(EffectSet::PURE);
+    let mut semantic_mapping = Vec::new();
+    let mut dropped_semantics = Vec::new();
+    map_three_source_nodes(
+        ksir,
+        &mut types,
+        &mut semantic_mapping,
+        &mut dropped_semantics,
+    );
+
     let capabilities = CapabilityTable {
         entries: ksir
             .capabilities
@@ -315,19 +285,15 @@ pub fn lower_ksir(
         policy_hash: None,
     };
 
-    let function_names: Vec<String> = ksir
-        .functions
-        .iter()
-        .map(|function| function.name.clone())
-        .collect();
     let mut functions = Vec::new();
     for (index, function) in ksir.functions.iter().enumerate() {
         match ssa::lower_function(
             function,
             index as u32,
-            &function_names,
+            &ksir.functions,
             &type_map,
             &capabilities,
+            &effective_effects,
             &mut diagnostics,
         ) {
             Ok(lowered) => functions.push(lowered),
@@ -348,57 +314,829 @@ pub fn lower_ksir(
         intent,
         types,
         functions,
-        effects: EffectTable { declared: effects },
+        effects: EffectTable {
+            declared: module_effects,
+        },
         capabilities,
         resources: ResourceBudget {
-            fuel_limit: budget.fuel,
-            memory_limit: budget.memory,
-            timeout_ms: budget.timeout,
-            input_limit: budget.input,
-            output_limit: budget.output,
-            capability_call_limit: budget.capcalls,
+            fuel_limit: ksir.budget.fuel,
+            memory_limit: ksir.budget.memory,
+            timeout_ms: ksir.budget.timeout,
+            input_limit: ksir.budget.input,
+            output_limit: ksir.budget.output,
+            capability_call_limit: ksir.budget.capcalls,
         },
     };
 
-    let mut semantic_mapping = Vec::new();
-    for material in &ksir.materials {
-        semantic_mapping.push(SemanticMapping {
-            ksir_node: material.id.0.clone(),
-            lbm_representation: format!("type:semantic_tag:{}", material.type_id.0),
-            executable: false,
-        });
+    let metadata = LoweringMetadata {
+        source_module_hash: parse_hex_hash(&ksir.header.source_hash),
+        ksir_hash: Hash256(ksir_hash(ksir)),
+        target_abi: ABI_VERSION,
+        semantic_mapping,
+        dropped_semantics,
+    };
+
+    Ok(LoweringResult { module, metadata })
+}
+
+/// §8.2: never trust the incoming `HarmonyResult` blindly. Recompute H1–H7
+/// from the KSIR, cross-check every reported status and explicitly audit all
+/// mandatory constraints.
+fn validate_harmony(
+    ksir: &KsirModule,
+    harmony: &HarmonyResult,
+    module_effects: EffectSet,
+    diagnostics: &mut Vec<Diagnostic>,
+    reject: &impl Fn(String, Option<Span>) -> Diagnostic,
+) {
+    let recomputed = knot_harmony::verify(ksir);
+
+    // Rule 1: unresolved mandatory harmony constraints.
+    for (check, status) in &harmony.statuses {
+        let expected = recomputed
+            .statuses
+            .iter()
+            .find(|(candidate, _)| candidate == check)
+            .map(|(_, expected)| *expected);
+        if expected != Some(*status) {
+            diagnostics.push(reject(
+                format!(
+                    "harmony status {} ({}) disagrees with KSIR verification ({})",
+                    check.as_str(),
+                    status.as_str(),
+                    expected.map(HarmonyStatus::as_str).unwrap_or("missing")
+                ),
+                None,
+            ));
+        }
+        if *status != HarmonyStatus::Valid {
+            diagnostics.push(reject(
+                format!(
+                    "unresolved mandatory harmony check {}: {}",
+                    check.as_str(),
+                    status.as_str()
+                ),
+                None,
+            ));
+        }
     }
-    for symbol in &ksir.symbols {
-        semantic_mapping.push(SemanticMapping {
-            ksir_node: symbol.id.0.clone(),
-            lbm_representation: format!("type:semantic_tag:{}", symbol.type_id.0),
-            executable: false,
-        });
+    if harmony.passed {
+        if !recomputed.passed {
+            diagnostics.push(reject(
+                "harmony.passed is inconsistent with KSIR verification".into(),
+                None,
+            ));
+        }
+        for check in HarmonyCheck::ALL {
+            if !harmony
+                .statuses
+                .iter()
+                .any(|(candidate, _)| *candidate == check)
+            {
+                diagnostics.push(reject(
+                    format!("harmony evidence omits mandatory check {}", check.as_str()),
+                    None,
+                ));
+            }
+        }
+    }
+    for diagnostic in &harmony.diagnostics {
+        diagnostics.push(reject(
+            format!("[{}] {}", diagnostic.status.as_str(), diagnostic.message),
+            diagnostic.span,
+        ));
+    }
+    for constraint in &ksir.constraints {
+        if !constraint.mandatory {
+            continue;
+        }
+        let Some(required) = EffectSet::from_bits(constraint.required_effect) else {
+            diagnostics.push(reject(
+                format!(
+                    "mandatory constraint `{}` declares unknown effect bits 0x{:x}",
+                    constraint.id.0, constraint.required_effect
+                ),
+                Some(constraint.span),
+            ));
+            continue;
+        };
+        if !module_effects.contains(required) {
+            diagnostics.push(reject(
+                format!(
+                    "mandatory constraint `{}` requires effects not declared by the module",
+                    constraint.id.0
+                ),
+                Some(constraint.span),
+            ));
+        }
+        if let Some(index) = constraint.required_capability {
+            let Some(capability) = ksir.capabilities.get(index as usize) else {
+                diagnostics.push(reject(
+                    format!(
+                        "mandatory constraint `{}` references undeclared capability {index}",
+                        constraint.id.0
+                    ),
+                    Some(constraint.span),
+                ));
+                continue;
+            };
+            let covers = is_supported_operation(&capability.operation)
+                && operation_effect(&capability.operation).is_some_and(|effect| {
+                    if required.is_pure() {
+                        effect.is_pure()
+                    } else {
+                        effect.contains(required)
+                    }
+                });
+            if !covers {
+                diagnostics.push(reject(
+                    format!(
+                        "mandatory constraint `{}` capability {index} does not match required effect",
+                        constraint.id.0
+                    ),
+                    Some(constraint.span),
+                ));
+            }
+        } else if !required.is_pure() && constraint.condition.is_none() {
+            diagnostics.push(reject(
+                format!(
+                    "mandatory constraint `{}` has no capability or runtime check condition",
+                    constraint.id.0
+                ),
+                Some(constraint.span),
+            ));
+        }
+    }
+}
+
+/// §8.4 rules 2 & 7: every capability must belong to the LBM 0.1 vocabulary,
+/// be permitted by the host policy, and match declared effects; meanings
+/// requesting authorization need a matching capability.
+fn validate_capabilities(
+    ksir: &KsirModule,
+    context: &LoweringContext,
+    module_effects: EffectSet,
+    diagnostics: &mut Vec<Diagnostic>,
+    reject: &impl Fn(String, Option<Span>) -> Diagnostic,
+) {
+    for capability in &ksir.capabilities {
+        if !is_supported_operation(&capability.operation) {
+            diagnostics.push(reject(
+                format!(
+                    "capability `{}` requests operation `{}` outside the LBM 0.1 ABI vocabulary",
+                    capability.id, capability.operation
+                ),
+                None,
+            ));
+            continue;
+        }
+        match operation_effect(&capability.operation) {
+            Some(effect) if module_effects.contains(effect) => {}
+            Some(effect) => diagnostics.push(reject(
+                format!(
+                    "capability `{}` requires effect {effect} not declared by the module",
+                    capability.id
+                ),
+                None,
+            )),
+            None => diagnostics.push(reject(
+                format!(
+                    "capability `{}` operation `{}` has no effect classification",
+                    capability.id, capability.operation
+                ),
+                None,
+            )),
+        }
+        if !context.capability_policy.allowed_operations.is_empty()
+            && !context
+                .capability_policy
+                .allowed_operations
+                .contains(&capability.operation)
+        {
+            diagnostics.push(reject(
+                format!(
+                    "capability `{}` operation `{}` is not allowed by the host policy",
+                    capability.id, capability.operation
+                ),
+                None,
+            ));
+        }
     }
     for meaning in &ksir.meanings {
+        let Some(required) = EffectSet::from_bits(meaning.evidence_policy.allowed_effects) else {
+            diagnostics.push(reject(
+                format!(
+                    "meaning `{}` declares unknown evidence effect bits 0x{:x}",
+                    meaning.id.0, meaning.evidence_policy.allowed_effects
+                ),
+                Some(meaning.span),
+            ));
+            continue;
+        };
+        if !required.is_pure() && !module_effects.contains(required) {
+            diagnostics.push(reject(
+                format!(
+                    "meaning `{}` requires effects not declared by the module",
+                    meaning.id.0
+                ),
+                Some(meaning.span),
+            ));
+        }
+        if !required.is_pure()
+            && !ksir.capabilities.iter().any(|capability| {
+                is_supported_operation(&capability.operation)
+                    && operation_effect(&capability.operation)
+                        .is_some_and(|effect| effect.contains(required))
+            })
+        {
+            diagnostics.push(reject(
+                format!(
+                    "meaning `{}` requires authorization but no matching capability is declared",
+                    meaning.id.0
+                ),
+                Some(meaning.span),
+            ));
+        }
+    }
+}
+
+/// §8.4 rule 6: a `require_runtime_check` evidence is only implemented when
+/// its capability exists and its operation effect matches `required_effect`.
+fn validate_runtime_checks(
+    ksir: &KsirModule,
+    harmony: &HarmonyResult,
+    module_effects: EffectSet,
+    diagnostics: &mut Vec<Diagnostic>,
+    reject: &impl Fn(String, Option<Span>) -> Diagnostic,
+) {
+    for evidence in &harmony.evidence {
+        let Some(required) = EffectSet::from_bits(evidence.required_effect) else {
+            diagnostics.push(reject(
+                format!(
+                    "runtime check for {} / {} declares unknown effect bits 0x{:x}",
+                    evidence.check.as_str(),
+                    evidence.subject,
+                    evidence.required_effect
+                ),
+                None,
+            ));
+            continue;
+        };
+        if !required.is_pure() && !module_effects.contains(required) {
+            diagnostics.push(reject(
+                format!(
+                    "runtime check for {} / {} requires undeclared effect {required}",
+                    evidence.check.as_str(),
+                    evidence.subject
+                ),
+                None,
+            ));
+        }
+        if !evidence.require_runtime_check {
+            continue;
+        }
+        match evidence.required_capability {
+            Some(index) => {
+                let Some(capability) = ksir.capabilities.get(index as usize) else {
+                    diagnostics.push(reject(
+                        format!(
+                            "runtime check for {} / {} references undeclared capability {index}",
+                            evidence.check.as_str(),
+                            evidence.subject
+                        ),
+                        None,
+                    ));
+                    continue;
+                };
+                let matches_effect = is_supported_operation(&capability.operation)
+                    && operation_effect(&capability.operation).is_some_and(|effect| {
+                        if required.is_pure() {
+                            effect.is_pure()
+                        } else {
+                            effect.contains(required) && module_effects.contains(effect)
+                        }
+                    });
+                if !matches_effect {
+                    diagnostics.push(reject(
+                        format!(
+                            "runtime check for {} / {} capability {index} operation `{}` does not match required effect {required}",
+                            evidence.check.as_str(),
+                            evidence.subject,
+                            capability.operation
+                        ),
+                        None,
+                    ));
+                }
+            }
+            None if !required.is_pure() => diagnostics.push(reject(
+                format!(
+                    "runtime check for {} / {} has no explicit capability or condition",
+                    evidence.check.as_str(),
+                    evidence.subject
+                ),
+                None,
+            )),
+            None => {}
+        }
+    }
+}
+
+/// §8.4 rule 5: validate every budget field, host ceilings, static capability
+/// calls, constant payloads and a conservative lower bound on fuel.
+fn validate_budget(
+    ksir: &KsirModule,
+    context: &LoweringContext,
+    diagnostics: &mut Vec<Diagnostic>,
+    reject: &impl Fn(String, Option<Span>) -> Diagnostic,
+) {
+    let budget = ksir.budget;
+    let policy = context.resource_policy;
+    let mut min_fuel: u64 = ksir.functions.len() as u64;
+    let mut cap_calls: u64 = 0;
+    let mut constant_bytes: u64 = 0;
+    for function in &ksir.functions {
+        min_fuel = min_fuel.saturating_add(estimate_body_fuel(&function.body));
+        cap_calls = cap_calls.saturating_add(count_cap_calls(&function.body) as u64);
+        constant_bytes = constant_bytes.saturating_add(count_constant_bytes(&function.body));
+    }
+    if budget.fuel == 0
+        || budget.memory == 0
+        || budget.timeout == 0
+        || budget.input == 0
+        || budget.output == 0
+        || budget.capcalls == 0
+        || budget.fuel > policy.max_fuel
+        || budget.memory > policy.max_memory
+        || budget.input > policy.max_input
+        || budget.capcalls > policy.max_capcalls
+        || min_fuel > budget.fuel
+        || min_fuel > policy.max_fuel
+        || cap_calls > u64::from(budget.capcalls)
+        || constant_bytes > budget.memory
+    {
+        diagnostics.push(reject(
+            format!(
+                "resource budget cannot satisfy target execution requirements \
+                 (static fuel lower bound {min_fuel}, capcalls {cap_calls}/{}, constant bytes {constant_bytes})",
+                budget.capcalls
+            ),
+            None,
+        ));
+    }
+}
+
+fn estimate_body_fuel(body: &[KsirStmt]) -> u64 {
+    body.iter()
+        .map(|stmt| match stmt {
+            KsirStmt::Let { value, .. } => estimate_expr_fuel(value),
+            KsirStmt::Return { value, .. } => value
+                .as_ref()
+                .map_or(1, |expr| estimate_expr_fuel(expr).saturating_add(1)),
+            KsirStmt::If {
+                condition,
+                then_body,
+                else_body,
+                ..
+            } => 1u64
+                .saturating_add(estimate_expr_fuel(condition))
+                .saturating_add(estimate_body_fuel(then_body))
+                .saturating_add(estimate_body_fuel(else_body)),
+        })
+        .fold(0u64, u64::saturating_add)
+}
+
+fn estimate_expr_fuel(expr: &KsirExpr) -> u64 {
+    match expr {
+        KsirExpr::Int(_, _, _) => 1,
+        KsirExpr::Bool(_, _, _) => 3, // two CONST.U64 plus LT.U64
+        KsirExpr::Bytes(bytes, _, _) => 1u64.saturating_add(bytes.len() as u64),
+        KsirExpr::Str(text, _, _) => 1u64.saturating_add(text.len() as u64),
+        KsirExpr::Var(_, _, _) => 0,
+        KsirExpr::Binary { lhs, rhs, .. } => estimate_expr_fuel(lhs)
+            .saturating_add(estimate_expr_fuel(rhs))
+            .saturating_add(1),
+        KsirExpr::Hash(inner, _, _) => estimate_expr_fuel(inner).saturating_add(6),
+        KsirExpr::CapCall { arg, .. } => estimate_expr_fuel(arg).saturating_add(10),
+        KsirExpr::Call { args, .. } => args
+            .iter()
+            .map(estimate_expr_fuel)
+            .fold(1u64, u64::saturating_add),
+    }
+}
+
+fn count_cap_calls(body: &[KsirStmt]) -> usize {
+    body.iter()
+        .map(|stmt| match stmt {
+            KsirStmt::Let { value, .. } => count_expr_cap_calls(value),
+            KsirStmt::Return { value, .. } => value.as_ref().map_or(0, count_expr_cap_calls),
+            KsirStmt::If {
+                condition,
+                then_body,
+                else_body,
+                ..
+            } => {
+                count_expr_cap_calls(condition)
+                    + count_cap_calls(then_body)
+                    + count_cap_calls(else_body)
+            }
+        })
+        .sum()
+}
+
+fn count_expr_cap_calls(expr: &KsirExpr) -> usize {
+    match expr {
+        KsirExpr::CapCall { arg, .. } => 1 + count_expr_cap_calls(arg),
+        KsirExpr::Hash(inner, _, _) => count_expr_cap_calls(inner),
+        KsirExpr::Binary { lhs, rhs, .. } => count_expr_cap_calls(lhs) + count_expr_cap_calls(rhs),
+        KsirExpr::Call { args, .. } => args.iter().map(count_expr_cap_calls).sum(),
+        _ => 0,
+    }
+}
+
+fn count_constant_bytes(body: &[KsirStmt]) -> u64 {
+    body.iter()
+        .map(|stmt| match stmt {
+            KsirStmt::Let { value, .. } => count_expr_constant_bytes(value),
+            KsirStmt::Return { value, .. } => value.as_ref().map_or(0, count_expr_constant_bytes),
+            KsirStmt::If {
+                condition,
+                then_body,
+                else_body,
+                ..
+            } => {
+                count_expr_constant_bytes(condition)
+                    + count_constant_bytes(then_body)
+                    + count_constant_bytes(else_body)
+            }
+        })
+        .fold(0u64, u64::saturating_add)
+}
+
+fn count_expr_constant_bytes(expr: &KsirExpr) -> u64 {
+    match expr {
+        KsirExpr::Bytes(bytes, _, _) => bytes.len() as u64,
+        KsirExpr::Str(text, _, _) => text.len() as u64,
+        KsirExpr::Hash(inner, _, _) | KsirExpr::CapCall { arg: inner, .. } => {
+            count_expr_constant_bytes(inner)
+        }
+        KsirExpr::Binary { lhs, rhs, .. } => {
+            count_expr_constant_bytes(lhs).saturating_add(count_expr_constant_bytes(rhs))
+        }
+        KsirExpr::Call { args, .. } => args
+            .iter()
+            .map(count_expr_constant_bytes)
+            .fold(0u64, u64::saturating_add),
+        _ => 0,
+    }
+}
+
+/// Propagate capability and callee effects transitively; reject unknown effect
+/// bits, undeclared capabilities, undefined callees and call cycles (fail-closed).
+fn compute_effective_effects(
+    ksir: &KsirModule,
+    module_effects: EffectSet,
+    diagnostics: &mut Vec<Diagnostic>,
+    reject: &impl Fn(String, Option<Span>) -> Diagnostic,
+) -> Vec<EffectSet> {
+    let count = ksir.functions.len();
+    let mut effective: Vec<EffectSet> = Vec::with_capacity(count);
+    for function in &ksir.functions {
+        let declared = match EffectSet::from_bits(function.effects) {
+            Some(effects) => effects,
+            None => {
+                diagnostics.push(reject(
+                    format!(
+                        "function `{}` declares unknown effect bits 0x{:x}",
+                        function.name, function.effects
+                    ),
+                    Some(function.span),
+                ));
+                EffectSet::PURE
+            }
+        };
+        let mut computed = declared;
+        for index in collect_cap_calls(&function.body) {
+            let Some(capability) = ksir.capabilities.get(index as usize) else {
+                diagnostics.push(reject(
+                    format!(
+                        "function `{}` calls undeclared capability {index}",
+                        function.name
+                    ),
+                    Some(function.span),
+                ));
+                continue;
+            };
+            match operation_effect(&capability.operation) {
+                Some(effect) => computed.insert(effect),
+                None => diagnostics.push(reject(
+                    format!(
+                        "capability operation `{}` has no effect classification",
+                        capability.operation
+                    ),
+                    Some(function.span),
+                )),
+            }
+        }
+        effective.push(computed);
+    }
+
+    let mut edges: Vec<Vec<usize>> = Vec::with_capacity(count);
+    for function in &ksir.functions {
+        let mut targets = Vec::new();
+        for name in collect_calls(&function.body) {
+            match ksir
+                .functions
+                .iter()
+                .position(|candidate| candidate.name == name)
+            {
+                Some(index) => targets.push(index),
+                None => diagnostics.push(reject(
+                    format!(
+                        "function `{}` calls undefined function `{name}`",
+                        function.name
+                    ),
+                    Some(function.span),
+                )),
+            }
+        }
+        edges.push(targets);
+    }
+    if has_call_cycle(&edges) {
+        diagnostics.push(reject(
+            "recursive call graph cannot be lowered to LBM 0.1".into(),
+            None,
+        ));
+    }
+
+    for _ in 0..count {
+        let mut changed = false;
+        for (caller, targets) in edges.iter().enumerate() {
+            for &callee in targets {
+                let before = effective[caller];
+                let callee_effects = effective[callee];
+                effective[caller].insert(callee_effects);
+                if before != effective[caller] {
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    for (index, function) in ksir.functions.iter().enumerate() {
+        if !module_effects.contains(effective[index]) {
+            diagnostics.push(reject(
+                format!(
+                    "function `{}` propagates effects {} not declared by the module",
+                    function.name, effective[index]
+                ),
+                Some(function.span),
+            ));
+        }
+    }
+    effective
+}
+
+fn has_call_cycle(edges: &[Vec<usize>]) -> bool {
+    let mut state = vec![0u8; edges.len()];
+    fn visit(node: usize, edges: &[Vec<usize>], state: &mut [u8]) -> bool {
+        if state[node] == 1 {
+            return true;
+        }
+        if state[node] == 2 {
+            return false;
+        }
+        state[node] = 1;
+        for &target in &edges[node] {
+            if visit(target, edges, state) {
+                return true;
+            }
+        }
+        state[node] = 2;
+        false
+    }
+    (0..edges.len()).any(|node| visit(node, edges, &mut state))
+}
+
+fn collect_cap_calls(body: &[KsirStmt]) -> Vec<u32> {
+    let mut indices = Vec::new();
+    for stmt in body {
+        match stmt {
+            KsirStmt::Let { value, .. } => collect_expr_cap_calls(value, &mut indices),
+            KsirStmt::Return { value, .. } => {
+                if let Some(expr) = value {
+                    collect_expr_cap_calls(expr, &mut indices);
+                }
+            }
+            KsirStmt::If {
+                condition,
+                then_body,
+                else_body,
+                ..
+            } => {
+                collect_expr_cap_calls(condition, &mut indices);
+                indices.extend(collect_cap_calls(then_body));
+                indices.extend(collect_cap_calls(else_body));
+            }
+        }
+    }
+    indices
+}
+
+fn collect_expr_cap_calls(expr: &KsirExpr, out: &mut Vec<u32>) {
+    match expr {
+        KsirExpr::CapCall { index, arg, .. } => {
+            out.push(*index);
+            collect_expr_cap_calls(arg, out);
+        }
+        KsirExpr::Hash(inner, _, _) => collect_expr_cap_calls(inner, out),
+        KsirExpr::Binary { lhs, rhs, .. } => {
+            collect_expr_cap_calls(lhs, out);
+            collect_expr_cap_calls(rhs, out);
+        }
+        KsirExpr::Call { args, .. } => {
+            for arg in args {
+                collect_expr_cap_calls(arg, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_calls(body: &[KsirStmt]) -> Vec<String> {
+    let mut names = Vec::new();
+    for stmt in body {
+        match stmt {
+            KsirStmt::Let { value, .. } => collect_expr_calls(value, &mut names),
+            KsirStmt::Return { value, .. } => {
+                if let Some(expr) = value {
+                    collect_expr_calls(expr, &mut names);
+                }
+            }
+            KsirStmt::If {
+                condition,
+                then_body,
+                else_body,
+                ..
+            } => {
+                collect_expr_calls(condition, &mut names);
+                names.extend(collect_calls(then_body));
+                names.extend(collect_calls(else_body));
+            }
+        }
+    }
+    names
+}
+
+fn collect_expr_calls(expr: &KsirExpr, out: &mut Vec<String>) {
+    match expr {
+        KsirExpr::Call { name, args, .. } => {
+            out.push(name.clone());
+            for arg in args {
+                collect_expr_calls(arg, out);
+            }
+        }
+        KsirExpr::CapCall { arg, .. } | KsirExpr::Hash(arg, _, _) => {
+            collect_expr_calls(arg, out);
+        }
+        KsirExpr::Binary { lhs, rhs, .. } => {
+            collect_expr_calls(lhs, out);
+            collect_expr_calls(rhs, out);
+        }
+        _ => {}
+    }
+}
+
+/// §8.5: material/symbol/meaning semantic identities are preserved as real
+/// `TypeDefinition::semantic_tag` fields; anything BSIR 0.1 cannot execute is
+/// listed explicitly in `dropped_semantics` instead of being silently dropped.
+fn map_three_source_nodes(
+    ksir: &KsirModule,
+    types: &mut TypeTable,
+    semantic_mapping: &mut Vec<SemanticMapping>,
+    dropped_semantics: &mut Vec<String>,
+) {
+    let mut used_tags: BTreeMap<String, TypeKind> = BTreeMap::new();
+    for material in &ksir.materials {
+        let base = material
+            .properties
+            .iter()
+            .find(|property| property.value_type.is_lbm_executable())
+            .map_or(TypeKind::Unit, |property| {
+                lbm_type_kind(&property.value_type)
+            });
+        let (tag, exact) = unique_semantic_tag(
+            "material",
+            &material.type_id.0,
+            base.clone(),
+            &mut used_tags,
+        );
+        let id = types.push(TypeDefinition::new(base.clone()).with_semantic_tag(tag.clone()));
         semantic_mapping.push(SemanticMapping {
-            ksir_node: meaning.id.0.clone(),
-            lbm_representation: "intent_contract.goal + evidence_metadata".into(),
+            ksir_node: material.id.0.clone(),
+            lbm_representation: format!("types[{}].semantic_tag={}", id.raw(), tag),
             executable: false,
         });
+        if !exact {
+            dropped_semantics.push(format!(
+                "material `{}`: semantic type id `{}` was sanitized to BSIR semantic_tag `{tag}`",
+                material.id.0, material.type_id.0
+            ));
+        }
+        dropped_semantics.push(format!(
+            "material `{}`: properties, state, provenance and effects are descriptive only in BSIR 0.1",
+            material.id.0
+        ));
+    }
+    for symbol in &ksir.symbols {
+        let base = symbol
+            .properties
+            .iter()
+            .find(|property| property.value_type.is_lbm_executable())
+            .map_or(TypeKind::Unit, |property| {
+                lbm_type_kind(&property.value_type)
+            });
+        let (tag, exact) =
+            unique_semantic_tag("symbol", &symbol.type_id.0, base.clone(), &mut used_tags);
+        let id = types.push(TypeDefinition::new(base).with_semantic_tag(tag.clone()));
+        semantic_mapping.push(SemanticMapping {
+            ksir_node: symbol.id.0.clone(),
+            lbm_representation: format!("types[{}].semantic_tag={}", id.raw(), tag),
+            executable: false,
+        });
+        if !exact {
+            dropped_semantics.push(format!(
+                "symbol `{}`: semantic type id `{}` was sanitized to BSIR semantic_tag `{tag}`",
+                symbol.id.0, symbol.type_id.0
+            ));
+        }
+        dropped_semantics.push(format!(
+            "symbol `{}`: representation, source mapping and properties are descriptive only in BSIR 0.1",
+            symbol.id.0
+        ));
+    }
+    for meaning in &ksir.meanings {
+        let (tag, exact) = unique_semantic_tag(
+            "meaning",
+            &meaning.type_id.0,
+            TypeKind::Unit,
+            &mut used_tags,
+        );
+        let id = types.push(
+            TypeDefinition::new(TypeKind::Unit)
+                .with_semantic_tag(tag.clone())
+                .with_invariant(format!("authority={}", meaning.authority.as_str())),
+        );
+        semantic_mapping.push(SemanticMapping {
+            ksir_node: meaning.id.0.clone(),
+            lbm_representation: format!(
+                "types[{}].semantic_tag={} + intent_contract.goal",
+                id.raw(),
+                tag
+            ),
+            executable: false,
+        });
+        if !exact {
+            dropped_semantics.push(format!(
+                "meaning `{}`: semantic type id `{}` was sanitized to BSIR semantic_tag `{tag}`",
+                meaning.id.0, meaning.type_id.0
+            ));
+        }
+        dropped_semantics.push(format!(
+            "meaning `{}`: intent scope, priority, authority, conditions and evidence policy are not executable in BSIR 0.1",
+            meaning.id.0
+        ));
     }
     for relation in &ksir.relations {
         semantic_mapping.push(SemanticMapping {
             ksir_node: relation.id.0.clone(),
-            lbm_representation: "evidence_metadata.harmony_relation".into(),
+            lbm_representation: "non-executable metadata (dropped)".into(),
             executable: false,
         });
+        dropped_semantics.push(format!(
+            "relation `{}` ({}): mapping `{}` has no executable BSIR 0.1 representation",
+            relation.id.0,
+            relation.kind.as_str(),
+            relation.mapping.rule
+        ));
     }
     for constraint in &ksir.constraints {
+        let representation = match constraint.required_capability {
+            Some(index) if ksir.capabilities.get(index as usize).is_some() => {
+                format!("capability_table[{index}].operation + effects.declared")
+            }
+            _ => "effects.declared".into(),
+        };
         semantic_mapping.push(SemanticMapping {
             ksir_node: constraint.id.0.clone(),
-            lbm_representation: if constraint.required_capability.is_some() {
-                "capability_table + effect_declaration".into()
-            } else {
-                "effect_declaration".into()
-            },
-            executable: constraint.required_capability.is_some(),
+            lbm_representation: representation,
+            executable: false,
         });
+        dropped_semantics.push(format!(
+            "constraint `{}`: mandatory={}, effect verification and condition are not enforced by BSIR 0.1 alone",
+            constraint.id.0, constraint.mandatory
+        ));
     }
     for function in &ksir.functions {
         semantic_mapping.push(SemanticMapping {
@@ -407,15 +1145,50 @@ pub fn lower_ksir(
             executable: true,
         });
     }
+    if !ksir.meanings.is_empty() {
+        dropped_semantics.push(
+            "harmony evidence: required runtime checks are not encoded as executable BSIR 0.1 checks"
+                .into(),
+        );
+    }
+}
 
-    let metadata = LoweringMetadata {
-        source_module_hash: parse_hex_hash(&ksir.header.source_hash),
-        ksir_hash: Hash256(ksir_hash(ksir)),
-        target_abi: ABI_VERSION,
-        semantic_mapping,
-    };
-
-    Ok(LoweringResult { module, metadata })
+/// Produce a verifier-legal semantic tag (identifier-like ASCII, ≤64 bytes)
+/// without silently renaming the semantic identity.
+fn unique_semantic_tag(
+    domain: &str,
+    type_id: &str,
+    kind: TypeKind,
+    used: &mut BTreeMap<String, TypeKind>,
+) -> (String, bool) {
+    let raw = format!("{domain}.{type_id}");
+    let mut sanitized = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | ':' | '-') {
+            sanitized.push(ch);
+        } else {
+            sanitized.push('_');
+        }
+    }
+    sanitized.truncate(64);
+    if sanitized.is_empty() || !sanitized.as_bytes()[0].is_ascii_alphabetic() {
+        sanitized.insert_str(0, domain);
+        sanitized.truncate(64);
+    }
+    let exact = sanitized == raw;
+    let mut candidate = sanitized.clone();
+    let mut suffix = 2u32;
+    while let Some(existing) = used.get(&candidate) {
+        if *existing == kind {
+            return (candidate, exact);
+        }
+        let tail = format!("_{suffix}");
+        let prefix_len = sanitized.len().min(64 - tail.len());
+        candidate = format!("{}{}", &sanitized[..prefix_len], tail);
+        suffix += 1;
+    }
+    used.insert(candidate.clone(), kind);
+    (candidate, exact)
 }
 
 fn parse_hex_hash(text: &str) -> Hash256 {
@@ -435,7 +1208,7 @@ fn parse_hex_hash(text: &str) -> Hash256 {
     Hash256(out)
 }
 
-fn lbm_type_kind(ty: &Type) -> TypeKind {
+pub(crate) fn lbm_type_kind(ty: &Type) -> TypeKind {
     match ty {
         Type::Primitive(PrimitiveType::Unit) => TypeKind::Unit,
         Type::Primitive(PrimitiveType::Bool) => TypeKind::Bool,
@@ -481,8 +1254,18 @@ fn check_stmt_types(body: &[KsirStmt], diagnostics: &mut Vec<Diagnostic>) {
                 condition,
                 then_body,
                 else_body,
-                ..
+                span,
             } => {
+                if *condition.ty() != Type::bool() {
+                    diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::K801,
+                        format!(
+                            "conditional branch requires bool condition, got {}",
+                            condition.ty().display()
+                        ),
+                        Some(*span),
+                    ));
+                }
                 check_expr_types(condition, diagnostics);
                 check_stmt_types(then_body, diagnostics);
                 check_stmt_types(else_body, diagnostics);
@@ -492,18 +1275,18 @@ fn check_stmt_types(body: &[KsirStmt], diagnostics: &mut Vec<Diagnostic>) {
 }
 
 fn check_expr_types(expr: &KsirExpr, diagnostics: &mut Vec<Diagnostic>) {
+    if !expr.ty().is_lbm_executable() {
+        diagnostics.push(Diagnostic::error(
+            DiagnosticCode::K801,
+            format!(
+                "expression type {} cannot be mapped safely to LBM 0.1",
+                expr.ty().display()
+            ),
+            Some(expr.span()),
+        ));
+    }
     match expr {
-        KsirExpr::Binary { lhs, rhs, span, .. } => {
-            if !expr.ty().is_lbm_executable() {
-                diagnostics.push(Diagnostic::error(
-                    DiagnosticCode::K801,
-                    format!(
-                        "expression type {} cannot be mapped safely",
-                        expr.ty().display()
-                    ),
-                    Some(*span),
-                ));
-            }
+        KsirExpr::Binary { lhs, rhs, .. } => {
             check_expr_types(lhs, diagnostics);
             check_expr_types(rhs, diagnostics);
         }
@@ -516,16 +1299,5 @@ fn check_expr_types(expr: &KsirExpr, diagnostics: &mut Vec<Diagnostic>) {
             }
         }
         _ => {}
-    }
-}
-
-fn effect_for_operation(operation: &str) -> u64 {
-    match operation {
-        "FILE_READ" => 1 << 0,
-        "FILE_WRITE" => 1 << 1,
-        "NET_CONNECT" => 1 << 2,
-        "CLOCK_READ" => 1 << 4,
-        "CRYPTO_SIGN" => 1 << 7,
-        _ => 0,
     }
 }

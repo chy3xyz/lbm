@@ -11,7 +11,302 @@ use knot_meaning::MeaningNode;
 use knot_symbol::{RepresentationKind, SymbolNode};
 use knot_types::{NodeId, PrimitiveType, SemanticDomain, SemanticType, SemanticTypeId, Type};
 
-pub(super) const KSIR_HASH_DOMAIN: &[u8] = b"KNOT-KSIR-V0.1\n";
+/// Shared canonical codec constants (§14.2, §15 Phase 3).
+///
+/// The encoder and the fail-closed decoder both read from this table so that
+/// tags, discriminants and domain labels cannot drift apart.
+pub(super) mod table {
+    /// Section tags (written as `<tag>\n`).
+    pub mod tag {
+        pub const HEADER: &str = "header";
+        pub const BUDGET: &str = "budget";
+        pub const CAPABILITY: &str = "capability";
+        pub const TYPE: &str = "type";
+        pub const MATERIAL: &str = "material";
+        pub const SYMBOL: &str = "symbol";
+        pub const MEANING: &str = "meaning";
+        pub const RELATION: &str = "relation";
+        pub const CONSTRAINT: &str = "constraint";
+        pub const EXPR: &str = "expr";
+        pub const STMT: &str = "stmt";
+        pub const FUNCTION: &str = "function";
+    }
+
+    /// `Type` discriminants.
+    pub mod type_discriminant {
+        pub const PRIMITIVE: u32 = 0;
+        pub const TUPLE: u32 = 1;
+        pub const ARRAY: u32 = 2;
+        pub const VECTOR: u32 = 3;
+        pub const STRUCT: u32 = 4;
+        pub const ENUM: u32 = 5;
+        pub const OPTION: u32 = 6;
+        pub const RESULT: u32 = 7;
+        pub const FUNCTION: u32 = 8;
+        pub const REFERENCE: u32 = 9;
+        pub const CAPABILITY: u32 = 10;
+        pub const SEMANTIC: u32 = 11;
+        pub const HASH256: u32 = 12;
+    }
+
+    /// `SemanticDomain` discriminants.
+    pub mod semantic_domain {
+        pub const MATERIAL: u32 = 0;
+        pub const SYMBOL: u32 = 1;
+        pub const MEANING: u32 = 2;
+    }
+
+    /// Boolean / option discriminants (`u32`).
+    pub mod boolean {
+        pub const FALSE: u32 = 0;
+        pub const TRUE: u32 = 1;
+    }
+
+    /// `Mutability` discriminants.
+    pub mod mutability {
+        pub const IMMUTABLE: u32 = 0;
+        pub const MUTABLE: u32 = 1;
+    }
+
+    /// `MaterialState` discriminants.
+    pub mod material_state {
+        pub const UNDECLARED: u32 = 0;
+        pub const DECLARED: u32 = 1;
+    }
+
+    /// `Provenance` option discriminants.
+    pub mod provenance {
+        pub const NONE: u32 = 0;
+        pub const SOME: u32 = 1;
+    }
+
+    /// `SymbolNode::source` option discriminants.
+    pub mod symbol_source {
+        pub const NONE: u32 = 0;
+        pub const SOME: u32 = 1;
+    }
+
+    /// `KsirExpr` discriminants.
+    pub mod expr {
+        pub const INT: u32 = 0;
+        pub const BOOL: u32 = 1;
+        pub const STR: u32 = 2;
+        pub const BYTES: u32 = 3;
+        pub const VAR: u32 = 4;
+        pub const BINARY: u32 = 5;
+        pub const HASH: u32 = 6;
+        pub const CALL: u32 = 7;
+        pub const CAP_CALL: u32 = 8;
+    }
+
+    /// `KsirBinaryOp` discriminants.
+    pub mod binary_op {
+        pub const ADD: u32 = 0;
+        pub const SUB: u32 = 1;
+        pub const MUL: u32 = 2;
+        pub const DIV: u32 = 3;
+        pub const EQ: u32 = 4;
+        pub const LT: u32 = 5;
+    }
+
+    /// `KsirStmt` discriminants.
+    pub mod stmt {
+        pub const LET: u32 = 0;
+        pub const RETURN: u32 = 1;
+        pub const IF: u32 = 2;
+    }
+
+    /// `HarmonyRelationKind` labels.
+    pub mod relation_kind {
+        pub const MATERIAL_SYMBOL: &str = "material_symbol";
+        pub const SYMBOL_MEANING: &str = "symbol_meaning";
+        pub const MATERIAL_MEANING: &str = "material_meaning";
+        pub const CROSS_SOURCE: &str = "cross_source";
+    }
+
+    /// `MeaningAuthority` labels.
+    pub mod authority {
+        pub const DECLARED: &str = "Declared";
+        pub const DERIVED: &str = "Derived";
+        pub const AUTHORIZED: &str = "Authorized";
+        pub const VERIFIED: &str = "Verified";
+    }
+
+    /// `RepresentationKind` labels. `CUSTOM` is a tag followed by a name string;
+    /// `NAMES` contains only the nine fixed representations in index order.
+    pub mod representation {
+        pub const CUSTOM: &str = "Custom";
+        pub const NAMES: [&str; 9] = [
+            "Scalar",
+            "Vector",
+            "Matrix",
+            "Tensor",
+            "Graph",
+            "Text",
+            "Image",
+            "Audio",
+            "StructuredData",
+        ];
+    }
+
+    /// `PrimitiveType` labels.
+    pub mod primitive {
+        pub const UNIT: &str = "unit";
+        pub const BOOL: &str = "bool";
+        pub const I8: &str = "i8";
+        pub const I16: &str = "i16";
+        pub const I32: &str = "i32";
+        pub const I64: &str = "i64";
+        pub const U8: &str = "u8";
+        pub const U16: &str = "u16";
+        pub const U32: &str = "u32";
+        pub const U64: &str = "u64";
+        pub const F32: &str = "f32";
+        pub const F64: &str = "f64";
+        pub const STRING: &str = "string";
+        pub const BYTES: &str = "bytes";
+    }
+}
+
+const KSIR_DOMAIN_PREFIX: [u8; 11] = *b"KNOT-KSIR-V";
+const KSIR_DOMAIN_SUFFIX: u8 = b'\n';
+const KSIR_HASH_DOMAIN_LEN: usize = KSIR_DOMAIN_PREFIX.len() + crate::KSIR_VERSION.len() + 1;
+const KSIR_HASH_DOMAIN_BYTES: [u8; KSIR_HASH_DOMAIN_LEN] = build_hash_domain();
+
+/// Canonical hash domain, derived from [`crate::KSIR_VERSION`] (§14.2).
+///
+/// A KSIR version bump automatically changes this prefix, so canonical bytes
+/// and hashes from different KSIR versions can never be mistaken for each other.
+pub(super) const KSIR_HASH_DOMAIN: &[u8] = &KSIR_HASH_DOMAIN_BYTES;
+
+const _: () = assert!(!crate::KSIR_VERSION.is_empty());
+
+const fn build_hash_domain() -> [u8; KSIR_HASH_DOMAIN_LEN] {
+    let mut out = [0u8; KSIR_HASH_DOMAIN_LEN];
+    let mut i = 0;
+    while i < KSIR_DOMAIN_PREFIX.len() {
+        out[i] = KSIR_DOMAIN_PREFIX[i];
+        i += 1;
+    }
+    let version = crate::KSIR_VERSION.as_bytes();
+    let mut j = 0;
+    while j < version.len() {
+        out[i + j] = version[j];
+        j += 1;
+    }
+    out[i + version.len()] = KSIR_DOMAIN_SUFFIX;
+    out
+}
+
+// MSRV 1.85.0's dead-code lint does not count uses inside `const _: ()` blocks.
+#[allow(dead_code)]
+const fn str_eq(a: &str, b: &str) -> bool {
+    let left = a.as_bytes();
+    let right = b.as_bytes();
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < left.len() {
+        if left[i] != right[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+// Compile-time checks that the shared label table matches the domain crates.
+const _: () = {
+    assert!(str_eq(PrimitiveType::Unit.as_str(), table::primitive::UNIT));
+    assert!(str_eq(PrimitiveType::Bool.as_str(), table::primitive::BOOL));
+    assert!(str_eq(PrimitiveType::I8.as_str(), table::primitive::I8));
+    assert!(str_eq(PrimitiveType::I16.as_str(), table::primitive::I16));
+    assert!(str_eq(PrimitiveType::I32.as_str(), table::primitive::I32));
+    assert!(str_eq(PrimitiveType::I64.as_str(), table::primitive::I64));
+    assert!(str_eq(PrimitiveType::U8.as_str(), table::primitive::U8));
+    assert!(str_eq(PrimitiveType::U16.as_str(), table::primitive::U16));
+    assert!(str_eq(PrimitiveType::U32.as_str(), table::primitive::U32));
+    assert!(str_eq(PrimitiveType::U64.as_str(), table::primitive::U64));
+    assert!(str_eq(PrimitiveType::F32.as_str(), table::primitive::F32));
+    assert!(str_eq(PrimitiveType::F64.as_str(), table::primitive::F64));
+    assert!(str_eq(
+        PrimitiveType::String.as_str(),
+        table::primitive::STRING
+    ));
+    assert!(str_eq(
+        PrimitiveType::Bytes.as_str(),
+        table::primitive::BYTES
+    ));
+    assert!(str_eq(
+        crate::HarmonyRelationKind::MaterialSymbol.as_str(),
+        table::relation_kind::MATERIAL_SYMBOL
+    ));
+    assert!(str_eq(
+        crate::HarmonyRelationKind::SymbolMeaning.as_str(),
+        table::relation_kind::SYMBOL_MEANING
+    ));
+    assert!(str_eq(
+        crate::HarmonyRelationKind::MaterialMeaning.as_str(),
+        table::relation_kind::MATERIAL_MEANING
+    ));
+    assert!(str_eq(
+        crate::HarmonyRelationKind::CrossSource.as_str(),
+        table::relation_kind::CROSS_SOURCE
+    ));
+    assert!(str_eq(
+        knot_meaning::MeaningAuthority::Declared.as_str(),
+        table::authority::DECLARED
+    ));
+    assert!(str_eq(
+        knot_meaning::MeaningAuthority::Derived.as_str(),
+        table::authority::DERIVED
+    ));
+    assert!(str_eq(
+        knot_meaning::MeaningAuthority::Authorized.as_str(),
+        table::authority::AUTHORIZED
+    ));
+    assert!(str_eq(
+        knot_meaning::MeaningAuthority::Verified.as_str(),
+        table::authority::VERIFIED
+    ));
+};
+
+/// Encode a fixed `RepresentationKind` label; `Custom` has no fixed label.
+pub(super) fn representation_label(kind: &RepresentationKind) -> Option<&'static str> {
+    let index = match kind {
+        RepresentationKind::Scalar => 0,
+        RepresentationKind::Vector => 1,
+        RepresentationKind::Matrix => 2,
+        RepresentationKind::Tensor => 3,
+        RepresentationKind::Graph => 4,
+        RepresentationKind::Text => 5,
+        RepresentationKind::Image => 6,
+        RepresentationKind::Audio => 7,
+        RepresentationKind::StructuredData => 8,
+        RepresentationKind::Custom(_) => return None,
+    };
+    table::representation::NAMES.get(index).copied()
+}
+
+/// Decode only a known fixed representation label (never fall back to `Custom`).
+pub(super) fn representation_from_label(label: &str) -> Option<RepresentationKind> {
+    let index = table::representation::NAMES
+        .iter()
+        .position(|name| *name == label)?;
+    Some(match index {
+        0 => RepresentationKind::Scalar,
+        1 => RepresentationKind::Vector,
+        2 => RepresentationKind::Matrix,
+        3 => RepresentationKind::Tensor,
+        4 => RepresentationKind::Graph,
+        5 => RepresentationKind::Text,
+        6 => RepresentationKind::Image,
+        7 => RepresentationKind::Audio,
+        8 => RepresentationKind::StructuredData,
+        _ => return None,
+    })
+}
 
 struct Writer(Vec<u8>);
 
@@ -52,20 +347,20 @@ impl Writer {
     fn opt_str(&mut self, value: &Option<String>) {
         match value {
             Some(text) => {
-                self.u32(1);
+                self.u32(table::boolean::TRUE);
                 self.str(text);
             }
-            None => self.u32(0),
+            None => self.u32(table::boolean::FALSE),
         }
     }
 
     fn opt_u32(&mut self, value: &Option<u32>) {
         match value {
             Some(number) => {
-                self.u32(1);
+                self.u32(table::boolean::TRUE);
                 self.u32(*number);
             }
-            None => self.u32(0),
+            None => self.u32(table::boolean::FALSE),
         }
     }
 
@@ -81,7 +376,7 @@ impl Writer {
 }
 
 fn write_header(w: &mut Writer, header: &KsirHeader) {
-    w.tag("header");
+    w.tag(table::tag::HEADER);
     w.str(&header.ksir_version);
     w.str(&header.module_id);
     w.str(&header.source_hash);
@@ -89,7 +384,7 @@ fn write_header(w: &mut Writer, header: &KsirHeader) {
 }
 
 fn write_budget(w: &mut Writer, budget: &BudgetSpec) {
-    w.tag("budget");
+    w.tag(table::tag::BUDGET);
     w.u64(budget.fuel);
     w.u64(budget.memory);
     w.u64(budget.timeout);
@@ -99,7 +394,7 @@ fn write_budget(w: &mut Writer, budget: &BudgetSpec) {
 }
 
 fn write_capability(w: &mut Writer, capability: &CapabilitySpec) {
-    w.tag("capability");
+    w.tag(table::tag::CAPABILITY);
     w.str(&capability.id);
     w.str(&capability.operation);
     w.str(&capability.resource);
@@ -111,30 +406,30 @@ fn write_primitive(w: &mut Writer, primitive: PrimitiveType) {
 }
 
 fn write_type(w: &mut Writer, ty: &Type) {
-    w.tag("type");
+    w.tag(table::tag::TYPE);
     match ty {
         Type::Primitive(primitive) => {
-            w.u32(0);
+            w.u32(table::type_discriminant::PRIMITIVE);
             write_primitive(w, *primitive);
         }
         Type::Tuple(fields) => {
-            w.u32(1);
+            w.u32(table::type_discriminant::TUPLE);
             w.u64(fields.len() as u64);
             for field in fields {
                 write_type(w, field);
             }
         }
         Type::Array(inner, len) => {
-            w.u32(2);
+            w.u32(table::type_discriminant::ARRAY);
             write_type(w, inner);
             w.u64(*len as u64);
         }
         Type::Vector(inner) => {
-            w.u32(3);
+            w.u32(table::type_discriminant::VECTOR);
             write_type(w, inner);
         }
         Type::Struct(struct_ty) => {
-            w.u32(4);
+            w.u32(table::type_discriminant::STRUCT);
             w.str(&struct_ty.name);
             w.u64(struct_ty.fields.len() as u64);
             for (name, field) in &struct_ty.fields {
@@ -143,7 +438,7 @@ fn write_type(w: &mut Writer, ty: &Type) {
             }
         }
         Type::Enum(enum_ty) => {
-            w.u32(5);
+            w.u32(table::type_discriminant::ENUM);
             w.str(&enum_ty.name);
             w.u64(enum_ty.variants.len() as u64);
             for (name, payload) in &enum_ty.variants {
@@ -155,16 +450,16 @@ fn write_type(w: &mut Writer, ty: &Type) {
             }
         }
         Type::Option(inner) => {
-            w.u32(6);
+            w.u32(table::type_discriminant::OPTION);
             write_type(w, inner);
         }
         Type::Result(ok, err) => {
-            w.u32(7);
+            w.u32(table::type_discriminant::RESULT);
             write_type(w, ok);
             write_type(w, err);
         }
         Type::Function(func) => {
-            w.u32(8);
+            w.u32(table::type_discriminant::FUNCTION);
             w.u64(func.params.len() as u64);
             for param in &func.params {
                 write_type(w, param);
@@ -172,30 +467,30 @@ fn write_type(w: &mut Writer, ty: &Type) {
             write_type(w, &func.returns);
         }
         Type::Reference(inner) => {
-            w.u32(9);
+            w.u32(table::type_discriminant::REFERENCE);
             write_type(w, inner);
         }
         Type::Capability(cap) => {
-            w.u32(10);
+            w.u32(table::type_discriminant::CAPABILITY);
             w.str(&cap.operation);
             w.str(&cap.resource);
         }
         Type::Semantic(SemanticType { domain, type_id }) => {
-            w.u32(11);
+            w.u32(table::type_discriminant::SEMANTIC);
             let domain_code = match domain {
-                SemanticDomain::Material => 0u32,
-                SemanticDomain::Symbol => 1,
-                SemanticDomain::Meaning => 2,
+                SemanticDomain::Material => table::semantic_domain::MATERIAL,
+                SemanticDomain::Symbol => table::semantic_domain::SYMBOL,
+                SemanticDomain::Meaning => table::semantic_domain::MEANING,
             };
             w.u32(domain_code);
             w.str(&type_id.0);
         }
-        Type::Hash256 => w.u32(12),
+        Type::Hash256 => w.u32(table::type_discriminant::HASH256),
     }
 }
 
 fn write_material(w: &mut Writer, node: &MaterialNode) {
-    w.tag("material");
+    w.tag(table::tag::MATERIAL);
     w.str(&node.id.0);
     w.str(&node.type_id.0);
     w.span(node.span);
@@ -205,25 +500,25 @@ fn write_material(w: &mut Writer, node: &MaterialNode) {
         w.str(&property.property_id);
         write_type(w, &property.value_type);
         let mutability = match property.mutability {
-            Mutability::Immutable => 0u32,
-            Mutability::Mutable => 1,
+            Mutability::Immutable => table::mutability::IMMUTABLE,
+            Mutability::Mutable => table::mutability::MUTABLE,
         };
         w.u32(mutability);
     }
     match &node.state {
-        MaterialState::Undeclared => w.u32(0),
+        MaterialState::Undeclared => w.u32(table::material_state::UNDECLARED),
         MaterialState::Declared(name) => {
-            w.u32(1);
+            w.u32(table::material_state::DECLARED);
             w.str(name);
         }
     }
     match &node.provenance {
-        None => w.u32(0),
+        None => w.u32(table::provenance::NONE),
         Some(Provenance {
             source,
             description,
         }) => {
-            w.u32(1);
+            w.u32(table::provenance::SOME);
             w.str(source);
             w.str(description);
         }
@@ -231,29 +526,25 @@ fn write_material(w: &mut Writer, node: &MaterialNode) {
 }
 
 fn write_symbol(w: &mut Writer, node: &SymbolNode) {
-    w.tag("symbol");
+    w.tag(table::tag::SYMBOL);
     w.str(&node.id.0);
     w.str(&node.type_id.0);
     w.span(node.span);
     match &node.representation {
-        RepresentationKind::Scalar => w.str("Scalar"),
-        RepresentationKind::Vector => w.str("Vector"),
-        RepresentationKind::Matrix => w.str("Matrix"),
-        RepresentationKind::Tensor => w.str("Tensor"),
-        RepresentationKind::Graph => w.str("Graph"),
-        RepresentationKind::Text => w.str("Text"),
-        RepresentationKind::Image => w.str("Image"),
-        RepresentationKind::Audio => w.str("Audio"),
-        RepresentationKind::StructuredData => w.str("StructuredData"),
         RepresentationKind::Custom(name) => {
-            w.str("Custom");
+            w.str(table::representation::CUSTOM);
             w.str(name);
+        }
+        other => {
+            if let Some(label) = representation_label(other) {
+                w.str(label);
+            }
         }
     }
     match &node.source {
-        None => w.u32(0),
+        None => w.u32(table::symbol_source::NONE),
         Some(id) => {
-            w.u32(1);
+            w.u32(table::symbol_source::SOME);
             w.str(&id.0);
         }
     }
@@ -265,7 +556,7 @@ fn write_symbol(w: &mut Writer, node: &SymbolNode) {
 }
 
 fn write_meaning(w: &mut Writer, node: &MeaningNode) {
-    w.tag("meaning");
+    w.tag(table::tag::MEANING);
     w.str(&node.id.0);
     w.str(&node.type_id.0);
     w.span(node.span);
@@ -278,23 +569,25 @@ fn write_meaning(w: &mut Writer, node: &MeaningNode) {
         w.str(&condition.description);
     }
     w.u64(node.evidence_policy.allowed_effects);
-    match node.evidence_policy.require_runtime_check {
-        true => w.u32(1),
-        false => w.u32(0),
+    w.u32(bool_to_code(node.evidence_policy.require_runtime_check));
+}
+
+fn bool_to_code(value: bool) -> u32 {
+    if value {
+        table::boolean::TRUE
+    } else {
+        table::boolean::FALSE
     }
 }
 
 fn write_relation(w: &mut Writer, relation: &HarmonyRelation) {
-    w.tag("relation");
+    w.tag(table::tag::RELATION);
     w.str(&relation.id.0);
     w.str(&relation.source.0);
     w.str(&relation.target.0);
     w.str(relation.kind.as_str());
     w.str(&relation.mapping.rule);
-    match relation.mapping.declared {
-        true => w.u32(1),
-        false => w.u32(0),
-    }
+    w.u32(bool_to_code(relation.mapping.declared));
     w.u64(relation.constraints.len() as u64);
     for id in &relation.constraints {
         w.str(&id.0);
@@ -303,49 +596,46 @@ fn write_relation(w: &mut Writer, relation: &HarmonyRelation) {
 }
 
 fn write_constraint(w: &mut Writer, constraint: &HarmonyConstraint) {
-    w.tag("constraint");
+    w.tag(table::tag::CONSTRAINT);
     w.str(&constraint.id.0);
     w.str(&constraint.subject.0);
     w.u64(constraint.required_effect);
     w.opt_u32(&constraint.required_capability);
     w.opt_str(&constraint.condition);
-    match constraint.mandatory {
-        true => w.u32(1),
-        false => w.u32(0),
-    }
+    w.u32(bool_to_code(constraint.mandatory));
     w.u64(constraint.evidence_policy);
     w.span(constraint.span);
 }
 
 fn write_expr(w: &mut Writer, expr: &KsirExpr) {
-    w.tag("expr");
+    w.tag(table::tag::EXPR);
     match expr {
         KsirExpr::Int(value, ty, span) => {
-            w.u32(0);
+            w.u32(table::expr::INT);
             w.u64(*value);
             write_type(w, ty);
             w.span(*span);
         }
         KsirExpr::Bool(value, ty, span) => {
-            w.u32(1);
-            w.u32(u32::from(*value));
+            w.u32(table::expr::BOOL);
+            w.u32(bool_to_code(*value));
             write_type(w, ty);
             w.span(*span);
         }
         KsirExpr::Str(value, ty, span) => {
-            w.u32(2);
+            w.u32(table::expr::STR);
             w.str(value);
             write_type(w, ty);
             w.span(*span);
         }
         KsirExpr::Bytes(value, ty, span) => {
-            w.u32(3);
+            w.u32(table::expr::BYTES);
             w.bytes(value);
             write_type(w, ty);
             w.span(*span);
         }
         KsirExpr::Var(name, ty, span) => {
-            w.u32(4);
+            w.u32(table::expr::VAR);
             w.str(name);
             write_type(w, ty);
             w.span(*span);
@@ -357,14 +647,14 @@ fn write_expr(w: &mut Writer, expr: &KsirExpr) {
             ty,
             span,
         } => {
-            w.u32(5);
+            w.u32(table::expr::BINARY);
             let op_code = match op {
-                KsirBinaryOp::Add => 0u32,
-                KsirBinaryOp::Sub => 1,
-                KsirBinaryOp::Mul => 2,
-                KsirBinaryOp::Div => 3,
-                KsirBinaryOp::Eq => 4,
-                KsirBinaryOp::Lt => 5,
+                KsirBinaryOp::Add => table::binary_op::ADD,
+                KsirBinaryOp::Sub => table::binary_op::SUB,
+                KsirBinaryOp::Mul => table::binary_op::MUL,
+                KsirBinaryOp::Div => table::binary_op::DIV,
+                KsirBinaryOp::Eq => table::binary_op::EQ,
+                KsirBinaryOp::Lt => table::binary_op::LT,
             };
             w.u32(op_code);
             write_expr(w, lhs);
@@ -373,7 +663,7 @@ fn write_expr(w: &mut Writer, expr: &KsirExpr) {
             w.span(*span);
         }
         KsirExpr::Hash(inner, ty, span) => {
-            w.u32(6);
+            w.u32(table::expr::HASH);
             write_expr(w, inner);
             write_type(w, ty);
             w.span(*span);
@@ -384,7 +674,7 @@ fn write_expr(w: &mut Writer, expr: &KsirExpr) {
             ty,
             span,
         } => {
-            w.u32(7);
+            w.u32(table::expr::CAP_CALL);
             w.u32(*index);
             write_expr(w, arg);
             write_type(w, ty);
@@ -396,7 +686,7 @@ fn write_expr(w: &mut Writer, expr: &KsirExpr) {
             ty,
             span,
         } => {
-            w.u32(8);
+            w.u32(table::expr::CALL);
             w.str(name);
             w.u64(args.len() as u64);
             for arg in args {
@@ -409,7 +699,7 @@ fn write_expr(w: &mut Writer, expr: &KsirExpr) {
 }
 
 fn write_stmt(w: &mut Writer, stmt: &KsirStmt) {
-    w.tag("stmt");
+    w.tag(table::tag::STMT);
     match stmt {
         KsirStmt::Let {
             name,
@@ -417,20 +707,20 @@ fn write_stmt(w: &mut Writer, stmt: &KsirStmt) {
             value,
             span,
         } => {
-            w.u32(0);
+            w.u32(table::stmt::LET);
             w.str(name);
             write_type(w, ty);
             write_expr(w, value);
             w.span(*span);
         }
         KsirStmt::Return { value, span } => {
-            w.u32(1);
+            w.u32(table::stmt::RETURN);
             match value {
                 Some(expr) => {
-                    w.u32(1);
+                    w.u32(table::boolean::TRUE);
                     write_expr(w, expr);
                 }
-                None => w.u32(0),
+                None => w.u32(table::boolean::FALSE),
             }
             w.span(*span);
         }
@@ -440,7 +730,7 @@ fn write_stmt(w: &mut Writer, stmt: &KsirStmt) {
             else_body,
             span,
         } => {
-            w.u32(2);
+            w.u32(table::stmt::IF);
             write_expr(w, condition);
             w.u64(then_body.len() as u64);
             for item in then_body {
@@ -456,7 +746,7 @@ fn write_stmt(w: &mut Writer, stmt: &KsirStmt) {
 }
 
 fn write_function(w: &mut Writer, function: &KsirFunction) {
-    w.tag("function");
+    w.tag(table::tag::FUNCTION);
     w.u32(function.id.0);
     w.str(&function.name);
     w.u64(function.effects);

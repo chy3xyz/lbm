@@ -318,3 +318,150 @@ fn untrusted_bytes_are_rejected_fail_closed() {
     huge[prefix..prefix + 8].copy_from_slice(&u64::MAX.to_le_bytes());
     assert!(from_canonical_bytes(&huge).is_err());
 }
+
+fn find_subsequence(haystack: &[u8], needle: &[u8]) -> usize {
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
+        .expect("needle present in canonical bytes")
+}
+
+fn assert_rejected(bytes: &[u8], reason: &str) {
+    let error = from_canonical_bytes(bytes).expect_err("malformed canonical KSIR must be rejected");
+    assert!(error.message.contains(reason), "unexpected error: {error}");
+}
+
+fn golden_module() -> KsirModule {
+    KsirModule {
+        header: KsirHeader {
+            ksir_version: knot_ksir::KSIR_VERSION.into(),
+            module_id: "knot.example.golden".into(),
+            source_hash: ksir_hash_hex_placeholder(),
+            target_abi: 1,
+        },
+        effects: 0,
+        capabilities: vec![],
+        budget: BudgetSpec::default(),
+        materials: vec![],
+        symbols: vec![],
+        meanings: vec![],
+        relations: vec![],
+        constraints: vec![],
+        functions: vec![],
+    }
+}
+
+/// Lock the canonical byte layout and SHA-256 hash (§14.2, §15 Phase 3).
+/// Any change to tags, discriminants, field order or the version-bound domain
+/// prefix must be an explicit KSIR version bump accompanied by a new golden.
+#[test]
+fn golden_hash_is_stable() {
+    let module = golden_module();
+    let bytes = canonical_bytes(&module);
+    let domain = format!("KNOT-KSIR-V{}\n", knot_ksir::KSIR_VERSION);
+    assert!(bytes.starts_with(domain.as_bytes()));
+    assert_eq!(bytes.len(), 251);
+    assert_eq!(
+        ksir_hash_hex(&module),
+        "7fe5b15d2de9f28365aeb8843abb4578ffc1db5ac32f0156efdd2e4c24965d20"
+    );
+    assert_eq!(ksir_hash(&module).len(), 32);
+    assert_eq!(
+        from_canonical_bytes(&bytes).expect("golden decodes"),
+        module
+    );
+}
+
+#[test]
+fn unknown_ksir_version_is_rejected() {
+    let bytes = canonical_bytes(&rich_module());
+    let version_field = find_subsequence(&bytes, b"\x03\x00\x00\x00\x00\x00\x00\x000.1");
+    let mut unknown = bytes.clone();
+    unknown[version_field + 8..version_field + 11].copy_from_slice(b"0.2");
+    assert_rejected(&unknown, "unsupported KSIR version");
+
+    let mut future = bytes.clone();
+    future[version_field + 10] = b'9';
+    assert_rejected(&future, "unsupported KSIR version");
+}
+
+#[test]
+fn reversed_span_is_rejected() {
+    let bytes = canonical_bytes(&rich_module());
+    // First material span: source_id=1, start=0, end=10.
+    let span_offset = find_subsequence(&bytes, &[1, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0, 0]);
+    let mut reversed = bytes.clone();
+    reversed[span_offset + 4..span_offset + 8].copy_from_slice(&20u32.to_le_bytes());
+    assert_rejected(&reversed, "span start 20 exceeds span end 10");
+}
+
+#[test]
+fn unknown_representation_is_rejected_instead_of_becoming_custom() {
+    let bytes = canonical_bytes(&rich_module());
+    let custom_offset = find_subsequence(&bytes, b"\x06\x00\x00\x00\x00\x00\x00\x00Custom");
+    let mut unknown = bytes.clone();
+    unknown[custom_offset + 8..custom_offset + 14].copy_from_slice(b"Unknow");
+    assert_rejected(&unknown, "invalid representation");
+}
+
+#[test]
+fn invalid_fields_are_rejected_fail_closed() {
+    let bytes = canonical_bytes(&rich_module());
+
+    // Invalid boolean discriminant in the material-symbol relation.
+    let mut declared = 1u32.to_le_bytes().to_vec();
+    declared.extend_from_slice(&1u64.to_le_bytes());
+    declared.extend_from_slice(&12u64.to_le_bytes());
+    declared.extend_from_slice(b"constraint.0");
+    let declared_offset = find_subsequence(&bytes, &declared);
+    let mut bad_bool = bytes.clone();
+    bad_bool[declared_offset..declared_offset + 4].copy_from_slice(&2u32.to_le_bytes());
+    assert_rejected(&bad_bool, "invalid boolean discriminant 2");
+
+    // Invalid UTF-8 in the module id string.
+    let module_id_offset = find_subsequence(&bytes, b"knot.example.codec");
+    let mut bad_utf8 = bytes.clone();
+    bad_utf8[module_id_offset] = 0xff;
+    assert_rejected(&bad_utf8, "invalid UTF-8 in string field");
+
+    // Unknown type discriminant.
+    let type_offset = find_subsequence(&bytes, b"type\n\x00\x00\x00\x00");
+    let mut bad_type = bytes.clone();
+    bad_type[type_offset + 5..type_offset + 9].copy_from_slice(&99u32.to_le_bytes());
+    assert_rejected(&bad_type, "unknown type discriminant 99");
+
+    // Unknown primitive label.
+    let primitive_offset = find_subsequence(&bytes, b"\x03\x00\x00\x00\x00\x00\x00\x00u64");
+    let mut bad_primitive = bytes.clone();
+    bad_primitive[primitive_offset + 8..primitive_offset + 11].copy_from_slice(b"u99");
+    assert_rejected(&bad_primitive, "unknown primitive type `u99`");
+
+    // Unknown meaning authority label.
+    let authority_offset = find_subsequence(&bytes, b"\x0a\x00\x00\x00\x00\x00\x00\x00Authorized");
+    let mut bad_authority = bytes.clone();
+    bad_authority[authority_offset + 8..authority_offset + 18].copy_from_slice(b"Unknowxxxx");
+    assert_rejected(&bad_authority, "unknown authority");
+
+    // Sequence count exceeding MAX_ITEMS (capabilities count right after budget).
+    let budget_offset = find_subsequence(&bytes, b"budget\n");
+    let count_offset = budget_offset + b"budget\n".len() + 5 * 8 + 4;
+    let mut huge_count = bytes.clone();
+    huge_count[count_offset..count_offset + 8].copy_from_slice(&u64::MAX.to_le_bytes());
+    assert_rejected(&huge_count, "sequence length exceeds limit");
+}
+
+#[test]
+fn single_byte_deletions_are_fail_closed() {
+    let bytes = canonical_bytes(&rich_module());
+    for index in 0..bytes.len() {
+        let mut deleted = bytes.clone();
+        deleted.remove(index);
+        if let Ok(decoded) = from_canonical_bytes(&deleted) {
+            assert_eq!(
+                canonical_bytes(&decoded),
+                deleted,
+                "accepted mutated bytes at index {index} must re-encode identically"
+            );
+        }
+    }
+}

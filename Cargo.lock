@@ -264,12 +264,18 @@ dependencies = [
  "knot-diagnostics",
  "knot-harmony",
  "knot-ksir",
+ "knot-material",
+ "knot-meaning",
+ "knot-symbol",
  "knot-types",
+ "lbm-capability",
  "lbm-core",
+ "lbm-encoder",
  "lbm-hash",
  "lbm-ir",
  "lbm-opcode",
  "lbm-types",
+ "lbm-verifier",
 ]
 
 [[package]]

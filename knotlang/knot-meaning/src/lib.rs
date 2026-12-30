@@ -74,6 +74,14 @@ impl MeaningAuthority {
             _ => return None,
         })
     }
+
+    /// True when this authority asserts an explicit external authorization
+    /// grant that must be traceable to a declared capability (§6.6 / H3).
+    ///
+    /// Natural-language condition text never substitutes for such a grant.
+    pub const fn requires_external_grant(self) -> bool {
+        matches!(self, Self::Authorized)
+    }
 }
 
 /// Condition that must hold for a meaning to apply.

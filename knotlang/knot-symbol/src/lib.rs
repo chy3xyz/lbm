@@ -6,6 +6,8 @@
 //! Symbols represent representations of materials or other information. A
 //! mapping to a material is never automatically a real-world fact.
 
+use std::collections::HashSet;
+
 use knot_diagnostics::Span;
 use knot_types::{NodeId, SemanticTypeId, Type};
 
@@ -35,7 +37,11 @@ pub enum RepresentationKind {
 }
 
 impl RepresentationKind {
-    /// Parse a declared representation name.
+    /// Parse a declared, statically known representation name.
+    ///
+    /// Unknown names are rejected (`None`) instead of silently becoming
+    /// `Custom`: an unregistered representation has no checkable mapping rule
+    /// and must be surfaced by H2 rather than accepted as a valid structure.
     pub fn parse_name(name: &str) -> Option<Self> {
         Some(match name {
             "Scalar" => Self::Scalar,
@@ -47,8 +53,16 @@ impl RepresentationKind {
             "Image" => Self::Image,
             "Audio" => Self::Audio,
             "StructuredData" => Self::StructuredData,
-            other => Self::Custom(other.to_string()),
+            _ => return None,
         })
+    }
+
+    /// True when this representation is one of the statically known variants.
+    ///
+    /// `Custom` representations have no built-in static validation rule, so H2
+    /// must not promote them to `Valid` without external evidence.
+    pub const fn is_known(&self) -> bool {
+        !matches!(self, Self::Custom(_))
     }
 }
 
@@ -79,11 +93,17 @@ pub struct SymbolNode {
 }
 
 impl SymbolNode {
-    /// True when the representation is declared and every property is typed.
+    /// True when every property has a unique identifier and a legal type.
+    ///
+    /// Representation validity (§6.5 / H2) is checked separately because an
+    /// unknown `Custom` representation is `Undetermined`, not `Invalid`.
     pub fn has_valid_structure(&self) -> bool {
+        let mut ids = HashSet::new();
         !self.type_id.0.is_empty()
             && self.properties.iter().all(|property| {
-                !property.property_id.is_empty() && property.value_type.is_lbm_executable()
+                !property.property_id.is_empty()
+                    && property.value_type.is_lbm_executable()
+                    && ids.insert(property.property_id.as_str())
             })
     }
 }

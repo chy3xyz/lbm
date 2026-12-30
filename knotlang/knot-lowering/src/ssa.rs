@@ -4,26 +4,32 @@ use std::collections::HashMap;
 
 use knot_diagnostics::{Diagnostic, DiagnosticCode, Span};
 use knot_ksir::{KsirBinaryOp, KsirExpr, KsirFunction, KsirStmt};
-use knot_types::{PrimitiveType, Type};
-use lbm_core::{BlockId, FunctionId, OpcodeId, TrapCode, TypeId, ValueId};
+use knot_types::{BinaryOp, PrimitiveType, Type, check_binary};
+use lbm_core::{BlockId, EffectSet, FunctionId, OpcodeId, TrapCode, TypeId, ValueId};
 use lbm_ir::{
     BasicBlock, BlockArgument, CapabilityTable, Function, FunctionSignature, Immediate,
     Instruction, Terminator,
 };
-use lbm_opcode::ids;
+use lbm_opcode::{ids, lookup};
 
-use crate::TypeMap;
+use crate::{TypeMap, lbm_type_kind};
 
 type Env = HashMap<String, (ValueId, TypeId)>;
 
 pub(crate) fn lower_function(
     function: &KsirFunction,
     function_id: u32,
-    function_names: &[String],
+    functions: &[KsirFunction],
     type_map: &TypeMap,
     capabilities: &CapabilityTable,
+    effective_effects: &[EffectSet],
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<Function, Vec<Diagnostic>> {
+    let function_names: Vec<String> = functions.iter().map(|item| item.name.clone()).collect();
+    let function_effects = effective_effects
+        .get(function_id as usize)
+        .copied()
+        .unwrap_or(EffectSet::PURE);
     let mut builder = SsaBuilder {
         blocks: Vec::new(),
         active: 0,
@@ -31,7 +37,11 @@ pub(crate) fn lower_function(
         env: Env::new(),
         type_map,
         capabilities,
-        function_names,
+        functions,
+        function_names: &function_names,
+        effective_effects,
+        function_effects,
+        expected_returns: Vec::new(),
         diagnostics,
     };
     let mut signature_error = false;
@@ -54,6 +64,7 @@ pub(crate) fn lower_function(
             None => signature_error = true,
         }
     }
+    builder.expected_returns = returns.clone();
     if signature_error {
         return Err(builder.diagnostics.clone());
     }
@@ -81,8 +92,7 @@ pub(crate) fn lower_function(
     let signature = FunctionSignature {
         params,
         returns,
-        effects: lbm_core::EffectSet::from_bits(function.effects)
-            .unwrap_or(lbm_core::EffectSet::PURE),
+        effects: function_effects,
     };
 
     Ok(Function {
@@ -107,7 +117,11 @@ struct SsaBuilder<'a> {
     env: Env,
     type_map: &'a TypeMap,
     capabilities: &'a CapabilityTable,
+    functions: &'a [KsirFunction],
     function_names: &'a [String],
+    effective_effects: &'a [EffectSet],
+    function_effects: EffectSet,
+    expected_returns: Vec<TypeId>,
     diagnostics: &'a mut Vec<Diagnostic>,
 }
 
@@ -163,6 +177,78 @@ impl SsaBuilder<'_> {
         });
     }
 
+    /// Validate an instruction against the static `lbm-opcode` registry before
+    /// emitting it, so no illegal operand/result typing reaches BSIR (§8.4 R3).
+    fn signature_matches(
+        &mut self,
+        opcode: OpcodeId,
+        operand_types: &[Type],
+        result_type: &Type,
+        span: Option<Span>,
+    ) -> bool {
+        let Some(definition) = lookup(opcode) else {
+            self.error(
+                DiagnosticCode::K801,
+                format!("opcode {:?} is not registered in LBM 0.1", opcode),
+                span,
+            );
+            return false;
+        };
+        let signature = &definition.signature;
+        if signature.inputs.len() != operand_types.len() {
+            self.error(
+                DiagnosticCode::K801,
+                format!(
+                    "opcode {} expects {} operands, got {}",
+                    definition.name,
+                    signature.inputs.len(),
+                    operand_types.len()
+                ),
+                span,
+            );
+            return false;
+        }
+        for (expected, actual) in signature.inputs.iter().zip(operand_types.iter()) {
+            if !expected.accepts(&lbm_type_kind(actual)) {
+                self.error(
+                    DiagnosticCode::K801,
+                    format!(
+                        "opcode {} cannot accept operand type {}",
+                        definition.name,
+                        actual.display()
+                    ),
+                    span,
+                );
+                return false;
+            }
+        }
+        match &signature.output {
+            Some(expected) => {
+                if expected.result_kind().as_ref() != Some(&lbm_type_kind(result_type)) {
+                    self.error(
+                        DiagnosticCode::K801,
+                        format!(
+                            "opcode {} cannot produce result type {}",
+                            definition.name,
+                            result_type.display()
+                        ),
+                        span,
+                    );
+                    return false;
+                }
+            }
+            None => {
+                self.error(
+                    DiagnosticCode::K801,
+                    format!("opcode {} must not produce a value", definition.name),
+                    span,
+                );
+                return false;
+            }
+        }
+        true
+    }
+
     fn lower_block_body(&mut self, body: &[KsirStmt]) -> bool {
         for stmt in body {
             match stmt {
@@ -194,14 +280,38 @@ impl SsaBuilder<'_> {
                     }
                     self.env.insert(name.clone(), (result, expected));
                 }
-                KsirStmt::Return { value, span: _ } => {
-                    let values = match value {
+                KsirStmt::Return { value, span } => {
+                    let mut values = Vec::new();
+                    let mut value_types = Vec::new();
+                    match value {
                         Some(expr) => match self.lower_expr(expr) {
-                            Some(id) => vec![id],
-                            None => Vec::new(),
+                            Some(id) => {
+                                values.push(id);
+                                value_types.push(expr.ty().clone());
+                            }
+                            None => continue,
                         },
-                        None => Vec::new(),
-                    };
+                        None => {
+                            if !self.expected_returns.is_empty() {
+                                value_types.push(Type::unit());
+                            }
+                        }
+                    }
+                    let mut type_ids = Vec::new();
+                    for ty in &value_types {
+                        let Some(type_id) = self.type_id(ty) else {
+                            continue;
+                        };
+                        type_ids.push(type_id);
+                    }
+                    if type_ids != self.expected_returns {
+                        self.error(
+                            DiagnosticCode::K801,
+                            "return values do not match the function signature",
+                            Some(*span),
+                        );
+                        continue;
+                    }
                     self.blocks[self.active].terminator = Terminator::Return { values };
                     return true;
                 }
@@ -214,6 +324,17 @@ impl SsaBuilder<'_> {
                     let Some(cond) = self.lower_expr(condition) else {
                         return false;
                     };
+                    if *condition.ty() != Type::bool() {
+                        self.error(
+                            DiagnosticCode::K801,
+                            format!(
+                                "conditional branch requires a bool condition, got {}",
+                                condition.ty().display()
+                            ),
+                            Some(*span),
+                        );
+                        return false;
+                    }
                     let both_return = always_returns(then_body) && always_returns(else_body);
                     let then_id = self.alloc_block();
                     let else_id = self.alloc_block();
@@ -251,35 +372,45 @@ impl SsaBuilder<'_> {
 
                     let join_id = self.alloc_block();
                     let join_index = self.blocks.len() - 1;
-                    let mut shared: Vec<(String, TypeId)> = then_env
+                    // Single sorted order table (name, ty, then_value, else_value)
+                    // drives join arguments AND both Branch.args, so parameter
+                    // order cannot depend on HashMap iteration (§11.1).
+                    let mut ordered: Vec<(String, TypeId, ValueId, ValueId)> = then_env
                         .iter()
-                        .filter_map(|(name, (_, then_ty))| {
-                            else_env.get(name).and_then(|(_, else_ty)| {
-                                (then_ty == else_ty).then_some((name.clone(), *then_ty))
+                        .filter_map(|(name, (then_value, then_ty))| {
+                            else_env.get(name).and_then(|(else_value, else_ty)| {
+                                (then_ty == else_ty).then_some((
+                                    name.clone(),
+                                    *then_ty,
+                                    *then_value,
+                                    *else_value,
+                                ))
                             })
                         })
                         .collect();
-                    shared.sort_by(|a, b| a.0.cmp(&b.0));
+                    ordered.sort_by(|a, b| a.0.cmp(&b.0));
                     let mut join_args = Vec::new();
                     let mut join_env = Env::new();
-                    for (name, ty) in shared {
+                    let mut then_args = Vec::new();
+                    let mut else_args = Vec::new();
+                    for (name, ty, then_value, else_value) in ordered {
                         let value = self.alloc_value();
                         join_args.push(BlockArgument { value, ty });
                         join_env.insert(name, (value, ty));
+                        then_args.push(then_value);
+                        else_args.push(else_value);
                     }
                     self.blocks[join_index].arguments = join_args;
                     if !then_terminated {
-                        let args = join_env.keys().map(|name| then_env[name].0).collect();
                         self.blocks[then_index].terminator = Terminator::Branch {
                             target: join_id,
-                            args,
+                            args: then_args.clone(),
                         };
                     }
                     if !else_terminated {
-                        let args = join_env.keys().map(|name| else_env[name].0).collect();
                         self.blocks[else_index].terminator = Terminator::Branch {
                             target: join_id,
-                            args,
+                            args: else_args,
                         };
                     }
                     self.active = join_index;
@@ -291,6 +422,17 @@ impl SsaBuilder<'_> {
     }
 
     fn lower_expr(&mut self, expr: &KsirExpr) -> Option<ValueId> {
+        if !expr.ty().is_lbm_executable() {
+            self.error(
+                DiagnosticCode::K801,
+                format!(
+                    "expression type {} cannot be mapped safely",
+                    expr.ty().display()
+                ),
+                Some(expr.span()),
+            );
+            return None;
+        }
         match expr {
             KsirExpr::Int(value, ty, span) => {
                 if *ty != Type::u64() {
@@ -301,13 +443,32 @@ impl SsaBuilder<'_> {
                     );
                     return None;
                 }
+                if !self.signature_matches(ids::CONST_U64, &[], ty, Some(*span)) {
+                    return None;
+                }
                 let result = self.alloc_value();
                 self.emit(Some(result), ids::CONST_U64, &[], Immediate::U64(*value));
                 Some(result)
             }
-            KsirExpr::Bool(value, _, span) => {
+            KsirExpr::Bool(value, ty, span) => {
+                if *ty != Type::bool() {
+                    self.error(
+                        DiagnosticCode::K801,
+                        "boolean literal can only lower to LBM bool",
+                        Some(*span),
+                    );
+                    return None;
+                }
                 // LBM 0.1 has no boolean constant opcode; synthesize one via
                 // a pure u64 comparison.
+                if !self.signature_matches(
+                    ids::LT_U64,
+                    &[Type::u64(), Type::u64()],
+                    ty,
+                    Some(*span),
+                ) {
+                    return None;
+                }
                 let result = self.alloc_value();
                 let lhs = self.alloc_value();
                 let rhs = self.alloc_value();
@@ -319,10 +480,20 @@ impl SsaBuilder<'_> {
                     Immediate::U64(u64::from(*value)),
                 );
                 self.emit(Some(result), ids::LT_U64, &[lhs, rhs], Immediate::None);
-                let _ = span;
                 Some(result)
             }
-            KsirExpr::Bytes(bytes, _, _) => {
+            KsirExpr::Bytes(bytes, ty, span) => {
+                if *ty != Type::Primitive(PrimitiveType::Bytes) {
+                    self.error(
+                        DiagnosticCode::K801,
+                        "byte literal can only lower to LBM bytes",
+                        Some(*span),
+                    );
+                    return None;
+                }
+                if !self.signature_matches(ids::CONST_BYTES, &[], ty, Some(*span)) {
+                    return None;
+                }
                 let result = self.alloc_value();
                 self.emit(
                     Some(result),
@@ -340,22 +511,49 @@ impl SsaBuilder<'_> {
                 );
                 None
             }
-            KsirExpr::Var(name, _, span) => match self.env.get(name) {
-                Some((value, _)) => Some(*value),
-                None => {
-                    self.error(
-                        DiagnosticCode::K801,
-                        format!("variable `{name}` is not in scope during lowering"),
-                        Some(*span),
-                    );
-                    None
+            KsirExpr::Var(name, ty, span) => {
+                let expected = self.type_id(ty)?;
+                match self.env.get(name) {
+                    Some((value, actual)) if *actual == expected => Some(*value),
+                    Some(_) => {
+                        self.error(
+                            DiagnosticCode::K801,
+                            format!("variable `{name}` has a type different from its binding"),
+                            Some(*span),
+                        );
+                        None
+                    }
+                    None => {
+                        self.error(
+                            DiagnosticCode::K801,
+                            format!("variable `{name}` is not in scope during lowering"),
+                            Some(*span),
+                        );
+                        None
+                    }
                 }
-            },
+            }
             KsirExpr::Binary {
-                op, lhs, rhs, span, ..
+                op,
+                lhs,
+                rhs,
+                ty,
+                span,
             } => {
                 let lhs_id = self.lower_expr(lhs)?;
                 let rhs_id = self.lower_expr(rhs)?;
+                let type_op = match op {
+                    KsirBinaryOp::Add => BinaryOp::Add,
+                    KsirBinaryOp::Sub => BinaryOp::Sub,
+                    KsirBinaryOp::Mul => BinaryOp::Mul,
+                    KsirBinaryOp::Div => BinaryOp::Div,
+                    KsirBinaryOp::Eq => BinaryOp::Eq,
+                    KsirBinaryOp::Lt => BinaryOp::Lt,
+                };
+                if let Err(message) = check_binary(type_op, lhs.ty(), rhs.ty()) {
+                    self.error(DiagnosticCode::K801, message, Some(*span));
+                    return None;
+                }
                 let opcode = match op {
                     KsirBinaryOp::Add => ids::ADD_U64,
                     KsirBinaryOp::Sub => ids::SUB_U64,
@@ -364,12 +562,51 @@ impl SsaBuilder<'_> {
                     KsirBinaryOp::Eq => ids::EQ_U64,
                     KsirBinaryOp::Lt => ids::LT_U64,
                 };
+                // BSIR 0.1 only registers U64 arithmetic and U64 comparisons:
+                // Eq on bool/bytes/hash256 has no legal opcode and must be
+                // refused instead of emitting EQ.U64 with ill-typed operands.
+                if *lhs.ty() != Type::u64() || *rhs.ty() != Type::u64() {
+                    self.error(
+                        DiagnosticCode::K801,
+                        format!(
+                            "operator {op:?} requires u64 operands in LBM 0.1, got {} and {}",
+                            lhs.ty().display(),
+                            rhs.ty().display()
+                        ),
+                        Some(*span),
+                    );
+                    return None;
+                }
+                let expected_result = if matches!(op, KsirBinaryOp::Eq | KsirBinaryOp::Lt) {
+                    Type::bool()
+                } else {
+                    Type::u64()
+                };
+                if *ty != expected_result {
+                    self.error(
+                        DiagnosticCode::K801,
+                        format!(
+                            "operator {op:?} produces {} but expression declares {}",
+                            expected_result.display(),
+                            ty.display()
+                        ),
+                        Some(*span),
+                    );
+                    return None;
+                }
+                if !self.signature_matches(
+                    opcode,
+                    &[lhs.ty().clone(), rhs.ty().clone()],
+                    ty,
+                    Some(*span),
+                ) {
+                    return None;
+                }
                 let result = self.alloc_value();
                 self.emit(Some(result), opcode, &[lhs_id, rhs_id], Immediate::None);
-                let _ = span;
                 Some(result)
             }
-            KsirExpr::Hash(inner, _, span) => {
+            KsirExpr::Hash(inner, ty, span) => {
                 let inner_id = self.lower_expr(inner)?;
                 if *inner.ty() != Type::Primitive(PrimitiveType::Bytes) {
                     self.error(
@@ -379,22 +616,83 @@ impl SsaBuilder<'_> {
                     );
                     return None;
                 }
+                if *ty != Type::Hash256 {
+                    self.error(
+                        DiagnosticCode::K801,
+                        format!("HASH.SHA256 produces hash256, not {}", ty.display()),
+                        Some(*span),
+                    );
+                    return None;
+                }
+                if !self.signature_matches(ids::HASH_SHA256, &[inner.ty().clone()], ty, Some(*span))
+                {
+                    return None;
+                }
                 let result = self.alloc_value();
                 self.emit(Some(result), ids::HASH_SHA256, &[inner_id], Immediate::None);
                 Some(result)
             }
             KsirExpr::CapCall {
-                index, arg, span, ..
+                index,
+                arg,
+                ty,
+                span,
             } => {
-                if self.capabilities.get(*index).is_none() {
+                let Some(capability) = self.capabilities.get(*index) else {
                     self.error(
                         DiagnosticCode::K801,
                         format!("capability index {index} is not declared"),
                         Some(*span),
                     );
                     return None;
+                };
+                if !lbm_capability::is_supported_operation(&capability.operation) {
+                    self.error(
+                        DiagnosticCode::K801,
+                        format!(
+                            "capability operation `{}` is outside the LBM 0.1 vocabulary",
+                            capability.operation
+                        ),
+                        Some(*span),
+                    );
+                    return None;
+                }
+                let Some(effect) = lbm_capability::operation_effect(&capability.operation) else {
+                    self.error(
+                        DiagnosticCode::K801,
+                        format!(
+                            "capability operation `{}` has no effect classification",
+                            capability.operation
+                        ),
+                        Some(*span),
+                    );
+                    return None;
+                };
+                if !self.function_effects.contains(effect) {
+                    self.error(
+                        DiagnosticCode::K801,
+                        format!(
+                            "capability {index} ({}) requires effect {effect} not declared by the caller",
+                            capability.operation
+                        ),
+                        Some(*span),
+                    );
+                    return None;
                 }
                 let arg_id = self.lower_expr(arg)?;
+                if *arg.ty() != Type::Primitive(PrimitiveType::Bytes)
+                    || *ty != Type::Primitive(PrimitiveType::Bytes)
+                {
+                    self.error(
+                        DiagnosticCode::K801,
+                        "CAP.CALL requires bytes argument and produces bytes",
+                        Some(*span),
+                    );
+                    return None;
+                }
+                if !self.signature_matches(ids::CAP_CALL, &[arg.ty().clone()], ty, Some(*span)) {
+                    return None;
+                }
                 let result = self.alloc_value();
                 self.emit(
                     Some(result),
@@ -405,12 +703,11 @@ impl SsaBuilder<'_> {
                 Some(result)
             }
             KsirExpr::Call {
-                name, args, span, ..
+                name,
+                args,
+                ty,
+                span,
             } => {
-                let mut operands = Vec::new();
-                for arg in args {
-                    operands.push(self.lower_expr(arg)?);
-                }
                 let Some(callee_index) = self
                     .function_names
                     .iter()
@@ -423,6 +720,64 @@ impl SsaBuilder<'_> {
                     );
                     return None;
                 };
+                let Some(callee) = self.functions.get(callee_index) else {
+                    self.error(
+                        DiagnosticCode::K801,
+                        format!("call target `{name}` has no KSIR signature"),
+                        Some(*span),
+                    );
+                    return None;
+                };
+                let actual: Vec<Type> = args.iter().map(|arg| arg.ty().clone()).collect();
+                let expected: Vec<Type> =
+                    callee.params.iter().map(|param| param.ty.clone()).collect();
+                if actual != expected {
+                    self.error(
+                        DiagnosticCode::K801,
+                        format!(
+                            "call to `{name}` expects ({}), got ({})",
+                            expected
+                                .iter()
+                                .map(Type::display)
+                                .collect::<Vec<_>>()
+                                .join(", "),
+                            actual
+                                .iter()
+                                .map(Type::display)
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ),
+                        Some(*span),
+                    );
+                    return None;
+                }
+                if callee.returns.len() != 1 || callee.returns[0] != *ty {
+                    self.error(
+                        DiagnosticCode::K801,
+                        format!(
+                            "call to `{name}` has no matching single return type for {}",
+                            ty.display()
+                        ),
+                        Some(*span),
+                    );
+                    return None;
+                }
+                if let Some(callee_effects) = self.effective_effects.get(callee_index) {
+                    if !self.function_effects.contains(*callee_effects) {
+                        self.error(
+                            DiagnosticCode::K801,
+                            format!(
+                                "call to `{name}` exercises {callee_effects} not propagated to the caller"
+                            ),
+                            Some(*span),
+                        );
+                        return None;
+                    }
+                }
+                let mut operands = Vec::with_capacity(args.len());
+                for arg in args {
+                    operands.push(self.lower_expr(arg)?);
+                }
                 let result = self.alloc_value();
                 self.emit(
                     Some(result),

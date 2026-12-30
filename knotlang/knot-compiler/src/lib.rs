@@ -20,7 +20,7 @@ use lbm_canonical::CanonicalModule;
 use lbm_core::Hash256;
 use lbm_encoder::{encode_canonical, encode_to_canonical};
 use lbm_hash::{module_hash, sha256};
-use lbm_verifier::{VerificationReport, VerifyPolicy, verify};
+use lbm_verifier::{VerificationReport, VerifiedModule, VerifyPolicy, verify};
 
 /// Optimization level of the compiler.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -63,9 +63,13 @@ impl Default for CompilerConfig {
 /// Compilation outcome status (§10.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CompilationStatus {
-    /// All enabled checks passed and a binary was produced.
+    /// All mandatory checks passed and a binary was produced.
     Success,
     /// Compilation failed; no executable artifact exists.
+    ///
+    /// `compile()` reports failures through `Result::Err(CompilationError)`
+    /// rather than returning a `Failed` artifact, so no caller can mistake a
+    /// failed compilation for a trusted binary.
     Failed,
 }
 
@@ -81,6 +85,10 @@ pub struct EvidenceMetadata {
 }
 
 /// Successful compilation artifact (§10.1).
+///
+/// The only producer of a `Success` artifact is `compile()` via the private
+/// `CompilationArtifact::verified` constructor, which binds the binary to a
+/// verifier-issued `VerifiedModule` token.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompilationArtifact {
     /// Canonical LBM 0.1 binary bytes.
@@ -93,6 +101,8 @@ pub struct CompilationArtifact {
     pub binary_hash: Hash256,
     /// Structured diagnostics (warnings only on success).
     pub diagnostics: Vec<Diagnostic>,
+    /// KSIR module for tooling inspection (three-source nodes and relations).
+    pub ksir: Option<KsirModule>,
     /// Traceable compile-time evidence.
     pub evidence_metadata: EvidenceMetadata,
     /// Explicit success/failure status.
@@ -100,9 +110,58 @@ pub struct CompilationArtifact {
 }
 
 impl CompilationArtifact {
+    /// Private constructor enforcing the §10.2 / §11.3 invariant:
+    /// `Success` requires independent verifier evidence and no error diagnostics.
+    #[allow(clippy::too_many_arguments)]
+    fn verified(
+        binary: Vec<u8>,
+        source_hash: Hash256,
+        ksir_hash: Hash256,
+        binary_hash: Hash256,
+        diagnostics: Vec<Diagnostic>,
+        ksir: KsirModule,
+        harmony: HarmonyResult,
+        lowering: LoweringMetadata,
+        verified: &VerifiedModule,
+    ) -> Result<Self, CompilationError> {
+        if has_errors(&diagnostics) {
+            return Err(CompilationError::Diagnostics(diagnostics));
+        }
+        let report = verified.report().clone();
+        if !report.accepted() || report.module_hash != binary_hash {
+            return Err(CompilationError::Verification(vec![Diagnostic::error(
+                DiagnosticCode::K1001,
+                "independent LBM verifier did not accept the generated binary",
+                None,
+            )]));
+        }
+        Ok(Self {
+            binary,
+            source_hash,
+            ksir_hash,
+            binary_hash,
+            diagnostics,
+            ksir: Some(ksir),
+            evidence_metadata: EvidenceMetadata {
+                harmony: Some(harmony),
+                lowering: Some(lowering),
+                verification: Some(report),
+            },
+            status: CompilationStatus::Success,
+        })
+    }
+
+    /// True only for a trusted artifact: `Success` with verifier evidence and
+    /// no error diagnostics (ARCH-003 §10.2, §11.3).
+    pub fn is_trusted(&self) -> bool {
+        self.status == CompilationStatus::Success
+            && self.evidence_metadata.verification.is_some()
+            && !has_errors(&self.diagnostics)
+    }
+
     /// Canonical module representation of the produced binary.
     pub fn canonical(&self) -> Option<CanonicalModule> {
-        if self.status != CompilationStatus::Success {
+        if !self.is_trusted() {
             return None;
         }
         let parsed =
@@ -148,6 +207,33 @@ pub fn compile(
     source: &str,
     config: &CompilerConfig,
 ) -> Result<CompilationArtifact, CompilationError> {
+    // §11.3.1/2/8: verification gates are mandatory configuration, never
+    // bypassable switches. Keep the §10.1 config fields, but reject `false`.
+    let mut disabled = Vec::new();
+    if !config.verify_harmony {
+        disabled.push(
+            Diagnostic::error(
+                DiagnosticCode::K704,
+                "verification gate `verify_harmony` cannot be disabled (ARCH-003 §11.3)",
+                None,
+            )
+            .with_help("set verify_harmony = true; Harmony Sema must pass before lowering"),
+        );
+    }
+    if !config.verify_lbm {
+        disabled.push(
+            Diagnostic::error(
+                DiagnosticCode::K1001,
+                "verification gate `verify_lbm` cannot be disabled (ARCH-003 §11.3)",
+                None,
+            )
+            .with_help("set verify_lbm = true; the independent LBM verifier must run"),
+        );
+    }
+    if !disabled.is_empty() {
+        return Err(CompilationError::Diagnostics(disabled));
+    }
+
     let source_file = SourceFile::new(SourceId(0), "<input>", source);
     let source_hash = sha256(source.as_bytes());
     let mut diagnostics = Vec::new();
@@ -175,7 +261,7 @@ pub fn compile(
     let (Some(ksir), Some(harmony)) = (sema.ksir, sema.harmony) else {
         return Err(CompilationError::Diagnostics(diagnostics));
     };
-    if config.verify_harmony && !harmony.passed {
+    if !harmony.passed {
         diagnostics.push(Diagnostic::error(
             DiagnosticCode::K704,
             "Harmony Sema did not accept all mandatory three-source relations",
@@ -204,38 +290,34 @@ pub fn compile(
     let binary = encode_canonical(&canonical).to_vec();
     let binary_hash = module_hash(&binary);
 
-    let verification = if config.verify_lbm {
-        match verify(&canonical, &config.policy) {
-            Ok(verified) => Some(verified.report().clone()),
-            Err(error) => {
-                let mut lbm_diagnostics = diagnostics;
-                lbm_diagnostics.extend(error.diagnostics().iter().map(|diagnostic| {
-                    Diagnostic::error(
-                        DiagnosticCode::K1001,
-                        format!("[{:?}] {}", diagnostic.code, diagnostic.message),
-                        None,
-                    )
-                }));
-                return Err(CompilationError::Verification(lbm_diagnostics));
-            }
+    // §11.3.2/8: always run the independent verifier on the canonical module.
+    let verified = match verify(&canonical, &config.policy) {
+        Ok(verified) => verified,
+        Err(error) => {
+            let mut lbm_diagnostics = diagnostics;
+            lbm_diagnostics.extend(error.diagnostics().iter().map(|diagnostic| {
+                Diagnostic::error(
+                    DiagnosticCode::K1001,
+                    format!("[{:?}] {}", diagnostic.code, diagnostic.message),
+                    None,
+                )
+            }));
+            return Err(CompilationError::Verification(lbm_diagnostics));
         }
-    } else {
-        None
     };
+    let ksir_hash = Hash256(ksir_hash(&ksir));
 
-    Ok(CompilationArtifact {
+    CompilationArtifact::verified(
         binary,
         source_hash,
-        ksir_hash: Hash256(ksir_hash(&ksir)),
+        ksir_hash,
         binary_hash,
         diagnostics,
-        evidence_metadata: EvidenceMetadata {
-            harmony: Some(harmony),
-            lowering: Some(lowered.metadata),
-            verification,
-        },
-        status: CompilationStatus::Success,
-    })
+        ksir,
+        harmony,
+        lowered.metadata,
+        &verified,
+    )
 }
 
 /// Compile a KnotLang source file into a canonical LBM binary.

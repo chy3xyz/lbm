@@ -16,3 +16,11 @@ lbm-types.workspace = true
 lbm-ir.workspace = true
 lbm-opcode.workspace = true
 lbm-hash.workspace = true
+lbm-capability.workspace = true
+
+[dev-dependencies]
+knot-material.workspace = true
+knot-symbol.workspace = true
+knot-meaning.workspace = true
+lbm-encoder.workspace = true
+lbm-verifier.workspace = true
