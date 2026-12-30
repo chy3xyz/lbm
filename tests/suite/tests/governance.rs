@@ -1523,7 +1523,7 @@ fn production_evidence_tooling_is_recorded() {
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("ADR-031"));
     assert!(roadmap.contains("Production validation evidence tooling (ADR-031)"));
-    assert!(roadmap.contains("592 passing"));
+    assert!(roadmap.contains("611 passing"));
     let gate_doc = read("docs/security/RELEASE-GATE.md");
     for needle in [
         "Optional evidence promotion",
@@ -1661,11 +1661,11 @@ fn trust_hardening_batch_is_recorded() {
 
     let readme = read("README.md");
     assert!(readme.contains("ADR-032"));
-    assert!(readme.contains("592 tests"));
+    assert!(readme.contains("611 tests"));
     let changelog = read("CHANGELOG.md");
     assert!(changelog.contains("0.1.1 trust-hardening batch (ADR-032)"));
     assert!(changelog.contains("431 total"));
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("0.1.1 trust-hardening batch (ADR-032)"));
-    assert!(roadmap.contains("592 passing"));
+    assert!(roadmap.contains("611 passing"));
 }

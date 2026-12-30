@@ -4,7 +4,7 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Rust 1.85+](https://img.shields.io/badge/rustc-1.85%2B-orange.svg)](https://www.rust-lang.org/)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
-[![Tests](https://img.shields.io/badge/tests-592%20passing-success)](#testing)
+[![Tests](https://img.shields.io/badge/tests-611%20passing-success)](#testing)
 
 ![LBM 30-second demo: build, verify, run and prove an arithmetic module](docs/assets/demo.gif)
 
@@ -89,7 +89,7 @@ ship AI-produced programs inside a real trust boundary.
   for a tagged release; the release gate promotes a check only from valid
   evidence at threshold, and an external-review package plus pilot rollout
   playbook are ready (ADR-031).
-* 🧪 **Batteries included** — 592 tests, six cargo-fuzz targets, CI on
+* 🧪 **Batteries included** — 611 tests, nine cargo-fuzz targets, CI on
   Linux/macOS/Windows × stable/1.85, audit/deny/SBOM gates.
 * ⚡ **Cheap to verify** — parse, verify and execute a module in single-digit
   µs; see the [honest performance vs productivity comparison](docs/guide/performance-productivity.md).
@@ -216,7 +216,12 @@ cargo run -q -p knot-cli -- inspect tests/fixtures/knot/hello.knot --json
 cargo run -q -p knot-cli -- build tests/fixtures/knot/hello.knot --out /tmp/hello.lbm --json
 cargo run -q -p knot-cli -- verify /tmp/hello.lbm --json
 cargo run -q -p knot-cli -- run /tmp/hello.lbm --json       # output[0] : u64(2097152)
+cargo run -q -p knot-vectors -- --root . --check --replay   # KnotLang golden vectors
 ```
+
+See [docs/guide/KNOTLANG.md](docs/guide/KNOTLANG.md) for the full language and
+CLI guide (including `--module-path`, `--grant` / `--effect` / `--input` and
+the DEFERRED value-level structured-type boundary).
 
 CLI commands: `build <example> [-o out.lbm]`, `plan build <plan.json>
 [-o out.lbm] [--mode ir|binary] [--goal text] [--max-fuel N] [--max-memory N]`,
@@ -367,7 +372,8 @@ KnotLang crates (`knotlang/`, ARCH-003; one-way dependency on `lbm-*`, never the
 | `knot-sema` | AST → KSIR construction, function/expression type checking, Harmony Sema dispatch |
 | `knot-lowering` | fail-closed KSIR → BSIR lowering, SSA construction, semantic mapping metadata |
 | `knot-compiler` | `compile()` / `compile_file()` pipeline: parse → analyze → lower → encode → verify |
-| `knot-cli` | `knot` binary: `--version`, `check`, `build`, `explain`, `inspect`, `verify` (LBM0 only), `run`, with uniform JSON error envelope (`ok:false` ⇒ exit 1) |
+| `knot-cli` | `knot` binary: `--version`, `check`, `build`, `explain`, `inspect`, `verify` (LBM0 only), `run`, with `--module-path` for multi-file module graphs and uniform JSON error envelope (`ok:false` ⇒ exit 1) |
+| `knot-vectors` | `knot-vectors/1` golden conformance vectors (`tests/vectors/knotlang.json`) with `--write`, `--check`, `--replay` and independent LBM verification/execution |
 
 Dependency rules: `lbm-ir` never depends on the binary crates; the verifier
 never depends on the generator; the interpreter never depends on the runtime;
@@ -715,7 +721,7 @@ pure-Rust structural checks.
 
 ## Testing
 
-`cargo test --workspace` runs 592 tests: crate unit/integration tests (including
+`cargo test --workspace` runs 611 tests: crate unit/integration tests (including
 15 MCP protocol/round-trip tests, 4 KnotLang parser corpus tests, 18 Harmony H1–H7 tests, 11 KnotLang sema tests, KSIR codec
 round-trip/untrusted-input tests, Harmony Sema H1–H7 tests, KSIR→BSIR lowering
 rejection/determinism tests and `knot-cli` end-to-end tests) plus

@@ -1,0 +1,9 @@
+module "knot.example.multi.main";
+import "helper";
+effect PURE;
+
+fn main() -> u64 {
+    let a: u64 = base_number();
+    let b: u64 = double(a);
+    return b + a;
+}

@@ -1,0 +1,45 @@
+module "knot.example.hello";
+
+effect PURE;
+
+material Counter {
+    property value: u64;
+    state Ready;
+    effect PURE;
+}
+
+symbol CountView {
+    representation Scalar;
+    source Counter;
+}
+
+meaning Compute {
+    intent "compute deterministic result";
+    scope Counter;
+    priority 1;
+    authority Declared;
+    evidence PURE;
+    condition "pure state";
+}
+
+harmony material_symbol Counter -> CountView {
+    mapping "scalar projection";
+}
+
+harmony symbol_meaning CountView -> Compute {
+    condition "declared intent";
+}
+
+harmony material_meaning Counter -> Compute {
+    condition "pure state";
+}
+
+fn main() -> u64 {
+    let a: u64 = 1024;
+    let b: u64 = a + a;
+    if b < 4096 {
+        return b * a;
+    } else {
+        return b + a;
+    }
+}

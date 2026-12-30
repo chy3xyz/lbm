@@ -1,0 +1,2134 @@
+{
+  "schema": "knot-vectors/1",
+  "compiler_version": "0.3.0",
+  "language_version": "0.1",
+  "target_abi": "LBM0/1",
+  "generator": "knot-vectors",
+  "digest": "ca646fdbb24ebe0c1112b5cb8338d9e4f63c6b04281aeef107ae423041246b67",
+  "vectors": [
+    {
+      "id": "fixture/multi/base",
+      "family": "compile",
+      "description": "Committed fixture multi/base.knot (1 linked module(s))",
+      "input": {
+        "encoding": "utf-8",
+        "origin": "tests/fixtures/knot/multi/base.knot",
+        "source": "module \"base\";\neffect PURE;\n\ntype UnitBox {\n    value: u64;\n}\n\nmaterial Counter {\n    property value: u64;\n    state Ready;\n    effect PURE;\n}\n\nsymbol CountView {\n    representation Scalar;\n    source Counter;\n}\n\nmeaning Compute {\n    intent \"compute deterministic result\";\n    scope Counter;\n    priority 1;\n    authority Declared;\n    evidence PURE;\n    condition \"pure state\";\n}\n\nfn base_number() -> u64 {\n    return 1024;\n}\n",
+        "source_sha256": "0e0c83204f14e7657745b40774094391a189a4f219221704f938312d2669e562"
+      },
+      "expect": {
+        "binary_hash": null,
+        "binary_hex": null,
+        "diagnostics": [
+          {
+            "category": "harmony",
+            "code": "K704",
+            "help": "declare all three material/symbol/meaning relations",
+            "message": "[Invalid] missing mandatory `material_symbol` harmony relation",
+            "related": [],
+            "severity": "error",
+            "span": null
+          },
+          {
+            "category": "harmony",
+            "code": "K704",
+            "help": "declare all three material/symbol/meaning relations",
+            "message": "[Invalid] missing mandatory `symbol_meaning` harmony relation",
+            "related": [],
+            "severity": "error",
+            "span": null
+          },
+          {
+            "category": "harmony",
+            "code": "K704",
+            "help": "declare all three material/symbol/meaning relations",
+            "message": "[Invalid] missing mandatory `material_meaning` harmony relation",
+            "related": [],
+            "severity": "error",
+            "span": null
+          }
+        ],
+        "harmony": {
+          "passed": false,
+          "statuses": {
+            "H1_material_validity": "Valid",
+            "H2_symbol_validity": "Valid",
+            "H3_meaning_validity": "Valid",
+            "H4_material_symbol_consistency": "Valid",
+            "H5_symbol_meaning_consistency": "Valid",
+            "H6_material_meaning_consistency": "Valid",
+            "H7_global_harmony_consistency": "Invalid"
+          }
+        },
+        "ksir_hash": "b02082ae60594f9e92ac7020e14e3f28b3aaed8452670c598df7574ed6750412",
+        "outputs": [],
+        "source_hash": "0e0c83204f14e7657745b40774094391a189a4f219221704f938312d2669e562",
+        "status": "FAILED"
+      }
+    },
+    {
+      "id": "fixture/errors/cycle_a",
+      "family": "compile",
+      "description": "Committed fixture errors/cycle_a.knot (2 linked module(s))",
+      "input": {
+        "encoding": "utf-8",
+        "entry": "cycle_a",
+        "origin": "tests/fixtures/knot/errors/cycle_a.knot",
+        "source_sha256": "f5aecbe0099b050ce9698957b1186c24345f8ba8d806e648ef494431a07f7f28",
+        "source_sha256s": {
+          "cycle_a": "f5aecbe0099b050ce9698957b1186c24345f8ba8d806e648ef494431a07f7f28",
+          "cycle_b": "6e6e1b2a854f16ad9b11b2af0479377376e299bad0133862b820c78b06f4620e"
+        },
+        "sources": {
+          "cycle_a": "module \"cycle_a\";\nimport \"cycle_b\";\neffect PURE;\n",
+          "cycle_b": "module \"cycle_b\";\nimport \"cycle_a\";\neffect PURE;\n"
+        }
+      },
+      "expect": {
+        "binary_hash": null,
+        "binary_hex": null,
+        "diagnostics": [
+          {
+            "category": "resolution",
+            "code": "K201",
+            "help": null,
+            "message": "circular import detected: cycle_a -> cycle_b -> cycle_a at cycle_b.knot:2:8",
+            "related": [],
+            "severity": "error",
+            "span": "src:1:25..34"
+          }
+        ],
+        "harmony": null,
+        "ksir_hash": null,
+        "outputs": [],
+        "source_hash": "f5aecbe0099b050ce9698957b1186c24345f8ba8d806e648ef494431a07f7f28",
+        "status": "FAILED"
+      }
+    },
+    {
+      "id": "fixture/errors/cycle_b",
+      "family": "compile",
+      "description": "Committed fixture errors/cycle_b.knot (2 linked module(s))",
+      "input": {
+        "encoding": "utf-8",
+        "entry": "cycle_b",
+        "origin": "tests/fixtures/knot/errors/cycle_b.knot",
+        "source_sha256": "6e6e1b2a854f16ad9b11b2af0479377376e299bad0133862b820c78b06f4620e",
+        "source_sha256s": {
+          "cycle_a": "f5aecbe0099b050ce9698957b1186c24345f8ba8d806e648ef494431a07f7f28",
+          "cycle_b": "6e6e1b2a854f16ad9b11b2af0479377376e299bad0133862b820c78b06f4620e"
+        },
+        "sources": {
+          "cycle_a": "module \"cycle_a\";\nimport \"cycle_b\";\neffect PURE;\n",
+          "cycle_b": "module \"cycle_b\";\nimport \"cycle_a\";\neffect PURE;\n"
+        }
+      },
+      "expect": {
+        "binary_hash": null,
+        "binary_hex": null,
+        "diagnostics": [
+          {
+            "category": "resolution",
+            "code": "K201",
+            "help": null,
+            "message": "circular import detected: cycle_b -> cycle_a -> cycle_b at cycle_a.knot:2:8",
+            "related": [],
+            "severity": "error",
+            "span": "src:1:25..34"
+          }
+        ],
+        "harmony": null,
+        "ksir_hash": null,
+        "outputs": [],
+        "source_hash": "6e6e1b2a854f16ad9b11b2af0479377376e299bad0133862b820c78b06f4620e",
+        "status": "FAILED"
+      }
+    },
+    {
+      "id": "fixture/errors/dup",
+      "family": "compile",
+      "description": "Committed fixture errors/dup.knot (1 linked module(s))",
+      "input": {
+        "encoding": "utf-8",
+        "origin": "tests/fixtures/knot/errors/dup.knot",
+        "source": "module \"dup\";\neffect PURE;\n\nfn main() -> u64 {\n    return 2;\n}\n",
+        "source_sha256": "7f2d4cc321d0bc9bed3ca4aea4c38cb8914b1096e24de96ac1e3f1fc5d8f1f5a"
+      },
+      "expect": {
+        "binary_hash": null,
+        "binary_hex": null,
+        "diagnostics": [
+          {
+            "category": "harmony",
+            "code": "K704",
+            "help": "declare all three material/symbol/meaning relations",
+            "message": "[Invalid] missing mandatory `material_symbol` harmony relation",
+            "related": [],
+            "severity": "error",
+            "span": null
+          },
+          {
+            "category": "harmony",
+            "code": "K704",
+            "help": "declare all three material/symbol/meaning relations",
+            "message": "[Invalid] missing mandatory `symbol_meaning` harmony relation",
+            "related": [],
+            "severity": "error",
+            "span": null
+          },
+          {
+            "category": "harmony",
+            "code": "K704",
+            "help": "declare all three material/symbol/meaning relations",
+            "message": "[Invalid] missing mandatory `material_meaning` harmony relation",
+            "related": [],
+            "severity": "error",
+            "span": null
+          }
+        ],
+        "harmony": {
+          "passed": false,
+          "statuses": {
+            "H1_material_validity": "Valid",
+            "H2_symbol_validity": "Valid",
+            "H3_meaning_validity": "Valid",
+            "H4_material_symbol_consistency": "Valid",
+            "H5_symbol_meaning_consistency": "Valid",
+            "H6_material_meaning_consistency": "Valid",
+            "H7_global_harmony_consistency": "Invalid"
+          }
+        },
+        "ksir_hash": "e7bae85e9b685ad771902e1967651b355b472e37f965b7f78a378220c48c1163",
+        "outputs": [],
+        "source_hash": "7f2d4cc321d0bc9bed3ca4aea4c38cb8914b1096e24de96ac1e3f1fc5d8f1f5a",
+        "status": "FAILED"
+      }
+    },
+    {
+      "id": "fixture/errors/duplicate_main",
+      "family": "compile",
+      "description": "Committed fixture errors/duplicate_main.knot (2 linked module(s))",
+      "input": {
+        "encoding": "utf-8",
+        "entry": "duplicate_main",
+        "origin": "tests/fixtures/knot/errors/duplicate_main.knot",
+        "source_sha256": "b30162f998ca1d079802570881f8f253e1ff2c5d79f2a500880c28a5352de625",
+        "source_sha256s": {
+          "dup": "7f2d4cc321d0bc9bed3ca4aea4c38cb8914b1096e24de96ac1e3f1fc5d8f1f5a",
+          "duplicate_main": "b30162f998ca1d079802570881f8f253e1ff2c5d79f2a500880c28a5352de625"
+        },
+        "sources": {
+          "dup": "module \"dup\";\neffect PURE;\n\nfn main() -> u64 {\n    return 2;\n}\n",
+          "duplicate_main": "module \"err.duplicate\";\nimport \"dup\";\neffect PURE;\n\nfn main() -> u64 {\n    return 1;\n}\n"
+        }
+      },
+      "expect": {
+        "binary_hash": null,
+        "binary_hex": null,
+        "diagnostics": [
+          {
+            "category": "resolution",
+            "code": "K201",
+            "help": null,
+            "message": "duplicate function `main`",
+            "related": [],
+            "severity": "error",
+            "span": "src:0:55..59"
+          },
+          {
+            "category": "harmony",
+            "code": "K704",
+            "help": "declare all three material/symbol/meaning relations",
+            "message": "[Invalid] missing mandatory `material_symbol` harmony relation",
+            "related": [],
+            "severity": "error",
+            "span": null
+          },
+          {
+            "category": "harmony",
+            "code": "K704",
+            "help": "declare all three material/symbol/meaning relations",
+            "message": "[Invalid] missing mandatory `symbol_meaning` harmony relation",
+            "related": [],
+            "severity": "error",
+            "span": null
+          },
+          {
+            "category": "harmony",
+            "code": "K704",
+            "help": "declare all three material/symbol/meaning relations",
+            "message": "[Invalid] missing mandatory `material_meaning` harmony relation",
+            "related": [],
+            "severity": "error",
+            "span": null
+          }
+        ],
+        "harmony": {
+          "passed": false,
+          "statuses": {
+            "H1_material_validity": "Valid",
+            "H2_symbol_validity": "Valid",
+            "H3_meaning_validity": "Valid",
+            "H4_material_symbol_consistency": "Valid",
+            "H5_symbol_meaning_consistency": "Valid",
+            "H6_material_meaning_consistency": "Valid",
+            "H7_global_harmony_consistency": "Invalid"
+          }
+        },
+        "ksir_hash": "0493cbf8de0f98bef9adfd0ac07157ba729bca373265701c9f39466077ba6132",
+        "outputs": [],
+        "source_hash": "b30162f998ca1d079802570881f8f253e1ff2c5d79f2a500880c28a5352de625",
+        "status": "FAILED"
+      }
+    },
+    {
+      "id": "fixture/errors/duplicate_module_name",
+      "family": "compile",
+      "description": "Committed fixture errors/duplicate_module_name.knot (2 linked module(s))",
+      "input": {
+        "encoding": "utf-8",
+        "entry": "duplicate_module_name",
+        "origin": "tests/fixtures/knot/errors/duplicate_module_name.knot",
+        "source_sha256": "2fe50383bf80594cc6c2cee8f9581da5d0011adf7e7a71494085e352f899e163",
+        "source_sha256s": {
+          "duplicate_module_name": "2fe50383bf80594cc6c2cee8f9581da5d0011adf7e7a71494085e352f899e163",
+          "same_name": "0bd9baea5f8b7b5fa548497620a4bcc1734eea238175bf9034b3d4edfabc994f"
+        },
+        "sources": {
+          "duplicate_module_name": "module \"same_name\";\nimport \"same_name\";\neffect PURE;\n",
+          "same_name": "module \"same_name\";\neffect PURE;\n"
+        }
+      },
+      "expect": {
+        "binary_hash": null,
+        "binary_hex": null,
+        "diagnostics": [
+          {
+            "category": "resolution",
+            "code": "K201",
+            "help": null,
+            "message": "duplicate module name `same_name` at same_name.knot:1:8",
+            "related": [
+              {
+                "code": "K201",
+                "message": "previous declaration of module `same_name`",
+                "span": "src:0:7..18"
+              }
+            ],
+            "severity": "error",
+            "span": "src:1:7..18"
+          }
+        ],
+        "harmony": null,
+        "ksir_hash": null,
+        "outputs": [],
+        "source_hash": "2fe50383bf80594cc6c2cee8f9581da5d0011adf7e7a71494085e352f899e163",
+        "status": "FAILED"
+      }
+    },
+    {
+      "id": "fixture/hello",
+      "family": "compile",
+      "description": "Committed fixture hello.knot (1 linked module(s))",
+      "input": {
+        "encoding": "utf-8",
+        "origin": "tests/fixtures/knot/hello.knot",
+        "source": "module \"knot.example.hello\";\n\neffect PURE;\n\nmaterial Counter {\n    property value: u64;\n    state Ready;\n    effect PURE;\n}\n\nsymbol CountView {\n    representation Scalar;\n    source Counter;\n}\n\nmeaning Compute {\n    intent \"compute deterministic result\";\n    scope Counter;\n    priority 1;\n    authority Declared;\n    evidence PURE;\n    condition \"pure state\";\n}\n\nharmony material_symbol Counter -> CountView {\n    mapping \"scalar projection\";\n}\n\nharmony symbol_meaning CountView -> Compute {\n    condition \"declared intent\";\n}\n\nharmony material_meaning Counter -> Compute {\n    condition \"pure state\";\n}\n\nfn main() -> u64 {\n    let a: u64 = 1024;\n    let b: u64 = a + a;\n    if b < 4096 {\n        return b * a;\n    } else {\n        return b + a;\n    }\n}\n",
+        "source_sha256": "d604361902eb13ba123cc5ee97bed5187e8992515393d2bb1354b4317af060f0"
+      },
+      "expect": {
+        "binary_hash": "1c153c7d415658f8e7fdee72a8424dfd3f953e5ee63e0c4d15758c7529fe3249",
+        "binary_hex": "4c424d30000001000000010000000000050000004000000000000000813d367aebe35efb805cf6102d42da61580a03638869962a3a69c3a5e557e8270000000001000000000000005801000000000000a300000000000000eeea316f93c76a49a5233ec4cf0f069dbe74d20d98b6b55d7256afa85d02b1cd0200000000000000fb01000000000000ed00000000000000ce6ed3dac07c4e9d9bd133df558e5333a6eaa301beeb0e071604f0e71a8d1a740300000000000000e8020000000000005d02000000000000b96aca3af6f8e91fd4c0c3ef097a572a0bd97285032a3afc76104661594673d6040000000000000045050000000000001000000000000000c3a4e9aa486dff1011a05e27c76211504607cfc00ceca6587fc6a6015b8998110500000000000000550500000000000000000000000000002efed131ba11cfaf6cc97855668a51c6b1f4b3e6edb142d6ccbf27f43989988801000000120000006b6e6f742e6578616d706c652e68656c6c6f020000001c000000636f6d707574652064657465726d696e697374696320726573756c74030000001c0000006465636c617265642066756e6374696f6e20706172616d6574657273040000001f0000006465636c617265642066756e6374696f6e2072657475726e2076616c75657306000000120000006b6e6f742e6578616d706c652e68656c6c6f010000000900000001000000010000000001000000090000000100000001000000010100000009000000010000000100000005010000000d00000001000000050000000cffffffff0100000009000000010000000100000012010000002100000001000000010000000502000000100000006d6174657269616c2e436f756e7465720100000021000000010000000100000000020000001000000073796d626f6c2e436f756e7456696577010000003a000000010000000100000000020000000f0000006d65616e696e672e436f6d707574650400000012000000617574686f726974793d4465636c61726564010000002102000001000000040000000000000002000000040000006d61696e04000000040000000200000005000000080000000000000000000000060000000400000000000000070000000b0100000100000004000000000000000300000027000000010000000400000001000000020000000200000001000400000009000000010004000000000000030000002e000000010000000400000002000000020000000200000001010300000004000000010000000300000004000000010000000300000027000000010000000400000003000000020000000200000001000400000009000000010010000000000000030000002e00000001000000040000000400000002000000020000000202030000000400000002000000030000000400000003000000040000002d000000010000000100000002020000000400000004000000030000000400000001000000050000000400000002000000070000005f000000010000000400000001000000030000002e000000010000000400000005000000020000000200000003010300000004000000020000000300000004000000010000000400000015000000010000000100000003020000000400000005000000070000005f000000010000000400000002000000030000002e000000010000000400000006000000020000000200000001010300000004000000020000000300000004000000010000000400000015000000010000000100000003020000000400000006000000020000002c000000a0860100000000000000010000000000e803000000000000001000000000000000100000000000000400000001000000080000000000000000000000",
+        "diagnostics": [],
+        "execution": {
+          "evidence": {
+            "emitted_count": 0,
+            "fuel_consumed": 6,
+            "memory_peak": 0,
+            "module_hash": "1c153c7d415658f8e7fdee72a8424dfd3f953e5ee63e0c4d15758c7529fe3249",
+            "outputs_count": 1,
+            "outputs_digest": "694e5ddca42e79bdf792cce32dfe9910bbe2062551d846e2cc418a826f1827ee",
+            "policy_hash": "0f149fe55137947f6cd2ad98cff580153b5ce87be36a6046de388c9abd8da495",
+            "status": "RETURNED",
+            "verifier_version": "lbm-verifier/0.1.0"
+          },
+          "evidence_digest": "7f6d145ed2ba535d3bae64c481559a2ffc5b3b71319f3a813b620e17a2df4a17",
+          "fuel_consumed": 6,
+          "memory_peak": 0,
+          "outputs": [
+            {
+              "type": "u64",
+              "value": "2097152"
+            }
+          ],
+          "refused": false,
+          "status": "RETURNED"
+        },
+        "harmony": {
+          "passed": true,
+          "statuses": {
+            "H1_material_validity": "Valid",
+            "H2_symbol_validity": "Valid",
+            "H3_meaning_validity": "Valid",
+            "H4_material_symbol_consistency": "Valid",
+            "H5_symbol_meaning_consistency": "Valid",
+            "H6_material_meaning_consistency": "Valid",
+            "H7_global_harmony_consistency": "Valid"
+          }
+        },
+        "ksir_hash": "5d5969332aded175d82bae06049ef73ff88907c0d6dde8efa3bee0896339cc41",
+        "outputs": [
+          {
+            "type": "u64",
+            "value": "2097152"
+          }
+        ],
+        "source_hash": "d604361902eb13ba123cc5ee97bed5187e8992515393d2bb1354b4317af060f0",
+        "status": "SUCCESS",
+        "verification": {
+          "accepted": true,
+          "capability_valid": true,
+          "checks_performed": [
+            "syntax",
+            "types",
+            "control_flow_ssa",
+            "effects",
+            "capabilities",
+            "resources"
+          ],
+          "control_flow_valid": true,
+          "effect_valid": true,
+          "module_hash": "1c153c7d415658f8e7fdee72a8424dfd3f953e5ee63e0c4d15758c7529fe3249",
+          "policy_hash": "0f149fe55137947f6cd2ad98cff580153b5ce87be36a6046de388c9abd8da495",
+          "resource_valid": true,
+          "syntax_valid": true,
+          "type_valid": true
+        }
+      }
+    },
+    {
+      "id": "fixture/multi/helper",
+      "family": "compile",
+      "description": "Committed fixture multi/helper.knot (2 linked module(s))",
+      "input": {
+        "encoding": "utf-8",
+        "entry": "helper",
+        "origin": "tests/fixtures/knot/multi/helper.knot",
+        "source_sha256": "b81577e4381fac765b62aa38614378b8d4626813bd207d40d270143c1f93d7a9",
+        "source_sha256s": {
+          "base": "0e0c83204f14e7657745b40774094391a189a4f219221704f938312d2669e562",
+          "helper": "b81577e4381fac765b62aa38614378b8d4626813bd207d40d270143c1f93d7a9"
+        },
+        "sources": {
+          "base": "module \"base\";\neffect PURE;\n\ntype UnitBox {\n    value: u64;\n}\n\nmaterial Counter {\n    property value: u64;\n    state Ready;\n    effect PURE;\n}\n\nsymbol CountView {\n    representation Scalar;\n    source Counter;\n}\n\nmeaning Compute {\n    intent \"compute deterministic result\";\n    scope Counter;\n    priority 1;\n    authority Declared;\n    evidence PURE;\n    condition \"pure state\";\n}\n\nfn base_number() -> u64 {\n    return 1024;\n}\n",
+          "helper": "module \"helper\";\nimport \"base\";\neffect PURE;\n\nharmony material_symbol Counter -> CountView {\n    mapping \"scalar projection\";\n}\nharmony symbol_meaning CountView -> Compute {\n    condition \"declared intent\";\n}\nharmony material_meaning Counter -> Compute {\n    condition \"pure state\";\n}\n\nfn double(x: u64) -> u64 {\n    return x * 2;\n}\n"
+        }
+      },
+      "expect": {
+        "binary_hash": "0b8264240d123b5cc8b73b9270814477c9fe13e97431a0d9e73b5613b231e626",
+        "binary_hex": "4c424d30000001000000010000000000050000004000000000000000813d367aebe35efb805cf6102d42da61580a03638869962a3a69c3a5e557e82700000000010000000000000058010000000000008b00000000000000f3b69a69deee8294b26c6350c29b4373e1ef4abcec8af0b9b9173c982dc293c00200000000000000e301000000000000ed00000000000000ce6ed3dac07c4e9d9bd133df558e5333a6eaa301beeb0e071604f0e71a8d1a740300000000000000d002000000000000df0100000000000014d38bf23e632137b92c0eeba44a9c2b61141f1f60ed7b5cd3773371163523ae0400000000000000af040000000000001000000000000000c3a4e9aa486dff1011a05e27c76211504607cfc00ceca6587fc6a6015b8998110500000000000000bf0400000000000000000000000000002efed131ba11cfaf6cc97855668a51c6b1f4b3e6edb142d6ccbf27f439899888010000000600000068656c706572020000001c000000636f6d707574652064657465726d696e697374696320726573756c74030000001c0000006465636c617265642066756e6374696f6e20706172616d6574657273040000001f0000006465636c617265642066756e6374696f6e2072657475726e2076616c756573060000000600000068656c706572010000000900000001000000010000000001000000090000000100000001000000010100000009000000010000000100000005010000000d00000001000000050000000cffffffff0100000009000000010000000100000012010000002100000001000000010000000502000000100000006d6174657269616c2e436f756e7465720100000021000000010000000100000000020000001000000073796d626f6c2e436f756e7456696577010000003a000000010000000100000000020000000f0000006d65616e696e672e436f6d707574650400000012000000617574686f726974793d4465636c6172656401000000a7000000010000000400000000000000020000000b000000626173655f6e756d6265720400000004000000020000000500000008000000000000000000000006000000040000000000000007000000580000000100000004000000000000000300000027000000010000000400000001000000020000000200000001000400000009000000010004000000000000040000001500000001000000010000000302000000040000000100000001000000f40000000100000004000000010000000200000006000000646f75626c6503000000040000000200000004000000040000000200000005000000080000000000000000000000060000000400000000000000070000009e000000010000000400000000000000020000000800000001000000020000000300000027000000010000000400000002000000020000000200000001000400000009000000010200000000000000030000002e000000010000000400000003000000020000000200000003010300000004000000010000000300000004000000020000000400000015000000010000000100000003020000000400000003000000020000002c000000a0860100000000000000010000000000e803000000000000001000000000000000100000000000000400000001000000080000000000000000000000",
+        "diagnostics": [],
+        "execution": {
+          "evidence": {
+            "emitted_count": 0,
+            "fuel_consumed": 1,
+            "memory_peak": 0,
+            "module_hash": "0b8264240d123b5cc8b73b9270814477c9fe13e97431a0d9e73b5613b231e626",
+            "outputs_count": 1,
+            "outputs_digest": "f3c224738dfa11655bb9385711c0bbf44c3ee65ba752c97b730f5ea48f6d444c",
+            "policy_hash": "0f149fe55137947f6cd2ad98cff580153b5ce87be36a6046de388c9abd8da495",
+            "status": "RETURNED",
+            "verifier_version": "lbm-verifier/0.1.0"
+          },
+          "evidence_digest": "9a66b0e265f46818424dba2d8c55dc409c7e600c271c338f4f7d35598b5c6a07",
+          "fuel_consumed": 1,
+          "memory_peak": 0,
+          "outputs": [
+            {
+              "type": "u64",
+              "value": "1024"
+            }
+          ],
+          "refused": false,
+          "status": "RETURNED"
+        },
+        "harmony": {
+          "passed": true,
+          "statuses": {
+            "H1_material_validity": "Valid",
+            "H2_symbol_validity": "Valid",
+            "H3_meaning_validity": "Valid",
+            "H4_material_symbol_consistency": "Valid",
+            "H5_symbol_meaning_consistency": "Valid",
+            "H6_material_meaning_consistency": "Valid",
+            "H7_global_harmony_consistency": "Valid"
+          }
+        },
+        "ksir_hash": "6ad98ea5468a52b6b62cc7ca4a0dda9fffcdcd2f09f468d198b6f7bd64eeeee6",
+        "outputs": [
+          {
+            "type": "u64",
+            "value": "1024"
+          }
+        ],
+        "source_hash": "b81577e4381fac765b62aa38614378b8d4626813bd207d40d270143c1f93d7a9",
+        "status": "SUCCESS",
+        "verification": {
+          "accepted": true,
+          "capability_valid": true,
+          "checks_performed": [
+            "syntax",
+            "types",
+            "control_flow_ssa",
+            "effects",
+            "capabilities",
+            "resources"
+          ],
+          "control_flow_valid": true,
+          "effect_valid": true,
+          "module_hash": "0b8264240d123b5cc8b73b9270814477c9fe13e97431a0d9e73b5613b231e626",
+          "policy_hash": "0f149fe55137947f6cd2ad98cff580153b5ce87be36a6046de388c9abd8da495",
+          "resource_valid": true,
+          "syntax_valid": true,
+          "type_valid": true
+        }
+      }
+    },
+    {
+      "id": "fixture/multi/main",
+      "family": "compile",
+      "description": "Committed fixture multi/main.knot (3 linked module(s))",
+      "input": {
+        "encoding": "utf-8",
+        "entry": "main",
+        "origin": "tests/fixtures/knot/multi/main.knot",
+        "source_sha256": "a204b218fa26f9b94408069ee33ba8d343f452b00e8d93013d6df28d29bbeea6",
+        "source_sha256s": {
+          "base": "0e0c83204f14e7657745b40774094391a189a4f219221704f938312d2669e562",
+          "helper": "b81577e4381fac765b62aa38614378b8d4626813bd207d40d270143c1f93d7a9",
+          "main": "a204b218fa26f9b94408069ee33ba8d343f452b00e8d93013d6df28d29bbeea6"
+        },
+        "sources": {
+          "base": "module \"base\";\neffect PURE;\n\ntype UnitBox {\n    value: u64;\n}\n\nmaterial Counter {\n    property value: u64;\n    state Ready;\n    effect PURE;\n}\n\nsymbol CountView {\n    representation Scalar;\n    source Counter;\n}\n\nmeaning Compute {\n    intent \"compute deterministic result\";\n    scope Counter;\n    priority 1;\n    authority Declared;\n    evidence PURE;\n    condition \"pure state\";\n}\n\nfn base_number() -> u64 {\n    return 1024;\n}\n",
+          "helper": "module \"helper\";\nimport \"base\";\neffect PURE;\n\nharmony material_symbol Counter -> CountView {\n    mapping \"scalar projection\";\n}\nharmony symbol_meaning CountView -> Compute {\n    condition \"declared intent\";\n}\nharmony material_meaning Counter -> Compute {\n    condition \"pure state\";\n}\n\nfn double(x: u64) -> u64 {\n    return x * 2;\n}\n",
+          "main": "module \"knot.example.multi.main\";\nimport \"helper\";\neffect PURE;\n\nfn main() -> u64 {\n    let a: u64 = base_number();\n    let b: u64 = double(a);\n    return b + a;\n}\n"
+        }
+      },
+      "expect": {
+        "binary_hash": "0853a2b5f5f41ce1720b865868c76471bf85e268d7e976f328486c4db83befdb",
+        "binary_hex": "4c424d30000001000000010000000000050000004000000000000000813d367aebe35efb805cf6102d42da61580a03638869962a3a69c3a5e557e8270000000001000000000000005801000000000000ad00000000000000790143c1e99004b09a4f899dd53a4e235dafdd685eab187ab883315f01ee61e002000000000000000502000000000000ed00000000000000ce6ed3dac07c4e9d9bd133df558e5333a6eaa301beeb0e071604f0e71a8d1a740300000000000000f202000000000000f8020000000000004c08daf4756856dd8c75a91351d8220309f891975ec2cd6c29e7ce4592546ada0400000000000000ea050000000000001000000000000000c3a4e9aa486dff1011a05e27c76211504607cfc00ceca6587fc6a6015b8998110500000000000000fa0500000000000000000000000000002efed131ba11cfaf6cc97855668a51c6b1f4b3e6edb142d6ccbf27f43989988801000000170000006b6e6f742e6578616d706c652e6d756c74692e6d61696e020000001c000000636f6d707574652064657465726d696e697374696320726573756c74030000001c0000006465636c617265642066756e6374696f6e20706172616d6574657273040000001f0000006465636c617265642066756e6374696f6e2072657475726e2076616c75657306000000170000006b6e6f742e6578616d706c652e6d756c74692e6d61696e010000000900000001000000010000000001000000090000000100000001000000010100000009000000010000000100000005010000000d00000001000000050000000cffffffff0100000009000000010000000100000012010000002100000001000000010000000502000000100000006d6174657269616c2e436f756e7465720100000021000000010000000100000000020000001000000073796d626f6c2e436f756e7456696577010000003a000000010000000100000000020000000f0000006d65616e696e672e436f6d707574650400000012000000617574686f726974793d4465636c61726564010000001101000001000000040000000000000002000000040000006d61696e0400000004000000020000000500000008000000000000000000000006000000040000000000000007000000c900000001000000040000000000000003000000270000000100000004000000010000000200000002000000060304000000090000000101000000000000000300000033000000010000000400000002000000020000000200000006030300000004000000010000000400000009000000010200000000000000030000002e00000001000000040000000300000002000000020000000101030000000400000002000000030000000400000001000000040000001500000001000000010000000302000000040000000300000001000000a7000000010000000400000001000000020000000b000000626173655f6e756d6265720400000004000000020000000500000008000000000000000000000006000000040000000000000007000000580000000100000004000000000000000300000027000000010000000400000001000000020000000200000001000400000009000000010004000000000000040000001500000001000000010000000302000000040000000100000001000000f40000000100000004000000020000000200000006000000646f75626c6503000000040000000200000004000000040000000200000005000000080000000000000000000000060000000400000000000000070000009e000000010000000400000000000000020000000800000001000000020000000300000027000000010000000400000002000000020000000200000001000400000009000000010200000000000000030000002e000000010000000400000003000000020000000200000003010300000004000000010000000300000004000000020000000400000015000000010000000100000003020000000400000003000000020000002c000000a0860100000000000000010000000000e803000000000000001000000000000000100000000000000400000001000000080000000000000000000000",
+        "diagnostics": [],
+        "execution": {
+          "evidence": {
+            "emitted_count": 0,
+            "fuel_consumed": 7,
+            "memory_peak": 0,
+            "module_hash": "0853a2b5f5f41ce1720b865868c76471bf85e268d7e976f328486c4db83befdb",
+            "outputs_count": 1,
+            "outputs_digest": "8d4308c18a12fd8a64255536c33be1e3a1115321bd2519a0c4cdc274fa488591",
+            "policy_hash": "0f149fe55137947f6cd2ad98cff580153b5ce87be36a6046de388c9abd8da495",
+            "status": "RETURNED",
+            "verifier_version": "lbm-verifier/0.1.0"
+          },
+          "evidence_digest": "84f4585016db8ac62c12bfd0ad0112a98c32f5d10f23b4312ff0d401859d830d",
+          "fuel_consumed": 7,
+          "memory_peak": 0,
+          "outputs": [
+            {
+              "type": "u64",
+              "value": "3072"
+            }
+          ],
+          "refused": false,
+          "status": "RETURNED"
+        },
+        "harmony": {
+          "passed": true,
+          "statuses": {
+            "H1_material_validity": "Valid",
+            "H2_symbol_validity": "Valid",
+            "H3_meaning_validity": "Valid",
+            "H4_material_symbol_consistency": "Valid",
+            "H5_symbol_meaning_consistency": "Valid",
+            "H6_material_meaning_consistency": "Valid",
+            "H7_global_harmony_consistency": "Valid"
+          }
+        },
+        "ksir_hash": "1e4777e810c0dc33deca21c99e55f146d1c758d5e61341a914505d759592b01a",
+        "outputs": [
+          {
+            "type": "u64",
+            "value": "3072"
+          }
+        ],
+        "source_hash": "a204b218fa26f9b94408069ee33ba8d343f452b00e8d93013d6df28d29bbeea6",
+        "status": "SUCCESS",
+        "verification": {
+          "accepted": true,
+          "capability_valid": true,
+          "checks_performed": [
+            "syntax",
+            "types",
+            "control_flow_ssa",
+            "effects",
+            "capabilities",
+            "resources"
+          ],
+          "control_flow_valid": true,
+          "effect_valid": true,
+          "module_hash": "0853a2b5f5f41ce1720b865868c76471bf85e268d7e976f328486c4db83befdb",
+          "policy_hash": "0f149fe55137947f6cd2ad98cff580153b5ce87be36a6046de388c9abd8da495",
+          "resource_valid": true,
+          "syntax_valid": true,
+          "type_valid": true
+        }
+      }
+    },
+    {
+      "id": "fixture/errors/missing_import",
+      "family": "compile",
+      "description": "Committed fixture errors/missing_import.knot (1 linked module(s))",
+      "input": {
+        "encoding": "utf-8",
+        "origin": "tests/fixtures/knot/errors/missing_import.knot",
+        "source": "module \"err.missing\";\nimport \"no_such_module\";\neffect PURE;\n",
+        "source_sha256": "2c0d4096dbc698338cd8649202998133c6b8340908eae6b0d584ccc469352bdc"
+      },
+      "expect": {
+        "binary_hash": null,
+        "binary_hex": null,
+        "diagnostics": [
+          {
+            "category": "harmony",
+            "code": "K704",
+            "help": "declare all three material/symbol/meaning relations",
+            "message": "[Invalid] missing mandatory `material_symbol` harmony relation",
+            "related": [],
+            "severity": "error",
+            "span": null
+          },
+          {
+            "category": "harmony",
+            "code": "K704",
+            "help": "declare all three material/symbol/meaning relations",
+            "message": "[Invalid] missing mandatory `symbol_meaning` harmony relation",
+            "related": [],
+            "severity": "error",
+            "span": null
+          },
+          {
+            "category": "harmony",
+            "code": "K704",
+            "help": "declare all three material/symbol/meaning relations",
+            "message": "[Invalid] missing mandatory `material_meaning` harmony relation",
+            "related": [],
+            "severity": "error",
+            "span": null
+          }
+        ],
+        "harmony": {
+          "passed": false,
+          "statuses": {
+            "H1_material_validity": "Valid",
+            "H2_symbol_validity": "Valid",
+            "H3_meaning_validity": "Valid",
+            "H4_material_symbol_consistency": "Valid",
+            "H5_symbol_meaning_consistency": "Valid",
+            "H6_material_meaning_consistency": "Valid",
+            "H7_global_harmony_consistency": "Invalid"
+          }
+        },
+        "ksir_hash": "138428663ba3bb487a425512a4683e9c11c5e9b9b33b79f41e72b2420ebc13b2",
+        "outputs": [],
+        "source_hash": "2c0d4096dbc698338cd8649202998133c6b8340908eae6b0d584ccc469352bdc",
+        "status": "FAILED"
+      }
+    },
+    {
+      "id": "fixture/errors/name_mismatch",
+      "family": "compile",
+      "description": "Committed fixture errors/name_mismatch.knot (2 linked module(s))",
+      "input": {
+        "encoding": "utf-8",
+        "entry": "name_mismatch",
+        "origin": "tests/fixtures/knot/errors/name_mismatch.knot",
+        "source_sha256": "617bccd51a6a337a6f0feae22967f1d72852ddc4f0b61caf34425bfdced633d1",
+        "source_sha256s": {
+          "name_mismatch": "617bccd51a6a337a6f0feae22967f1d72852ddc4f0b61caf34425bfdced633d1",
+          "wrong_name": "a5e072d04bedc571c101c9d7701dbfdf65954d29fb855fbd4310a30279b3698f"
+        },
+        "sources": {
+          "name_mismatch": "module \"err.mismatch\";\nimport \"wrong_name\";\neffect PURE;\n",
+          "wrong_name": "module \"actually_different\";\neffect PURE;\n"
+        }
+      },
+      "expect": {
+        "binary_hash": null,
+        "binary_hex": null,
+        "diagnostics": [
+          {
+            "category": "resolution",
+            "code": "K201",
+            "help": null,
+            "message": "module name mismatch: import `wrong_name` resolved to `wrong_name.knot` declaring `actually_different` at name_mismatch.knot:2:8",
+            "related": [
+              {
+                "code": "K201",
+                "message": "declared module name `actually_different`",
+                "span": "src:1:7..27"
+              }
+            ],
+            "severity": "error",
+            "span": "src:0:30..42"
+          }
+        ],
+        "harmony": null,
+        "ksir_hash": null,
+        "outputs": [],
+        "source_hash": "617bccd51a6a337a6f0feae22967f1d72852ddc4f0b61caf34425bfdced633d1",
+        "status": "FAILED"
+      }
+    },
+    {
+      "id": "fixture/errors/same_name",
+      "family": "compile",
+      "description": "Committed fixture errors/same_name.knot (1 linked module(s))",
+      "input": {
+        "encoding": "utf-8",
+        "origin": "tests/fixtures/knot/errors/same_name.knot",
+        "source": "module \"same_name\";\neffect PURE;\n",
+        "source_sha256": "0bd9baea5f8b7b5fa548497620a4bcc1734eea238175bf9034b3d4edfabc994f"
+      },
+      "expect": {
+        "binary_hash": null,
+        "binary_hex": null,
+        "diagnostics": [
+          {
+            "category": "harmony",
+            "code": "K704",
+            "help": "declare all three material/symbol/meaning relations",
+            "message": "[Invalid] missing mandatory `material_symbol` harmony relation",
+            "related": [],
+            "severity": "error",
+            "span": null
+          },
+          {
+            "category": "harmony",
+            "code": "K704",
+            "help": "declare all three material/symbol/meaning relations",
+            "message": "[Invalid] missing mandatory `symbol_meaning` harmony relation",
+            "related": [],
+            "severity": "error",
+            "span": null
+          },
+          {
+            "category": "harmony",
+            "code": "K704",
+            "help": "declare all three material/symbol/meaning relations",
+            "message": "[Invalid] missing mandatory `material_meaning` harmony relation",
+            "related": [],
+            "severity": "error",
+            "span": null
+          }
+        ],
+        "harmony": {
+          "passed": false,
+          "statuses": {
+            "H1_material_validity": "Valid",
+            "H2_symbol_validity": "Valid",
+            "H3_meaning_validity": "Valid",
+            "H4_material_symbol_consistency": "Valid",
+            "H5_symbol_meaning_consistency": "Valid",
+            "H6_material_meaning_consistency": "Valid",
+            "H7_global_harmony_consistency": "Invalid"
+          }
+        },
+        "ksir_hash": "02826ef8d4952cdda8788342ea2e2a1f97afecb55e981567721059676795bcda",
+        "outputs": [],
+        "source_hash": "0bd9baea5f8b7b5fa548497620a4bcc1734eea238175bf9034b3d4edfabc994f",
+        "status": "FAILED"
+      }
+    },
+    {
+      "id": "fixture/errors/traversal",
+      "family": "compile",
+      "description": "Committed fixture errors/traversal.knot (1 linked module(s))",
+      "input": {
+        "encoding": "utf-8",
+        "origin": "tests/fixtures/knot/errors/traversal.knot",
+        "source": "module \"err.traversal\";\nimport \"../multi/helper\";\nimport \"sub/helper\";\nimport \"/etc/passwd\";\nimport \"helper.txt\";\nimport \"helper.knot\";\neffect PURE;\n",
+        "source_sha256": "986e1074205dd961d0bde1da3bd8f7afe79726e8dc1795e70bdf6b9f03e78711"
+      },
+      "expect": {
+        "binary_hash": null,
+        "binary_hex": null,
+        "diagnostics": [
+          {
+            "category": "harmony",
+            "code": "K704",
+            "help": "declare all three material/symbol/meaning relations",
+            "message": "[Invalid] missing mandatory `material_symbol` harmony relation",
+            "related": [],
+            "severity": "error",
+            "span": null
+          },
+          {
+            "category": "harmony",
+            "code": "K704",
+            "help": "declare all three material/symbol/meaning relations",
+            "message": "[Invalid] missing mandatory `symbol_meaning` harmony relation",
+            "related": [],
+            "severity": "error",
+            "span": null
+          },
+          {
+            "category": "harmony",
+            "code": "K704",
+            "help": "declare all three material/symbol/meaning relations",
+            "message": "[Invalid] missing mandatory `material_meaning` harmony relation",
+            "related": [],
+            "severity": "error",
+            "span": null
+          }
+        ],
+        "harmony": {
+          "passed": false,
+          "statuses": {
+            "H1_material_validity": "Valid",
+            "H2_symbol_validity": "Valid",
+            "H3_meaning_validity": "Valid",
+            "H4_material_symbol_consistency": "Valid",
+            "H5_symbol_meaning_consistency": "Valid",
+            "H6_material_meaning_consistency": "Valid",
+            "H7_global_harmony_consistency": "Invalid"
+          }
+        },
+        "ksir_hash": "0de3f424a178b036f996accdced7ece1ac28a421968a66b0058803505da6186f",
+        "outputs": [],
+        "source_hash": "986e1074205dd961d0bde1da3bd8f7afe79726e8dc1795e70bdf6b9f03e78711",
+        "status": "FAILED"
+      }
+    },
+    {
+      "id": "fixture/errors/wrong_name",
+      "family": "compile",
+      "description": "Committed fixture errors/wrong_name.knot (1 linked module(s))",
+      "input": {
+        "encoding": "utf-8",
+        "origin": "tests/fixtures/knot/errors/wrong_name.knot",
+        "source": "module \"actually_different\";\neffect PURE;\n",
+        "source_sha256": "a5e072d04bedc571c101c9d7701dbfdf65954d29fb855fbd4310a30279b3698f"
+      },
+      "expect": {
+        "binary_hash": null,
+        "binary_hex": null,
+        "diagnostics": [
+          {
+            "category": "harmony",
+            "code": "K704",
+            "help": "declare all three material/symbol/meaning relations",
+            "message": "[Invalid] missing mandatory `material_symbol` harmony relation",
+            "related": [],
+            "severity": "error",
+            "span": null
+          },
+          {
+            "category": "harmony",
+            "code": "K704",
+            "help": "declare all three material/symbol/meaning relations",
+            "message": "[Invalid] missing mandatory `symbol_meaning` harmony relation",
+            "related": [],
+            "severity": "error",
+            "span": null
+          },
+          {
+            "category": "harmony",
+            "code": "K704",
+            "help": "declare all three material/symbol/meaning relations",
+            "message": "[Invalid] missing mandatory `material_meaning` harmony relation",
+            "related": [],
+            "severity": "error",
+            "span": null
+          }
+        ],
+        "harmony": {
+          "passed": false,
+          "statuses": {
+            "H1_material_validity": "Valid",
+            "H2_symbol_validity": "Valid",
+            "H3_meaning_validity": "Valid",
+            "H4_material_symbol_consistency": "Valid",
+            "H5_symbol_meaning_consistency": "Valid",
+            "H6_material_meaning_consistency": "Valid",
+            "H7_global_harmony_consistency": "Invalid"
+          }
+        },
+        "ksir_hash": "f26a41bb0184eb0c236b61c7204003c0863a8ee1761d30171fc7c8fe33f4436d",
+        "outputs": [],
+        "source_hash": "a5e072d04bedc571c101c9d7701dbfdf65954d29fb855fbd4310a30279b3698f",
+        "status": "FAILED"
+      }
+    },
+    {
+      "id": "compile/operators",
+      "family": "compile",
+      "description": "Arithmetic, comparison, equality and short-circuit boolean operators",
+      "input": {
+        "encoding": "utf-8",
+        "origin": "inline",
+        "source": "module \"knot.vector.program\";\neffect PURE;\n\nmaterial Counter {\n    property value: u64;\n    state Ready;\n    effect PURE;\n}\n\nsymbol CountView {\n    representation Scalar;\n    source Counter;\n}\n\nmeaning Compute {\n    intent \"compute deterministic result\";\n    scope Counter;\n    priority 1;\n    authority Declared;\n    evidence PURE;\n    condition \"pure state\";\n}\n\nharmony material_symbol Counter -> CountView {\n    mapping \"scalar projection\";\n}\n\nharmony symbol_meaning CountView -> Compute {\n    condition \"declared intent\";\n}\n\nharmony material_meaning Counter -> Compute {\n    condition \"pure state\";\n}\n\nfn main() -> u64 {\n    let a: u64 = 30;\n    let b: u64 = 7;\n    let sum: u64 = a + b * 2;\n    let diff: u64 = sum - 5;\n    let rem: u64 = diff % 4;\n    let eq: bool = rem != 3;\n    let le: bool = rem <= 9 && !eq || b >= a;\n    if le {\n        return diff / b + rem;\n    } else {\n        return 0;\n    }\n}\n",
+        "source_sha256": "9691b4b04bb26d93c53c8d0a78d281601412cb79d1c6bb86698360daea3b31c4"
+      },
+      "expect": {
+        "binary_hash": "873d3eaecf820222cbfa3eb8911aa4fa4e8d7ff82ca24793415bf25c98746236",
+        "binary_hex": "4c424d30000001000000010000000000050000004000000000000000813d367aebe35efb805cf6102d42da61580a03638869962a3a69c3a5e557e8270000000001000000000000005801000000000000a5000000000000005650a548df31d4246e3750c088324c20d8b0b5a6986cc8e68eea2b5118eff2730200000000000000fd01000000000000ed00000000000000ce6ed3dac07c4e9d9bd133df558e5333a6eaa301beeb0e071604f0e71a8d1a740300000000000000ea02000000000000ab0f000000000000afddc3d32c0ed2ab87a8a0a744ee3da8e2993726f18a1c9798c182341bd299fe040000000000000095120000000000001000000000000000c3a4e9aa486dff1011a05e27c76211504607cfc00ceca6587fc6a6015b8998110500000000000000a51200000000000000000000000000002efed131ba11cfaf6cc97855668a51c6b1f4b3e6edb142d6ccbf27f43989988801000000130000006b6e6f742e766563746f722e70726f6772616d020000001c000000636f6d707574652064657465726d696e697374696320726573756c74030000001c0000006465636c617265642066756e6374696f6e20706172616d6574657273040000001f0000006465636c617265642066756e6374696f6e2072657475726e2076616c75657306000000130000006b6e6f742e766563746f722e70726f6772616d010000000900000001000000010000000001000000090000000100000001000000010100000009000000010000000100000005010000000d00000001000000050000000cffffffff0100000009000000010000000100000012010000002100000001000000010000000502000000100000006d6174657269616c2e436f756e7465720100000021000000010000000100000000020000001000000073796d626f6c2e436f756e7456696577010000003a000000010000000100000000020000000f0000006d65616e696e672e436f6d707574650400000012000000617574686f726974793d4465636c61726564010000006f0f000001000000040000000000000002000000040000006d61696e0400000004000000020000000500000008000000000000000000000006000000040000000000000007000000d50200000100000004000000000000000300000027000000010000000400000001000000020000000200000001000400000009000000011e0000000000000003000000270000000100000004000000020000000200000002000000010004000000090000000107000000000000000300000027000000010000000400000003000000020000000200000001000400000009000000010200000000000000030000002e00000001000000040000000400000002000000020000000301030000000400000002000000030000000400000003000000030000002e000000010000000400000005000000020000000200000001010300000004000000010000000300000004000000040000000300000027000000010000000400000006000000020000000200000001000400000009000000010500000000000000030000002e000000010000000400000007000000020000000200000002010300000004000000050000000300000004000000060000000300000027000000010000000400000008000000020000000200000001000400000009000000010400000000000000030000002e00000001000000040000000900000002000000020000000401030000000400000007000000030000000400000008000000030000002e00000001000000040000000a00000002000000020000000301030000000400000009000000030000000400000008000000030000002e00000001000000040000000b0000000200000002000000020103000000040000000700000003000000040000000a000000030000002700000001000000040000000c000000020000000200000001000400000009000000010300000000000000030000002e00000001000000040000000d0000000200000002000000010203000000040000000b00000003000000040000000c000000040000002d00000001000000010000000202000000040000000d00000003000000040000000100000005000000040000000200000007000000c9000000010000000400000001000000030000002700000001000000040000000e000000020000000200000001000400000009000000010000000000000000030000002700000001000000040000000f000000020000000200000001000400000009000000010000000000000000030000002e0000000100000004000000100000000200000002000000020203000000040000000e00000003000000040000000f000000040000002100000001000000010000000102000000040000000300000003000000040000001000000007000000c900000001000000040000000200000003000000270000000100000004000000110000000200000002000000010004000000090000000100000000000000000300000027000000010000000400000012000000020000000200000001000400000009000000010100000000000000030000002e00000001000000040000001300000002000000020000000202030000000400000011000000030000000400000012000000040000002100000001000000010000000102000000040000000300000003000000040000001300000007000000b6000000010000000400000003000000020000000800000014000000010000000300000027000000010000000400000015000000020000000200000001000400000009000000010900000000000000030000002e0000000100000004000000160000000200000002000000020203000000040000001500000003000000040000000b000000040000002d00000001000000010000000202000000040000001600000003000000040000000400000005000000040000000500000007000000c900000001000000040000000400000003000000270000000100000004000000170000000200000002000000010004000000090000000100000000000000000300000027000000010000000400000018000000020000000200000001000400000009000000010000000000000000030000002e00000001000000040000001900000002000000020000000202030000000400000017000000030000000400000018000000040000002100000001000000010000000102000000040000000600000003000000040000001900000007000000c9000000010000000400000005000000030000002700000001000000040000001a000000020000000200000001000400000009000000010000000000000000030000002700000001000000040000001b000000020000000200000001000400000009000000010100000000000000030000002e00000001000000040000001c0000000200000002000000020203000000040000001a00000003000000040000001b000000040000002100000001000000010000000102000000040000000600000003000000040000001c000000070000005100000001000000040000000600000002000000080000001d00000001000000040000002d00000001000000010000000202000000040000001d0000000300000004000000070000000500000004000000080000000700000041000000010000000400000007000000040000002d00000001000000010000000202000000040000001400000003000000040000000a00000005000000040000000b00000007000000c900000001000000040000000800000003000000270000000100000004000000250000000200000002000000010004000000090000000100000000000000000300000027000000010000000400000026000000020000000200000001000400000009000000010000000000000000030000002e000000010000000400000027000000020000000200000002020300000004000000250000000300000004000000260000000400000021000000010000000100000001020000000400000009000000030000000400000027000000070000005100000001000000040000000900000002000000080000002800000001000000040000002d00000001000000010000000202000000040000002800000003000000040000000d00000005000000040000000e00000007000000c900000001000000040000000a000000030000002700000001000000040000001e000000020000000200000001000400000009000000010000000000000000030000002700000001000000040000001f000000020000000200000001000400000009000000010000000000000000030000002e0000000100000004000000200000000200000002000000020203000000040000001e00000003000000040000001f000000040000002100000001000000010000000102000000040000000c00000003000000040000002000000007000000c900000001000000040000000b00000003000000270000000100000004000000210000000200000002000000010004000000090000000100000000000000000300000027000000010000000400000022000000020000000200000001000400000009000000010100000000000000030000002e00000001000000040000002300000002000000020000000202030000000400000021000000030000000400000022000000040000002100000001000000010000000102000000040000000c000000030000000400000023000000070000004500000001000000040000000c00000002000000080000002400000001000000040000002100000001000000010000000102000000040000000900000003000000040000002400000007000000c900000001000000040000000d0000000300000027000000010000000400000029000000020000000200000001000400000009000000010000000000000000030000002700000001000000040000002a000000020000000200000001000400000009000000010100000000000000030000002e00000001000000040000002b0000000200000002000000020203000000040000002900000003000000040000002a000000040000002100000001000000010000000102000000040000000f00000003000000040000002b000000070000007700000001000000040000000e000000030000002e00000001000000040000002c00000002000000020000000202030000000400000002000000030000000400000001000000040000002d00000001000000010000000202000000040000002c000000030000000400000010000000050000000400000011000000070000005100000001000000040000000f00000002000000080000003400000001000000040000002d00000001000000010000000202000000040000003400000003000000040000001300000005000000040000001400000007000000c9000000010000000400000010000000030000002700000001000000040000002d000000020000000200000001000400000009000000010000000000000000030000002700000001000000040000002e000000020000000200000001000400000009000000010000000000000000030000002e00000001000000040000002f0000000200000002000000020203000000040000002d00000003000000040000002e000000040000002100000001000000010000000102000000040000001200000003000000040000002f00000007000000c900000001000000040000001100000003000000270000000100000004000000300000000200000002000000010004000000090000000100000000000000000300000027000000010000000400000031000000020000000200000001000400000009000000010100000000000000030000002e000000010000000400000032000000020000000200000002020300000004000000300000000300000004000000310000000400000021000000010000000100000001020000000400000012000000030000000400000032000000070000004500000001000000040000001200000002000000080000003300000001000000040000002100000001000000010000000102000000040000000f0000000300000004000000330000000700000095000000010000000400000013000000030000002e00000001000000040000003500000002000000020000000401030000000400000007000000030000000400000002000000030000002e0000000100000004000000360000000200000002000000010103000000040000003500000003000000040000000b0000000400000015000000010000000100000003020000000400000036000000070000005800000001000000040000001400000003000000270000000100000004000000370000000200000002000000010004000000090000000100000000000000000400000015000000010000000100000003020000000400000037000000020000002c000000a0860100000000000000010000000000e803000000000000001000000000000000100000000000000400000001000000080000000000000000000000",
+        "diagnostics": [],
+        "execution": {
+          "evidence": {
+            "emitted_count": 0,
+            "fuel_consumed": 33,
+            "memory_peak": 0,
+            "module_hash": "873d3eaecf820222cbfa3eb8911aa4fa4e8d7ff82ca24793415bf25c98746236",
+            "outputs_count": 1,
+            "outputs_digest": "a229ea7b43581b0e23341c36518be5dd8d9e12b223e0e345887d2e5a44eb2b62",
+            "policy_hash": "0f149fe55137947f6cd2ad98cff580153b5ce87be36a6046de388c9abd8da495",
+            "status": "RETURNED",
+            "verifier_version": "lbm-verifier/0.1.0"
+          },
+          "evidence_digest": "54d7008386da722d0299e16863828f374ca900216ac6cab2e463118c7e35bfe0",
+          "fuel_consumed": 33,
+          "memory_peak": 0,
+          "outputs": [
+            {
+              "type": "u64",
+              "value": "8"
+            }
+          ],
+          "refused": false,
+          "status": "RETURNED"
+        },
+        "harmony": {
+          "passed": true,
+          "statuses": {
+            "H1_material_validity": "Valid",
+            "H2_symbol_validity": "Valid",
+            "H3_meaning_validity": "Valid",
+            "H4_material_symbol_consistency": "Valid",
+            "H5_symbol_meaning_consistency": "Valid",
+            "H6_material_meaning_consistency": "Valid",
+            "H7_global_harmony_consistency": "Valid"
+          }
+        },
+        "ksir_hash": "77ac24cb5753c249cc76cea4973bd3081b0d640b5778e0a302e9b0f4501e9171",
+        "outputs": [
+          {
+            "type": "u64",
+            "value": "8"
+          }
+        ],
+        "source_hash": "9691b4b04bb26d93c53c8d0a78d281601412cb79d1c6bb86698360daea3b31c4",
+        "status": "SUCCESS",
+        "verification": {
+          "accepted": true,
+          "capability_valid": true,
+          "checks_performed": [
+            "syntax",
+            "types",
+            "control_flow_ssa",
+            "effects",
+            "capabilities",
+            "resources"
+          ],
+          "control_flow_valid": true,
+          "effect_valid": true,
+          "module_hash": "873d3eaecf820222cbfa3eb8911aa4fa4e8d7ff82ca24793415bf25c98746236",
+          "policy_hash": "0f149fe55137947f6cd2ad98cff580153b5ce87be36a6046de388c9abd8da495",
+          "resource_valid": true,
+          "syntax_valid": true,
+          "type_valid": true
+        }
+      }
+    },
+    {
+      "id": "compile/control-flow",
+      "family": "compile",
+      "description": "Nested if/else join blocks with short-circuit guards and helper call",
+      "input": {
+        "encoding": "utf-8",
+        "origin": "inline",
+        "source": "module \"knot.vector.program\";\neffect PURE;\n\nmaterial Counter {\n    property value: u64;\n    state Ready;\n    effect PURE;\n}\n\nsymbol CountView {\n    representation Scalar;\n    source Counter;\n}\n\nmeaning Compute {\n    intent \"compute deterministic result\";\n    scope Counter;\n    priority 1;\n    authority Declared;\n    evidence PURE;\n    condition \"pure state\";\n}\n\nharmony material_symbol Counter -> CountView {\n    mapping \"scalar projection\";\n}\n\nharmony symbol_meaning CountView -> Compute {\n    condition \"declared intent\";\n}\n\nharmony material_meaning Counter -> Compute {\n    condition \"pure state\";\n}\n\nfn pick(flag: bool, x: u64, y: u64) -> u64 {\n    if flag {\n        return x + 1;\n    } else {\n        return y * 2;\n    }\n}\nfn main() -> u64 {\n    let chosen: bool = true || (1 / 0 == 0);\n    let guarded: bool = false && (1 / 0 == 0);\n    if chosen || guarded {\n        return pick(true, 10, 9);\n    } else {\n        return pick(false, 10, 9);\n    }\n}\n",
+        "source_sha256": "5fddfeafc479896ea9241b7bffc82a4d423e79fbfa8c2cae5633eacf709a40db"
+      },
+      "expect": {
+        "binary_hash": "ab1d3426d39e2b580edea53c585039fc85204773780d5abdf507a8dc79e6855c",
+        "binary_hex": "4c424d30000001000000010000000000050000004000000000000000813d367aebe35efb805cf6102d42da61580a03638869962a3a69c3a5e557e8270000000001000000000000005801000000000000a5000000000000005650a548df31d4246e3750c088324c20d8b0b5a6986cc8e68eea2b5118eff2730200000000000000fd01000000000000ed00000000000000ce6ed3dac07c4e9d9bd133df558e5333a6eaa301beeb0e071604f0e71a8d1a740300000000000000ea02000000000000110d0000000000005556df6d9957fe913bf36d6cdf56cc30a92f9feb4541a8b0f7654b07bfe764680400000000000000fb0f0000000000001000000000000000c3a4e9aa486dff1011a05e27c76211504607cfc00ceca6587fc6a6015b89981105000000000000000b1000000000000000000000000000002efed131ba11cfaf6cc97855668a51c6b1f4b3e6edb142d6ccbf27f43989988801000000130000006b6e6f742e766563746f722e70726f6772616d020000001c000000636f6d707574652064657465726d696e697374696320726573756c74030000001c0000006465636c617265642066756e6374696f6e20706172616d6574657273040000001f0000006465636c617265642066756e6374696f6e2072657475726e2076616c75657306000000130000006b6e6f742e766563746f722e70726f6772616d010000000900000001000000010000000001000000090000000100000001000000010100000009000000010000000100000005010000000d00000001000000050000000cffffffff0100000009000000010000000100000012010000002100000001000000010000000502000000100000006d6174657269616c2e436f756e7465720100000021000000010000000100000000020000001000000073796d626f6c2e436f756e7456696577010000003a000000010000000100000000020000000f0000006d65616e696e672e436f6d707574650400000012000000617574686f726974793d4465636c6172656401000000c40a000001000000040000000000000002000000040000006d61696e0400000004000000020000000500000008000000000000000000000006000000040000000000000007000000d500000001000000040000000000000003000000270000000100000004000000020000000200000002000000010004000000090000000100000000000000000300000027000000010000000400000003000000020000000200000001000400000009000000010100000000000000030000002e00000001000000040000000100000002000000020000000202030000000400000002000000030000000400000003000000040000002d00000001000000010000000202000000040000000100000003000000040000000100000005000000040000000200000007000000c900000001000000040000000100000003000000270000000100000004000000040000000200000002000000010004000000090000000100000000000000000300000027000000010000000400000005000000020000000200000001000400000009000000010100000000000000030000002e000000010000000400000006000000020000000200000002020300000004000000040000000300000004000000050000000400000021000000010000000100000001020000000400000003000000030000000400000006000000070000002e01000001000000040000000200000003000000270000000100000004000000070000000200000002000000010004000000090000000101000000000000000300000027000000010000000400000008000000020000000200000001000400000009000000010000000000000000030000002e00000001000000040000000900000002000000020000000401030000000400000007000000030000000400000008000000030000002700000001000000040000000a000000020000000200000001000400000009000000010000000000000000030000002e00000001000000040000000b0000000200000002000000010203000000040000000900000003000000040000000a000000040000002100000001000000010000000102000000040000000300000003000000040000000b00000007000000e500000001000000040000000300000002000000080000000c00000001000000030000002700000001000000040000000e000000020000000200000001000400000009000000010000000000000000030000002700000001000000040000000f000000020000000200000001000400000009000000010000000000000000030000002e00000001000000040000000d0000000200000002000000020203000000040000000e00000003000000040000000f000000040000002d00000001000000010000000202000000040000000d000000030000000400000004000000050000000400000005000000070000002e01000001000000040000000400000003000000270000000100000004000000100000000200000002000000010004000000090000000101000000000000000300000027000000010000000400000011000000020000000200000001000400000009000000010000000000000000030000002e000000010000000400000012000000020000000200000004010300000004000000100000000300000004000000110000000300000027000000010000000400000013000000020000000200000001000400000009000000010000000000000000030000002e00000001000000040000001400000002000000020000000102030000000400000012000000030000000400000013000000040000002100000001000000010000000102000000040000000600000003000000040000001400000007000000c900000001000000040000000500000003000000270000000100000004000000150000000200000002000000010004000000090000000100000000000000000300000027000000010000000400000016000000020000000200000001000400000009000000010000000000000000030000002e000000010000000400000017000000020000000200000002020300000004000000150000000300000004000000160000000400000021000000010000000100000001020000000400000006000000030000000400000017000000070000005100000001000000040000000600000002000000080000001800000001000000040000002d00000001000000010000000202000000040000000c00000003000000040000000700000005000000040000000800000007000000c90000000100000004000000070000000300000027000000010000000400000019000000020000000200000001000400000009000000010000000000000000030000002700000001000000040000001a000000020000000200000001000400000009000000010100000000000000030000002e00000001000000040000001b0000000200000002000000020203000000040000001900000003000000040000001a000000040000002100000001000000010000000102000000040000000900000003000000040000001b00000007000000350000000100000004000000080000000400000021000000010000000100000001020000000400000009000000030000000400000018000000070000005100000001000000040000000900000002000000080000001c00000001000000040000002d00000001000000010000000202000000040000001c00000003000000040000000a00000005000000040000000b000000070000006e01000001000000040000000a000000030000002700000001000000040000001e000000020000000200000001000400000009000000010000000000000000030000002700000001000000040000001f000000020000000200000001000400000009000000010100000000000000030000002e00000001000000040000001d0000000200000002000000020203000000040000001e00000003000000040000001f0000000300000027000000010000000400000020000000020000000200000001000400000009000000010a000000000000000300000027000000010000000400000021000000020000000200000001000400000009000000010900000000000000030000004b0000000100000004000000220000000200000002000000060303000000040000001d00000003000000040000002000000003000000040000002100000004000000090000000101000000000000000400000015000000010000000100000003020000000400000022000000070000006e01000001000000040000000b00000003000000270000000100000004000000240000000200000002000000010004000000090000000100000000000000000300000027000000010000000400000025000000020000000200000001000400000009000000010000000000000000030000002e000000010000000400000023000000020000000200000002020300000004000000240000000300000004000000250000000300000027000000010000000400000026000000020000000200000001000400000009000000010a000000000000000300000027000000010000000400000027000000020000000200000001000400000009000000010900000000000000030000004b0000000100000004000000280000000200000002000000060303000000040000002300000003000000040000002600000003000000040000002700000004000000090000000101000000000000000400000015000000010000000100000003020000000400000028000000010000000902000001000000040000000100000002000000040000007069636b030000000400000001000000030000000400000002000000030000000400000002000000040000000400000002000000050000000800000000000000000000000600000004000000000000000700000071000000010000000400000000000000020000000800000001000000010000000200000008000000020000000200000002000000080000000300000002000000040000002d000000010000000100000002020000000400000001000000030000000400000001000000050000000400000002000000070000008e0000000100000004000000010000000300000027000000010000000400000004000000020000000200000001000400000009000000010100000000000000030000002e000000010000000400000005000000020000000200000001010300000004000000020000000300000004000000040000000400000015000000010000000100000003020000000400000005000000070000008e0000000100000004000000020000000300000027000000010000000400000006000000020000000200000001000400000009000000010200000000000000030000002e000000010000000400000007000000020000000200000003010300000004000000030000000300000004000000060000000400000015000000010000000100000003020000000400000007000000020000002c000000a0860100000000000000010000000000e803000000000000001000000000000000100000000000000400000001000000080000000000000000000000",
+        "diagnostics": [],
+        "execution": {
+          "evidence": {
+            "emitted_count": 0,
+            "fuel_consumed": 23,
+            "memory_peak": 0,
+            "module_hash": "ab1d3426d39e2b580edea53c585039fc85204773780d5abdf507a8dc79e6855c",
+            "outputs_count": 1,
+            "outputs_digest": "61b5f12aaa0747e1cdfcaa67acd06d2a4c75c5e25c0579f2771e48da38a1741c",
+            "policy_hash": "0f149fe55137947f6cd2ad98cff580153b5ce87be36a6046de388c9abd8da495",
+            "status": "RETURNED",
+            "verifier_version": "lbm-verifier/0.1.0"
+          },
+          "evidence_digest": "292a0ac7dc1e9bd9e8722577a513195b1ffbdaf3234d3fb9289cc47b8b7d3257",
+          "fuel_consumed": 23,
+          "memory_peak": 0,
+          "outputs": [
+            {
+              "type": "u64",
+              "value": "11"
+            }
+          ],
+          "refused": false,
+          "status": "RETURNED"
+        },
+        "harmony": {
+          "passed": true,
+          "statuses": {
+            "H1_material_validity": "Valid",
+            "H2_symbol_validity": "Valid",
+            "H3_meaning_validity": "Valid",
+            "H4_material_symbol_consistency": "Valid",
+            "H5_symbol_meaning_consistency": "Valid",
+            "H6_material_meaning_consistency": "Valid",
+            "H7_global_harmony_consistency": "Valid"
+          }
+        },
+        "ksir_hash": "d77032f082f725860394e8c95aa2468d899625fe20fb2331b551da286f7ed1c8",
+        "outputs": [
+          {
+            "type": "u64",
+            "value": "11"
+          }
+        ],
+        "source_hash": "5fddfeafc479896ea9241b7bffc82a4d423e79fbfa8c2cae5633eacf709a40db",
+        "status": "SUCCESS",
+        "verification": {
+          "accepted": true,
+          "capability_valid": true,
+          "checks_performed": [
+            "syntax",
+            "types",
+            "control_flow_ssa",
+            "effects",
+            "capabilities",
+            "resources"
+          ],
+          "control_flow_valid": true,
+          "effect_valid": true,
+          "module_hash": "ab1d3426d39e2b580edea53c585039fc85204773780d5abdf507a8dc79e6855c",
+          "policy_hash": "0f149fe55137947f6cd2ad98cff580153b5ce87be36a6046de388c9abd8da495",
+          "resource_valid": true,
+          "syntax_valid": true,
+          "type_valid": true
+        }
+      }
+    },
+    {
+      "id": "compile/multi-function",
+      "family": "compile",
+      "description": "Multiple functions with main declared before helpers (deterministic entry mapping)",
+      "input": {
+        "encoding": "utf-8",
+        "origin": "inline",
+        "source": "module \"knot.vector.program\";\neffect PURE;\n\nmaterial Counter {\n    property value: u64;\n    state Ready;\n    effect PURE;\n}\n\nsymbol CountView {\n    representation Scalar;\n    source Counter;\n}\n\nmeaning Compute {\n    intent \"compute deterministic result\";\n    scope Counter;\n    priority 1;\n    authority Declared;\n    evidence PURE;\n    condition \"pure state\";\n}\n\nharmony material_symbol Counter -> CountView {\n    mapping \"scalar projection\";\n}\n\nharmony symbol_meaning CountView -> Compute {\n    condition \"declared intent\";\n}\n\nharmony material_meaning Counter -> Compute {\n    condition \"pure state\";\n}\n\nfn main() -> u64 {\n    return double(add(3, 4)) + 1;\n}\nfn add(x: u64, y: u64) -> u64 {\n    return x + y;\n}\nfn double(x: u64) -> u64 {\n    return x * 2;\n}\n",
+        "source_sha256": "43b7c68246c81d889ecdbacb32f6360d98432c3bcdeaa8d9d647ba55f098fe8b"
+      },
+      "expect": {
+        "binary_hash": "a244598b8c067c132c6cdf82b045c3fd777122abd1432a82426bf6f344e7b35a",
+        "binary_hex": "4c424d30000001000000010000000000050000004000000000000000813d367aebe35efb805cf6102d42da61580a03638869962a3a69c3a5e557e8270000000001000000000000005801000000000000a5000000000000005650a548df31d4246e3750c088324c20d8b0b5a6986cc8e68eea2b5118eff2730200000000000000fd01000000000000ed00000000000000ce6ed3dac07c4e9d9bd133df558e5333a6eaa301beeb0e071604f0e71a8d1a740300000000000000ea02000000000000d4030000000000003c53618bfb76abe4da73401d3f473897a0795114c8f972b4b8b64d7ff69ddb330400000000000000be060000000000001000000000000000c3a4e9aa486dff1011a05e27c76211504607cfc00ceca6587fc6a6015b8998110500000000000000ce0600000000000000000000000000002efed131ba11cfaf6cc97855668a51c6b1f4b3e6edb142d6ccbf27f43989988801000000130000006b6e6f742e766563746f722e70726f6772616d020000001c000000636f6d707574652064657465726d696e697374696320726573756c74030000001c0000006465636c617265642066756e6374696f6e20706172616d6574657273040000001f0000006465636c617265642066756e6374696f6e2072657475726e2076616c75657306000000130000006b6e6f742e766563746f722e70726f6772616d010000000900000001000000010000000001000000090000000100000001000000010100000009000000010000000100000005010000000d00000001000000050000000cffffffff0100000009000000010000000100000012010000002100000001000000010000000502000000100000006d6174657269616c2e436f756e7465720100000021000000010000000100000000020000001000000073796d626f6c2e436f756e7456696577010000003a000000010000000100000000020000000f0000006d65616e696e672e436f6d707574650400000012000000617574686f726974793d4465636c6172656401000000b601000001000000040000000000000002000000040000006d61696e04000000040000000200000005000000080000000000000000000000060000000400000000000000070000006e01000001000000040000000000000003000000270000000100000004000000010000000200000002000000010004000000090000000103000000000000000300000027000000010000000400000002000000020000000200000001000400000009000000010400000000000000030000003f00000001000000040000000300000002000000020000000603030000000400000001000000030000000400000002000000040000000900000001010000000000000003000000330000000100000004000000040000000200000002000000060303000000040000000300000004000000090000000102000000000000000300000027000000010000000400000005000000020000000200000001000400000009000000010100000000000000030000002e00000001000000040000000600000002000000020000000101030000000400000004000000030000000400000005000000040000001500000001000000010000000302000000040000000600000001000000de000000010000000400000001000000020000000300000061646403000000040000000200000003000000040000000200000004000000040000000200000005000000080000000000000000000000060000000400000000000000070000007f0000000100000004000000000000000200000008000000010000000200000002000000080000000200000002000000030000002e00000001000000040000000300000002000000020000000101030000000400000001000000030000000400000002000000040000001500000001000000010000000302000000040000000300000001000000f40000000100000004000000020000000200000006000000646f75626c6503000000040000000200000004000000040000000200000005000000080000000000000000000000060000000400000000000000070000009e000000010000000400000000000000020000000800000001000000020000000300000027000000010000000400000002000000020000000200000001000400000009000000010200000000000000030000002e000000010000000400000003000000020000000200000003010300000004000000010000000300000004000000020000000400000015000000010000000100000003020000000400000003000000020000002c000000a0860100000000000000010000000000e803000000000000001000000000000000100000000000000400000001000000080000000000000000000000",
+        "diagnostics": [],
+        "execution": {
+          "evidence": {
+            "emitted_count": 0,
+            "fuel_consumed": 10,
+            "memory_peak": 0,
+            "module_hash": "a244598b8c067c132c6cdf82b045c3fd777122abd1432a82426bf6f344e7b35a",
+            "outputs_count": 1,
+            "outputs_digest": "e0df718bb6c30fdd9aac5e9b454dec1bcb8d43b9481c82d33d2b8aa7a12f1f05",
+            "policy_hash": "0f149fe55137947f6cd2ad98cff580153b5ce87be36a6046de388c9abd8da495",
+            "status": "RETURNED",
+            "verifier_version": "lbm-verifier/0.1.0"
+          },
+          "evidence_digest": "333b2d8f54e5ce4aacfd1cbb78527c11ae3d86f38010a6db135169de1c773a3d",
+          "fuel_consumed": 10,
+          "memory_peak": 0,
+          "outputs": [
+            {
+              "type": "u64",
+              "value": "15"
+            }
+          ],
+          "refused": false,
+          "status": "RETURNED"
+        },
+        "harmony": {
+          "passed": true,
+          "statuses": {
+            "H1_material_validity": "Valid",
+            "H2_symbol_validity": "Valid",
+            "H3_meaning_validity": "Valid",
+            "H4_material_symbol_consistency": "Valid",
+            "H5_symbol_meaning_consistency": "Valid",
+            "H6_material_meaning_consistency": "Valid",
+            "H7_global_harmony_consistency": "Valid"
+          }
+        },
+        "ksir_hash": "023b2f12ad393830422d048f645a1e1846744b1079086ea1aaa33f319c2fd891",
+        "outputs": [
+          {
+            "type": "u64",
+            "value": "15"
+          }
+        ],
+        "source_hash": "43b7c68246c81d889ecdbacb32f6360d98432c3bcdeaa8d9d647ba55f098fe8b",
+        "status": "SUCCESS",
+        "verification": {
+          "accepted": true,
+          "capability_valid": true,
+          "checks_performed": [
+            "syntax",
+            "types",
+            "control_flow_ssa",
+            "effects",
+            "capabilities",
+            "resources"
+          ],
+          "control_flow_valid": true,
+          "effect_valid": true,
+          "module_hash": "a244598b8c067c132c6cdf82b045c3fd777122abd1432a82426bf6f344e7b35a",
+          "policy_hash": "0f149fe55137947f6cd2ad98cff580153b5ce87be36a6046de388c9abd8da495",
+          "resource_valid": true,
+          "syntax_valid": true,
+          "type_valid": true
+        }
+      }
+    },
+    {
+      "id": "compile/hash-builtin",
+      "family": "compile",
+      "description": "Built-in hash(bytes) returning hash256",
+      "input": {
+        "encoding": "utf-8",
+        "origin": "inline",
+        "source": "module \"knot.vector.program\";\neffect PURE;\n\nmaterial Counter {\n    property value: u64;\n    state Ready;\n    effect PURE;\n}\n\nsymbol CountView {\n    representation Scalar;\n    source Counter;\n}\n\nmeaning Compute {\n    intent \"compute deterministic result\";\n    scope Counter;\n    priority 1;\n    authority Declared;\n    evidence PURE;\n    condition \"pure state\";\n}\n\nharmony material_symbol Counter -> CountView {\n    mapping \"scalar projection\";\n}\n\nharmony symbol_meaning CountView -> Compute {\n    condition \"declared intent\";\n}\n\nharmony material_meaning Counter -> Compute {\n    condition \"pure state\";\n}\n\nfn main() -> hash256 {\n    return hash(b\"knot golden vector\");\n}\n",
+        "source_sha256": "8514b0fa783a90bb72f92f04a31f548b4de2ef3235cfd9462759c01259ba382f"
+      },
+      "expect": {
+        "binary_hash": "5a2c5d3f6bcbc17db975675363a151f42216f4dd56060c577a9422016c816948",
+        "binary_hex": "4c424d30000001000000010000000000050000004000000000000000813d367aebe35efb805cf6102d42da61580a03638869962a3a69c3a5e557e8270000000001000000000000005801000000000000a5000000000000005650a548df31d4246e3750c088324c20d8b0b5a6986cc8e68eea2b5118eff2730200000000000000fd01000000000000ed00000000000000ce6ed3dac07c4e9d9bd133df558e5333a6eaa301beeb0e071604f0e71a8d1a740300000000000000ea020000000000001001000000000000a5d3b7907c7616e575c337879ed0e9709cef17c82044cb1011a10c83e0167c1a0400000000000000fa030000000000001000000000000000c3a4e9aa486dff1011a05e27c76211504607cfc00ceca6587fc6a6015b89981105000000000000000a0400000000000000000000000000002efed131ba11cfaf6cc97855668a51c6b1f4b3e6edb142d6ccbf27f43989988801000000130000006b6e6f742e766563746f722e70726f6772616d020000001c000000636f6d707574652064657465726d696e697374696320726573756c74030000001c0000006465636c617265642066756e6374696f6e20706172616d6574657273040000001f0000006465636c617265642066756e6374696f6e2072657475726e2076616c75657306000000130000006b6e6f742e766563746f722e70726f6772616d010000000900000001000000010000000001000000090000000100000001000000010100000009000000010000000100000005010000000d00000001000000050000000cffffffff0100000009000000010000000100000012010000002100000001000000010000000502000000100000006d6174657269616c2e436f756e7465720100000021000000010000000100000000020000001000000073796d626f6c2e436f756e7456696577010000003a000000010000000100000000020000000f0000006d65616e696e672e436f6d707574650400000012000000617574686f726974793d4465636c6172656401000000d400000001000000040000000000000002000000040000006d61696e04000000040000000400000005000000080000000000000000000000060000000400000000000000070000008c0000000100000004000000000000000300000031000000010000000400000001000000020000000200000002000400000013000000026b6e6f7420676f6c64656e20766563746f720300000022000000010000000400000002000000020000000200000001060300000004000000010000000400000015000000010000000100000003020000000400000002000000020000002c000000a0860100000000000000010000000000e803000000000000001000000000000000100000000000000400000001000000080000000000000000000000",
+        "diagnostics": [],
+        "execution": {
+          "evidence": {
+            "emitted_count": 0,
+            "fuel_consumed": 42,
+            "memory_peak": 50,
+            "module_hash": "5a2c5d3f6bcbc17db975675363a151f42216f4dd56060c577a9422016c816948",
+            "outputs_count": 1,
+            "outputs_digest": "81ac924e9835cd61bef8ba007dcc17a32c13ff0438fae12160cdbe0b206c305c",
+            "policy_hash": "0f149fe55137947f6cd2ad98cff580153b5ce87be36a6046de388c9abd8da495",
+            "status": "RETURNED",
+            "verifier_version": "lbm-verifier/0.1.0"
+          },
+          "evidence_digest": "f64a173c465efa2b11264e6f7a6800d685f1db0f75664ac164b4f1f12aceb8fa",
+          "fuel_consumed": 42,
+          "memory_peak": 50,
+          "outputs": [
+            {
+              "type": "hash256",
+              "value": "ac09918a2b8c42473c67761553bba0b0b846e5a6122adf03918b0df64a3cf9c1"
+            }
+          ],
+          "refused": false,
+          "status": "RETURNED"
+        },
+        "harmony": {
+          "passed": true,
+          "statuses": {
+            "H1_material_validity": "Valid",
+            "H2_symbol_validity": "Valid",
+            "H3_meaning_validity": "Valid",
+            "H4_material_symbol_consistency": "Valid",
+            "H5_symbol_meaning_consistency": "Valid",
+            "H6_material_meaning_consistency": "Valid",
+            "H7_global_harmony_consistency": "Valid"
+          }
+        },
+        "ksir_hash": "21321d80719b36a69dc5cb4b8d19f7cba7251d2ed748bddd5d3e9a375f497baf",
+        "outputs": [
+          {
+            "type": "hash256",
+            "value": "ac09918a2b8c42473c67761553bba0b0b846e5a6122adf03918b0df64a3cf9c1"
+          }
+        ],
+        "source_hash": "8514b0fa783a90bb72f92f04a31f548b4de2ef3235cfd9462759c01259ba382f",
+        "status": "SUCCESS",
+        "verification": {
+          "accepted": true,
+          "capability_valid": true,
+          "checks_performed": [
+            "syntax",
+            "types",
+            "control_flow_ssa",
+            "effects",
+            "capabilities",
+            "resources"
+          ],
+          "control_flow_valid": true,
+          "effect_valid": true,
+          "module_hash": "5a2c5d3f6bcbc17db975675363a151f42216f4dd56060c577a9422016c816948",
+          "policy_hash": "0f149fe55137947f6cd2ad98cff580153b5ce87be36a6046de388c9abd8da495",
+          "resource_valid": true,
+          "syntax_valid": true,
+          "type_valid": true
+        }
+      }
+    },
+    {
+      "id": "compile/cap-authorization",
+      "family": "compile",
+      "description": "Declared FILE_READ capability and budget accepted under an explicit host grant",
+      "input": {
+        "encoding": "utf-8",
+        "origin": "inline",
+        "source": "module \"knot.vector.capability\";\neffect PURE;\neffect FS_READ;\ncapability \"reader\" FILE_READ \"example.txt\" quota 1 revocation_id \"rev-vector\";\nbudget fuel 50000 memory 32768 timeout 100 input 1024 output 1024 capcalls 2;\n\nmaterial Counter {\n    property value: u64;\n    state Ready;\n    effect PURE;\n}\nsymbol CountView {\n    representation Scalar;\n    source Counter;\n}\nmeaning Compute {\n    intent \"read deterministic bytes\";\n    scope Counter;\n    priority 1;\n    authority Declared;\n    evidence PURE;\n    condition \"pure state\";\n}\nharmony material_symbol Counter -> CountView {\n    mapping \"scalar projection\";\n}\nharmony symbol_meaning CountView -> Compute {\n    condition \"declared intent\";\n}\nharmony material_meaning Counter -> Compute {\n    condition \"pure state\";\n}\nfn main() -> bytes {\n    return cap(0, b\"example.txt\");\n}\n",
+        "source_sha256": "d5cc0a3411989fdbe19818878d82e8258c5516b295c57e00959c8240ff771f96"
+      },
+      "policy": {
+        "allowed_capabilities": [
+          {
+            "capability_id": "*",
+            "delegation_policy": 1,
+            "expiry": 0,
+            "operation": "FILE_READ",
+            "quota": 1,
+            "resource_id": "*",
+            "revocation_id": "rev-vector",
+            "scope": "*"
+          }
+        ],
+        "allowed_effects": [
+          "PURE",
+          "FS_READ"
+        ],
+        "max_fuel": 1000000,
+        "max_memory": 1048576
+      },
+      "expect": {
+        "binary_hash": "1afb6c086a0b21a3e97ec0fbd951ed4260707300061b38d8f7ccaa6690e71dfe",
+        "binary_hex": "4c424d30000001000000010000000000050000004000000000000000813d367aebe35efb805cf6102d42da61580a03638869962a3a69c3a5e557e8270000000001000000000000005801000000000000cf00000000000000c560d301bd43a37d599de54a61c8a17a6bc0179d7834e0d173e0e615994fdf2402000000000000002702000000000000ed00000000000000ce6ed3dac07c4e9d9bd133df558e5333a6eaa301beeb0e071604f0e71a8d1a74030000000000000014030000000000001601000000000000604eb7adcceacb9247f02a6c5ab0d79bd52c063b499d262992c81dac0504256204000000000000002a04000000000000100000000000000072b60701438e50fcf92db443ab843efb9ef28ce0e17c8861591d4dd4b88b09c005000000000000003a04000000000000930000000000000085b2063aa79d15fe6e5d61d0107d1ab62ec0d3109ac810bdfeaa664aec9b378d01000000160000006b6e6f742e766563746f722e6361706162696c6974790200000018000000726561642064657465726d696e6973746963206279746573030000001c0000006465636c617265642066756e6374696f6e20706172616d6574657273040000001f0000006465636c617265642066756e6374696f6e2072657475726e2076616c7565730500000020000000bdb64b19a1c43b42c3362585a942366197b57411918f221c1763d6c37e269bae06000000160000006b6e6f742e766563746f722e6361706162696c697479010000000900000001000000010000000001000000090000000100000001000000010100000009000000010000000100000005010000000d00000001000000050000000cffffffff0100000009000000010000000100000012010000002100000001000000010000000502000000100000006d6174657269616c2e436f756e7465720100000021000000010000000100000000020000001000000073796d626f6c2e436f756e7456696577010000003a000000010000000100000000020000000f0000006d65616e696e672e436f6d707574650400000012000000617574686f726974793d4465636c6172656401000000da00000001000000040000000000000002000000040000006d61696e040000000400000003000000050000000800000001000000000000000600000004000000000000000700000092000000010000000400000000000000030000002a00000001000000040000000100000002000000020000000200040000000c000000026578616d706c652e747874030000002f00000001000000040000000200000002000000020000000107030000000400000001000000040000000500000003000000000400000015000000010000000100000003020000000400000002000000020000002c00000050c300000000000000800000000000006400000000000000000400000000000000040000000000000200000001000000080000000100000000000000010000008b0000000100000006000000726561646572020000000b0000006578616d706c652e747874030000000900000046494c455f5245414404000000160000006b6e6f742e766563746f722e6361706162696c6974790500000008000000010000000000000006000000080000000000000000000000070000000100000000080000000a0000007265762d766563746f72",
+        "diagnostics": [],
+        "execution": {
+          "evidence_digest": null,
+          "fuel_consumed": 0,
+          "memory_peak": 0,
+          "outputs": [],
+          "refused": true,
+          "status": "CAPABILITY_DENIED"
+        },
+        "harmony": {
+          "passed": true,
+          "statuses": {
+            "H1_material_validity": "Valid",
+            "H2_symbol_validity": "Valid",
+            "H3_meaning_validity": "Valid",
+            "H4_material_symbol_consistency": "Valid",
+            "H5_symbol_meaning_consistency": "Valid",
+            "H6_material_meaning_consistency": "Valid",
+            "H7_global_harmony_consistency": "Valid"
+          }
+        },
+        "ksir_hash": "d5e45286e484e22d90f0e67b2c69ad271019c680a404407c39d28a8fb2434c13",
+        "outputs": [],
+        "source_hash": "d5cc0a3411989fdbe19818878d82e8258c5516b295c57e00959c8240ff771f96",
+        "status": "SUCCESS",
+        "verification": {
+          "accepted": true,
+          "capability_valid": true,
+          "checks_performed": [
+            "syntax",
+            "types",
+            "control_flow_ssa",
+            "effects",
+            "capabilities",
+            "resources"
+          ],
+          "control_flow_valid": true,
+          "effect_valid": true,
+          "module_hash": "1afb6c086a0b21a3e97ec0fbd951ed4260707300061b38d8f7ccaa6690e71dfe",
+          "policy_hash": "6523d6a28f8c378e615f0fea8bab99dd15ac74f80978847fd6037b3c2567dcb0",
+          "resource_valid": true,
+          "syntax_valid": true,
+          "type_valid": true
+        }
+      }
+    },
+    {
+      "id": "compile/structured-type-metadata",
+      "family": "compile",
+      "description": "Structured type declarations and provenance retained as metadata while only executable types lower",
+      "input": {
+        "encoding": "utf-8",
+        "origin": "inline",
+        "source": "module \"knot.vector.metadata\";\neffect PURE;\nbudget fuel 50000 memory 32768 timeout 100 input 1024 output 1024 capcalls 1;\n\ntype Point {\n    x: u64;\n    y: [u8; 2];\n}\ntype Status = Ok | Err(u64);\n\nmaterial Counter {\n    property value: u64;\n    state Ready;\n    effect PURE;\n    type (u64, hash256);\n}\nsymbol CountView {\n    representation Scalar;\n    source Counter;\n    property view: u64;\n}\nmeaning Compute {\n    intent \"compute deterministic result\";\n    scope Counter;\n    priority 1;\n    authority Declared;\n    evidence PURE;\n    condition \"state = Ready\";\n}\nharmony material_symbol Counter -> CountView {\n    mapping \"scalar projection\";\n}\nharmony symbol_meaning CountView -> Compute {\n    condition \"declared intent\";\n}\nharmony material_meaning Counter -> Compute {\n    condition \"state = Ready\";\n}\nfn main() -> u64 {\n    let a: u64 = 5;\n    let b: u64 = 6;\n    return a * b;\n}\n",
+        "source_sha256": "d2e06ed7e8b0fd5cd01c8444e7b0fa0b6fb1768036118b9267a7a1a72dd8836c"
+      },
+      "expect": {
+        "binary_hash": "28cf652be5a71b65f263dacfaa386db0b284d315acf38d660a9bb3e2d893bc84",
+        "binary_hex": "4c424d30000001000000010000000000050000004000000000000000813d367aebe35efb805cf6102d42da61580a03638869962a3a69c3a5e557e8270000000001000000000000005801000000000000a700000000000000770cda13d06af1091800f5db4dfb95851b8c584a5ef817c546b227fbb3c21f920200000000000000ff01000000000000ed000000000000000f834109a8b9123c42b075f76e81492003dc71bbb3404e4b09aef1073302a6c50300000000000000ec020000000000004101000000000000d9618e9aa26a97fd9fd875f7979f6eed683442fb7fb03678178fb81b7daf473704000000000000002d040000000000001000000000000000c3a4e9aa486dff1011a05e27c76211504607cfc00ceca6587fc6a6015b89981105000000000000003d0400000000000000000000000000002efed131ba11cfaf6cc97855668a51c6b1f4b3e6edb142d6ccbf27f43989988801000000140000006b6e6f742e766563746f722e6d65746164617461020000001c000000636f6d707574652064657465726d696e697374696320726573756c74030000001c0000006465636c617265642066756e6374696f6e20706172616d6574657273040000001f0000006465636c617265642066756e6374696f6e2072657475726e2076616c75657306000000140000006b6e6f742e766563746f722e6d65746164617461010000000900000001000000010000000001000000090000000100000001000000010100000009000000010000000100000005010000000d00000001000000050000000cffffffff0100000009000000010000000100000012010000002100000001000000010000000502000000100000006d6174657269616c2e436f756e7465720100000021000000010000000100000005020000001000000073796d626f6c2e436f756e7456696577010000003a000000010000000100000000020000000f0000006d65616e696e672e436f6d707574650400000012000000617574686f726974793d4465636c61726564010000000501000001000000040000000000000002000000040000006d61696e0400000004000000020000000500000008000000000000000000000006000000040000000000000007000000bd00000001000000040000000000000003000000270000000100000004000000010000000200000002000000010004000000090000000105000000000000000300000027000000010000000400000002000000020000000200000001000400000009000000010600000000000000030000002e000000010000000400000003000000020000000200000003010300000004000000010000000300000004000000020000000400000015000000010000000100000003020000000400000003000000020000002c00000050c300000000000000800000000000006400000000000000000400000000000000040000000000000100000001000000080000000000000000000000",
+        "diagnostics": [],
+        "execution": {
+          "evidence": {
+            "emitted_count": 0,
+            "fuel_consumed": 4,
+            "memory_peak": 0,
+            "module_hash": "28cf652be5a71b65f263dacfaa386db0b284d315acf38d660a9bb3e2d893bc84",
+            "outputs_count": 1,
+            "outputs_digest": "ae562780772adfc9b778eed57beabeb00d3e8b2819a249e107bf7e4afa1b0477",
+            "policy_hash": "0f149fe55137947f6cd2ad98cff580153b5ce87be36a6046de388c9abd8da495",
+            "status": "RETURNED",
+            "verifier_version": "lbm-verifier/0.1.0"
+          },
+          "evidence_digest": "8ed03bfc976a1c025a5a7e1a75c976513afba0745129b5c24783d6e534718c55",
+          "fuel_consumed": 4,
+          "memory_peak": 0,
+          "outputs": [
+            {
+              "type": "u64",
+              "value": "30"
+            }
+          ],
+          "refused": false,
+          "status": "RETURNED"
+        },
+        "harmony": {
+          "passed": true,
+          "statuses": {
+            "H1_material_validity": "Valid",
+            "H2_symbol_validity": "Valid",
+            "H3_meaning_validity": "Valid",
+            "H4_material_symbol_consistency": "Valid",
+            "H5_symbol_meaning_consistency": "Valid",
+            "H6_material_meaning_consistency": "Valid",
+            "H7_global_harmony_consistency": "Valid"
+          }
+        },
+        "ksir_hash": "92aaefe8a161eb70a19565be77c74c6c0667e9d6e49c558d6056334bf270ef94",
+        "outputs": [
+          {
+            "type": "u64",
+            "value": "30"
+          }
+        ],
+        "source_hash": "d2e06ed7e8b0fd5cd01c8444e7b0fa0b6fb1768036118b9267a7a1a72dd8836c",
+        "status": "SUCCESS",
+        "verification": {
+          "accepted": true,
+          "capability_valid": true,
+          "checks_performed": [
+            "syntax",
+            "types",
+            "control_flow_ssa",
+            "effects",
+            "capabilities",
+            "resources"
+          ],
+          "control_flow_valid": true,
+          "effect_valid": true,
+          "module_hash": "28cf652be5a71b65f263dacfaa386db0b284d315acf38d660a9bb3e2d893bc84",
+          "policy_hash": "0f149fe55137947f6cd2ad98cff580153b5ce87be36a6046de388c9abd8da495",
+          "resource_valid": true,
+          "syntax_valid": true,
+          "type_valid": true
+        }
+      }
+    },
+    {
+      "id": "compile/division-trap",
+      "family": "compile",
+      "description": "Valid module that traps at runtime on division by zero",
+      "input": {
+        "encoding": "utf-8",
+        "origin": "inline",
+        "source": "module \"knot.vector.program\";\neffect PURE;\n\nmaterial Counter {\n    property value: u64;\n    state Ready;\n    effect PURE;\n}\n\nsymbol CountView {\n    representation Scalar;\n    source Counter;\n}\n\nmeaning Compute {\n    intent \"compute deterministic result\";\n    scope Counter;\n    priority 1;\n    authority Declared;\n    evidence PURE;\n    condition \"pure state\";\n}\n\nharmony material_symbol Counter -> CountView {\n    mapping \"scalar projection\";\n}\n\nharmony symbol_meaning CountView -> Compute {\n    condition \"declared intent\";\n}\n\nharmony material_meaning Counter -> Compute {\n    condition \"pure state\";\n}\n\nfn main() -> u64 {\n    let divisor: u64 = 0;\n    return 100 / divisor;\n}\n",
+        "source_sha256": "25810de5c1cf24e7a079be518c0996e29005575fc3918fef1b98bd36af2b4ed8"
+      },
+      "expect": {
+        "binary_hash": "ab8e7b3a11b53a0fa6ffa088f3cc15bf88d94ecd196276cec143d037787c783c",
+        "binary_hex": "4c424d30000001000000010000000000050000004000000000000000813d367aebe35efb805cf6102d42da61580a03638869962a3a69c3a5e557e8270000000001000000000000005801000000000000a5000000000000005650a548df31d4246e3750c088324c20d8b0b5a6986cc8e68eea2b5118eff2730200000000000000fd01000000000000ed00000000000000ce6ed3dac07c4e9d9bd133df558e5333a6eaa301beeb0e071604f0e71a8d1a740300000000000000ea0200000000000041010000000000005bb56f8b37161644265c94c7f43a9970c522ad55f622c5c515f23df7ddacba5c04000000000000002b040000000000001000000000000000c3a4e9aa486dff1011a05e27c76211504607cfc00ceca6587fc6a6015b89981105000000000000003b0400000000000000000000000000002efed131ba11cfaf6cc97855668a51c6b1f4b3e6edb142d6ccbf27f43989988801000000130000006b6e6f742e766563746f722e70726f6772616d020000001c000000636f6d707574652064657465726d696e697374696320726573756c74030000001c0000006465636c617265642066756e6374696f6e20706172616d6574657273040000001f0000006465636c617265642066756e6374696f6e2072657475726e2076616c75657306000000130000006b6e6f742e766563746f722e70726f6772616d010000000900000001000000010000000001000000090000000100000001000000010100000009000000010000000100000005010000000d00000001000000050000000cffffffff0100000009000000010000000100000012010000002100000001000000010000000502000000100000006d6174657269616c2e436f756e7465720100000021000000010000000100000000020000001000000073796d626f6c2e436f756e7456696577010000003a000000010000000100000000020000000f0000006d65616e696e672e436f6d707574650400000012000000617574686f726974793d4465636c61726564010000000501000001000000040000000000000002000000040000006d61696e0400000004000000020000000500000008000000000000000000000006000000040000000000000007000000bd00000001000000040000000000000003000000270000000100000004000000010000000200000002000000010004000000090000000100000000000000000300000027000000010000000400000002000000020000000200000001000400000009000000016400000000000000030000002e000000010000000400000003000000020000000200000004010300000004000000020000000300000004000000010000000400000015000000010000000100000003020000000400000003000000020000002c000000a0860100000000000000010000000000e803000000000000001000000000000000100000000000000400000001000000080000000000000000000000",
+        "diagnostics": [],
+        "execution": {
+          "evidence": {
+            "emitted_count": 0,
+            "fuel_consumed": 4,
+            "memory_peak": 0,
+            "module_hash": "ab8e7b3a11b53a0fa6ffa088f3cc15bf88d94ecd196276cec143d037787c783c",
+            "outputs_count": 0,
+            "outputs_digest": "8dec072174f698cac53bc533fd81d1b2fc16ff72df227824862c465e655cb0f7",
+            "policy_hash": "0f149fe55137947f6cd2ad98cff580153b5ce87be36a6046de388c9abd8da495",
+            "status": "TRAPPED(2)",
+            "verifier_version": "lbm-verifier/0.1.0"
+          },
+          "evidence_digest": "09507dd3929250ffa86c5e7554eb7637323312a1dc1289d0037fac1e19de399f",
+          "fuel_consumed": 4,
+          "memory_peak": 0,
+          "outputs": [],
+          "refused": false,
+          "status": "TRAPPED(2)"
+        },
+        "harmony": {
+          "passed": true,
+          "statuses": {
+            "H1_material_validity": "Valid",
+            "H2_symbol_validity": "Valid",
+            "H3_meaning_validity": "Valid",
+            "H4_material_symbol_consistency": "Valid",
+            "H5_symbol_meaning_consistency": "Valid",
+            "H6_material_meaning_consistency": "Valid",
+            "H7_global_harmony_consistency": "Valid"
+          }
+        },
+        "ksir_hash": "4bf8b03d12d94730db126fe9074aaca617fcb6e3cb940fa5f4b256f273f5e7b5",
+        "outputs": [],
+        "source_hash": "25810de5c1cf24e7a079be518c0996e29005575fc3918fef1b98bd36af2b4ed8",
+        "status": "SUCCESS",
+        "verification": {
+          "accepted": true,
+          "capability_valid": true,
+          "checks_performed": [
+            "syntax",
+            "types",
+            "control_flow_ssa",
+            "effects",
+            "capabilities",
+            "resources"
+          ],
+          "control_flow_valid": true,
+          "effect_valid": true,
+          "module_hash": "ab8e7b3a11b53a0fa6ffa088f3cc15bf88d94ecd196276cec143d037787c783c",
+          "policy_hash": "0f149fe55137947f6cd2ad98cff580153b5ce87be36a6046de388c9abd8da495",
+          "resource_valid": true,
+          "syntax_valid": true,
+          "type_valid": true
+        }
+      }
+    },
+    {
+      "id": "diagnostic/lexical-k001",
+      "family": "diagnostic",
+      "description": "Unrecognized character in expression reports K001",
+      "input": {
+        "encoding": "utf-8",
+        "origin": "inline",
+        "source": "module \"knot.vector.program\";\neffect PURE;\n\nmaterial Counter {\n    property value: u64;\n    state Ready;\n    effect PURE;\n}\n\nsymbol CountView {\n    representation Scalar;\n    source Counter;\n}\n\nmeaning Compute {\n    intent \"compute deterministic result\";\n    scope Counter;\n    priority 1;\n    authority Declared;\n    evidence PURE;\n    condition \"pure state\";\n}\n\nharmony material_symbol Counter -> CountView {\n    mapping \"scalar projection\";\n}\n\nharmony symbol_meaning CountView -> Compute {\n    condition \"declared intent\";\n}\n\nharmony material_meaning Counter -> Compute {\n    condition \"pure state\";\n}\n\nfn main() -> u64 {\n    return 1 @ 2;\n}\n",
+        "source_sha256": "a42bbc71e59b56392d52596c9afaac4d7e5cd29d6bc13166b10b243855c8df4f"
+      },
+      "expect": {
+        "binary_hash": null,
+        "binary_hex": null,
+        "diagnostics": [
+          {
+            "category": "lexical",
+            "code": "K001",
+            "help": "remove or correct the invalid character or literal",
+            "message": "unexpected character `@`",
+            "related": [],
+            "severity": "error",
+            "span": "src:0:638..639"
+          },
+          {
+            "category": "syntax",
+            "code": "K101",
+            "help": null,
+            "message": "expected `;`",
+            "related": [],
+            "severity": "error",
+            "span": "src:0:640..641"
+          },
+          {
+            "category": "syntax",
+            "code": "K101",
+            "help": null,
+            "message": "expected `let`, `if` or `return` statement",
+            "related": [],
+            "severity": "error",
+            "span": "src:0:640..641"
+          }
+        ],
+        "harmony": {
+          "passed": true,
+          "statuses": {
+            "H1_material_validity": "Valid",
+            "H2_symbol_validity": "Valid",
+            "H3_meaning_validity": "Valid",
+            "H4_material_symbol_consistency": "Valid",
+            "H5_symbol_meaning_consistency": "Valid",
+            "H6_material_meaning_consistency": "Valid",
+            "H7_global_harmony_consistency": "Valid"
+          }
+        },
+        "ksir_hash": "547d0ac3242f4c2f7fd11b7412c8e88c049662c849f39fe5ca5cafeff14d6233",
+        "outputs": [],
+        "source_hash": "a42bbc71e59b56392d52596c9afaac4d7e5cd29d6bc13166b10b243855c8df4f",
+        "status": "FAILED"
+      }
+    },
+    {
+      "id": "diagnostic/syntax-k101",
+      "family": "diagnostic",
+      "description": "Missing semicolon reports K101 at the offending token",
+      "input": {
+        "encoding": "utf-8",
+        "origin": "inline",
+        "source": "module \"knot.vector.program\";\neffect PURE;\n\nmaterial Counter {\n    property value: u64;\n    state Ready;\n    effect PURE;\n}\n\nsymbol CountView {\n    representation Scalar;\n    source Counter;\n}\n\nmeaning Compute {\n    intent \"compute deterministic result\";\n    scope Counter;\n    priority 1;\n    authority Declared;\n    evidence PURE;\n    condition \"pure state\";\n}\n\nharmony material_symbol Counter -> CountView {\n    mapping \"scalar projection\";\n}\n\nharmony symbol_meaning CountView -> Compute {\n    condition \"declared intent\";\n}\n\nharmony material_meaning Counter -> Compute {\n    condition \"pure state\";\n}\n\nfn main() -> u64 {\n    let x: u64 = 1\n    return x;\n}\n",
+        "source_sha256": "46aa14c5656e7af9733594d83fcbddce0b632ad1802ecd42c6914d9c4f8ac947"
+      },
+      "expect": {
+        "binary_hash": null,
+        "binary_hex": null,
+        "diagnostics": [
+          {
+            "category": "syntax",
+            "code": "K101",
+            "help": null,
+            "message": "expected `;`",
+            "related": [],
+            "severity": "error",
+            "span": "src:0:648..654"
+          }
+        ],
+        "harmony": {
+          "passed": true,
+          "statuses": {
+            "H1_material_validity": "Valid",
+            "H2_symbol_validity": "Valid",
+            "H3_meaning_validity": "Valid",
+            "H4_material_symbol_consistency": "Valid",
+            "H5_symbol_meaning_consistency": "Valid",
+            "H6_material_meaning_consistency": "Valid",
+            "H7_global_harmony_consistency": "Valid"
+          }
+        },
+        "ksir_hash": "c918e09c7f0edcc7c2ed7040df46d2fe8b2f11aa56b6eb007897e80818e75e2d",
+        "outputs": [],
+        "source_hash": "46aa14c5656e7af9733594d83fcbddce0b632ad1802ecd42c6914d9c4f8ac947",
+        "status": "FAILED"
+      }
+    },
+    {
+      "id": "diagnostic/unresolved-name-k201",
+      "family": "diagnostic",
+      "description": "Unresolved identifier reports K201",
+      "input": {
+        "encoding": "utf-8",
+        "origin": "inline",
+        "source": "module \"knot.vector.program\";\neffect PURE;\n\nmaterial Counter {\n    property value: u64;\n    state Ready;\n    effect PURE;\n}\n\nsymbol CountView {\n    representation Scalar;\n    source Counter;\n}\n\nmeaning Compute {\n    intent \"compute deterministic result\";\n    scope Counter;\n    priority 1;\n    authority Declared;\n    evidence PURE;\n    condition \"pure state\";\n}\n\nharmony material_symbol Counter -> CountView {\n    mapping \"scalar projection\";\n}\n\nharmony symbol_meaning CountView -> Compute {\n    condition \"declared intent\";\n}\n\nharmony material_meaning Counter -> Compute {\n    condition \"pure state\";\n}\n\nfn main() -> u64 {\n    return missing_var;\n}\n",
+        "source_sha256": "13775340bafb090481aac4710f1897855acdc6b496a3ee4a324ec3edded63c3e"
+      },
+      "expect": {
+        "binary_hash": null,
+        "binary_hex": null,
+        "diagnostics": [
+          {
+            "category": "type",
+            "code": "K301",
+            "help": null,
+            "message": "return type mismatch: expected u64, got unit",
+            "related": [],
+            "severity": "error",
+            "span": "src:0:629..650"
+          },
+          {
+            "category": "resolution",
+            "code": "K201",
+            "help": null,
+            "message": "undefined variable `missing_var`",
+            "related": [],
+            "severity": "error",
+            "span": "src:0:636..647"
+          }
+        ],
+        "harmony": {
+          "passed": true,
+          "statuses": {
+            "H1_material_validity": "Valid",
+            "H2_symbol_validity": "Valid",
+            "H3_meaning_validity": "Valid",
+            "H4_material_symbol_consistency": "Valid",
+            "H5_symbol_meaning_consistency": "Valid",
+            "H6_material_meaning_consistency": "Valid",
+            "H7_global_harmony_consistency": "Valid"
+          }
+        },
+        "ksir_hash": "6ecefcd6974ecd5ff046f6817a40822ede09a5d49c71e07d1e996c7b0d338485",
+        "outputs": [],
+        "source_hash": "13775340bafb090481aac4710f1897855acdc6b496a3ee4a324ec3edded63c3e",
+        "status": "FAILED"
+      }
+    },
+    {
+      "id": "diagnostic/type-mismatch-k301",
+      "family": "diagnostic",
+      "description": "Adding u64 and bool violates strict typing and reports K301",
+      "input": {
+        "encoding": "utf-8",
+        "origin": "inline",
+        "source": "module \"knot.vector.program\";\neffect PURE;\n\nmaterial Counter {\n    property value: u64;\n    state Ready;\n    effect PURE;\n}\n\nsymbol CountView {\n    representation Scalar;\n    source Counter;\n}\n\nmeaning Compute {\n    intent \"compute deterministic result\";\n    scope Counter;\n    priority 1;\n    authority Declared;\n    evidence PURE;\n    condition \"pure state\";\n}\n\nharmony material_symbol Counter -> CountView {\n    mapping \"scalar projection\";\n}\n\nharmony symbol_meaning CountView -> Compute {\n    condition \"declared intent\";\n}\n\nharmony material_meaning Counter -> Compute {\n    condition \"pure state\";\n}\n\nfn main() -> u64 {\n    return 1 + true;\n}\n",
+        "source_sha256": "4b57787f1373ca754bd44a36e30da735d173f2f1c2f5ecf966e9590047deddfd"
+      },
+      "expect": {
+        "binary_hash": null,
+        "binary_hex": null,
+        "diagnostics": [
+          {
+            "category": "type",
+            "code": "K301",
+            "help": null,
+            "message": "return type mismatch: expected u64, got unit",
+            "related": [],
+            "severity": "error",
+            "span": "src:0:629..647"
+          },
+          {
+            "category": "type",
+            "code": "K301",
+            "help": null,
+            "message": "operator requires matching operand types, got u64 and bool",
+            "related": [],
+            "severity": "error",
+            "span": "src:0:636..644"
+          }
+        ],
+        "harmony": {
+          "passed": true,
+          "statuses": {
+            "H1_material_validity": "Valid",
+            "H2_symbol_validity": "Valid",
+            "H3_meaning_validity": "Valid",
+            "H4_material_symbol_consistency": "Valid",
+            "H5_symbol_meaning_consistency": "Valid",
+            "H6_material_meaning_consistency": "Valid",
+            "H7_global_harmony_consistency": "Valid"
+          }
+        },
+        "ksir_hash": "3cc640ef031fdd6d2b61d2e49f07d90c7249fd65ec4b8d19f8bd0a9760476094",
+        "outputs": [],
+        "source_hash": "4b57787f1373ca754bd44a36e30da735d173f2f1c2f5ecf966e9590047deddfd",
+        "status": "FAILED"
+      }
+    },
+    {
+      "id": "diagnostic/deferred-base-type-k301",
+      "family": "diagnostic",
+      "description": "DEFERRED non-executable string return type and string literal report K301",
+      "input": {
+        "encoding": "utf-8",
+        "origin": "inline",
+        "source": "module \"knot.vector.program\";\neffect PURE;\n\nmaterial Counter {\n    property value: u64;\n    state Ready;\n    effect PURE;\n}\n\nsymbol CountView {\n    representation Scalar;\n    source Counter;\n}\n\nmeaning Compute {\n    intent \"compute deterministic result\";\n    scope Counter;\n    priority 1;\n    authority Declared;\n    evidence PURE;\n    condition \"pure state\";\n}\n\nharmony material_symbol Counter -> CountView {\n    mapping \"scalar projection\";\n}\n\nharmony symbol_meaning CountView -> Compute {\n    condition \"declared intent\";\n}\n\nharmony material_meaning Counter -> Compute {\n    condition \"pure state\";\n}\n\nfn main() -> string {\n    return \"deferred\";\n}\n",
+        "source_sha256": "cce81d93e752f39a0d3b310a760f8664fd7eb94840c9d7bbc3f4bdd0e7128183"
+      },
+      "expect": {
+        "binary_hash": null,
+        "binary_hex": null,
+        "diagnostics": [
+          {
+            "category": "type",
+            "code": "K301",
+            "help": null,
+            "message": "return type has non-executable type string",
+            "related": [],
+            "severity": "error",
+            "span": "src:0:619..625"
+          },
+          {
+            "category": "type",
+            "code": "K301",
+            "help": null,
+            "message": "return type mismatch: expected string, got bytes",
+            "related": [],
+            "severity": "error",
+            "span": "src:0:632..652"
+          },
+          {
+            "category": "type",
+            "code": "K301",
+            "help": null,
+            "message": "string literals are descriptive only and cannot be lowered to LBM 0.1; use `b\"...\"` bytes",
+            "related": [],
+            "severity": "error",
+            "span": "src:0:639..649"
+          }
+        ],
+        "harmony": {
+          "passed": true,
+          "statuses": {
+            "H1_material_validity": "Valid",
+            "H2_symbol_validity": "Valid",
+            "H3_meaning_validity": "Valid",
+            "H4_material_symbol_consistency": "Valid",
+            "H5_symbol_meaning_consistency": "Valid",
+            "H6_material_meaning_consistency": "Valid",
+            "H7_global_harmony_consistency": "Valid"
+          }
+        },
+        "ksir_hash": "9a1b39f7ab99caa1ff5b5f347a2a5ce9ef6b64092d341e9dd3e00ca7cab1bfe5",
+        "outputs": [],
+        "source_hash": "cce81d93e752f39a0d3b310a760f8664fd7eb94840c9d7bbc3f4bdd0e7128183",
+        "status": "FAILED"
+      }
+    },
+    {
+      "id": "diagnostic/deferred-struct-value-k301",
+      "family": "diagnostic",
+      "description": "DEFERRED value-level struct type in executable signature reports K301",
+      "input": {
+        "encoding": "utf-8",
+        "origin": "inline",
+        "source": "module \"knot.vector.program\";\neffect PURE;\n\nmaterial Counter {\n    property value: u64;\n    state Ready;\n    effect PURE;\n}\n\nsymbol CountView {\n    representation Scalar;\n    source Counter;\n}\n\nmeaning Compute {\n    intent \"compute deterministic result\";\n    scope Counter;\n    priority 1;\n    authority Declared;\n    evidence PURE;\n    condition \"pure state\";\n}\n\nharmony material_symbol Counter -> CountView {\n    mapping \"scalar projection\";\n}\n\nharmony symbol_meaning CountView -> Compute {\n    condition \"declared intent\";\n}\n\nharmony material_meaning Counter -> Compute {\n    condition \"pure state\";\n}\n\ntype Point {\n    x: u64;\n    y: u64;\n}\nfn main() -> Point {\n    return 1;\n}\n",
+        "source_sha256": "f5cf8e590683d1ef20907dd558dd8fc4071d25dd7cf1973149297ea7c0dee820"
+      },
+      "expect": {
+        "binary_hash": null,
+        "binary_hex": null,
+        "diagnostics": [
+          {
+            "category": "type",
+            "code": "K301",
+            "help": null,
+            "message": "return type has non-executable type Point",
+            "related": [],
+            "severity": "error",
+            "span": "src:0:658..663"
+          },
+          {
+            "category": "type",
+            "code": "K301",
+            "help": null,
+            "message": "return type mismatch: expected Point, got u64",
+            "related": [],
+            "severity": "error",
+            "span": "src:0:670..681"
+          }
+        ],
+        "harmony": {
+          "passed": true,
+          "statuses": {
+            "H1_material_validity": "Valid",
+            "H2_symbol_validity": "Valid",
+            "H3_meaning_validity": "Valid",
+            "H4_material_symbol_consistency": "Valid",
+            "H5_symbol_meaning_consistency": "Valid",
+            "H6_material_meaning_consistency": "Valid",
+            "H7_global_harmony_consistency": "Valid"
+          }
+        },
+        "ksir_hash": "567a55668b2764cd28a8695f84ed4c4217e49600c376d97f1da8da8e70f919dc",
+        "outputs": [],
+        "source_hash": "f5cf8e590683d1ef20907dd558dd8fc4071d25dd7cf1973149297ea7c0dee820",
+        "status": "FAILED"
+      }
+    },
+    {
+      "id": "diagnostic/material-k401",
+      "family": "diagnostic",
+      "description": "Material without a declared state violates H1 and reports K401",
+      "input": {
+        "encoding": "utf-8",
+        "origin": "inline",
+        "source": "module \"knot.vector.program\";\neffect PURE;\n\nmaterial Counter {\n    property value: u64;\n    effect PURE;\n}\n\nsymbol CountView {\n    representation Scalar;\n    source Counter;\n}\n\nmeaning Compute {\n    intent \"compute deterministic result\";\n    scope Counter;\n    priority 1;\n    authority Declared;\n    evidence PURE;\n    condition \"pure state\";\n}\n\nharmony material_symbol Counter -> CountView {\n    mapping \"scalar projection\";\n}\n\nharmony symbol_meaning CountView -> Compute {\n    condition \"declared intent\";\n}\n\nharmony material_meaning Counter -> Compute {\n    condition \"pure state\";\n}\n\nfn main() -> u64 {\n    return 1;\n}\n",
+        "source_sha256": "a6f7065b41d0a4dc0328d8f9997b93bdfdb7085b7a01c3f7a2d28a46123d52a7"
+      },
+      "expect": {
+        "binary_hash": null,
+        "binary_hex": null,
+        "diagnostics": [
+          {
+            "category": "material",
+            "code": "K401",
+            "help": "declare `state` and at least one uniquely named typed `property`",
+            "message": "[Invalid] material `Counter` lacks typed properties, unique property ids or a declared state",
+            "related": [],
+            "severity": "error",
+            "span": "src:0:44..114"
+          }
+        ],
+        "harmony": {
+          "passed": false,
+          "statuses": {
+            "H1_material_validity": "Invalid",
+            "H2_symbol_validity": "Valid",
+            "H3_meaning_validity": "Valid",
+            "H4_material_symbol_consistency": "Valid",
+            "H5_symbol_meaning_consistency": "Valid",
+            "H6_material_meaning_consistency": "Valid",
+            "H7_global_harmony_consistency": "Valid"
+          }
+        },
+        "ksir_hash": "93009227498c483af83d8243429629690e230b98b0eac514e7cffe1cc7c43593",
+        "outputs": [],
+        "source_hash": "a6f7065b41d0a4dc0328d8f9997b93bdfdb7085b7a01c3f7a2d28a46123d52a7",
+        "status": "FAILED"
+      }
+    },
+    {
+      "id": "diagnostic/symbol-k501",
+      "family": "diagnostic",
+      "description": "Symbol with a non-executable property type violates H2 and reports K501",
+      "input": {
+        "encoding": "utf-8",
+        "origin": "inline",
+        "source": "module \"knot.vector.program\";\neffect PURE;\n\nmaterial Counter {\n    property value: u64;\n    state Ready;\n    effect PURE;\n}\n\nsymbol CountView {\n    representation Scalar;\n    source Counter;\n    property bad: f64;\n}\n\nmeaning Compute {\n    intent \"compute deterministic result\";\n    scope Counter;\n    priority 1;\n    authority Declared;\n    evidence PURE;\n    condition \"pure state\";\n}\n\nharmony material_symbol Counter -> CountView {\n    mapping \"scalar projection\";\n}\n\nharmony symbol_meaning CountView -> Compute {\n    condition \"declared intent\";\n}\n\nharmony material_meaning Counter -> Compute {\n    condition \"pure state\";\n}\n\nfn main() -> u64 {\n    return 1;\n}\n",
+        "source_sha256": "261f77a00cb06ba6a82392ab00459fd8e8902199dc67842ced0be0abb71cd8f3"
+      },
+      "expect": {
+        "binary_hash": null,
+        "binary_hex": null,
+        "diagnostics": [
+          {
+            "category": "symbol",
+            "code": "K501",
+            "help": "declare unique property identifiers with LBM-executable types",
+            "message": "[Invalid] symbol `CountView` lacks a valid type, unique typed properties or legal property types",
+            "related": [],
+            "severity": "error",
+            "span": "src:0:125..224"
+          },
+          {
+            "category": "type",
+            "code": "K301",
+            "help": null,
+            "message": "property `bad` has non-executable type f64",
+            "related": [],
+            "severity": "error",
+            "span": "src:0:209..212"
+          }
+        ],
+        "harmony": {
+          "passed": false,
+          "statuses": {
+            "H1_material_validity": "Valid",
+            "H2_symbol_validity": "Invalid",
+            "H3_meaning_validity": "Valid",
+            "H4_material_symbol_consistency": "Valid",
+            "H5_symbol_meaning_consistency": "Valid",
+            "H6_material_meaning_consistency": "Valid",
+            "H7_global_harmony_consistency": "Valid"
+          }
+        },
+        "ksir_hash": "bfd5bb35f2db5403fd982a102707a7dc89797d3ee3170666e34cab40ee43c622",
+        "outputs": [],
+        "source_hash": "261f77a00cb06ba6a82392ab00459fd8e8902199dc67842ced0be0abb71cd8f3",
+        "status": "FAILED"
+      }
+    },
+    {
+      "id": "diagnostic/meaning-k601",
+      "family": "diagnostic",
+      "description": "Meaning claiming Verified authority is rejected by the compiler with K601",
+      "input": {
+        "encoding": "utf-8",
+        "origin": "inline",
+        "source": "module \"knot.vector.program\";\neffect PURE;\n\nmaterial Counter {\n    property value: u64;\n    state Ready;\n    effect PURE;\n}\n\nsymbol CountView {\n    representation Scalar;\n    source Counter;\n}\n\nmeaning Compute {\n    intent \"compute deterministic result\";\n    scope Counter;\n    priority 1;\n    authority Verified;\n    evidence PURE;\n    condition \"pure state\";\n}\n\nharmony material_symbol Counter -> CountView {\n    mapping \"scalar projection\";\n}\n\nharmony symbol_meaning CountView -> Compute {\n    condition \"declared intent\";\n}\n\nharmony material_meaning Counter -> Compute {\n    condition \"pure state\";\n}\n\nfn main() -> u64 {\n    return 1;\n}\n",
+        "source_sha256": "03460cf9aa2930a7f73449b9470c6cd3ae7a7a614ba5e2a33b00c65afe177303"
+      },
+      "expect": {
+        "binary_hash": null,
+        "binary_hex": null,
+        "diagnostics": [
+          {
+            "category": "meaning",
+            "code": "K601",
+            "help": null,
+            "message": "meaning `Compute` cannot declare `Verified` authority; the compiler MUST NOT assign Verified from source text",
+            "related": [],
+            "severity": "error",
+            "span": "src:0:304..312"
+          }
+        ],
+        "harmony": {
+          "passed": true,
+          "statuses": {
+            "H1_material_validity": "Valid",
+            "H2_symbol_validity": "Valid",
+            "H3_meaning_validity": "Valid",
+            "H4_material_symbol_consistency": "Valid",
+            "H5_symbol_meaning_consistency": "Valid",
+            "H6_material_meaning_consistency": "Valid",
+            "H7_global_harmony_consistency": "Valid"
+          }
+        },
+        "ksir_hash": "27cf5322f9848c1007e2528624e3a5c0cb35a91f8a998a53f1eb6cda3b1767ca",
+        "outputs": [],
+        "source_hash": "03460cf9aa2930a7f73449b9470c6cd3ae7a7a614ba5e2a33b00c65afe177303",
+        "status": "FAILED"
+      }
+    },
+    {
+      "id": "diagnostic/harmony-h4-k701",
+      "family": "diagnostic",
+      "description": "Material-symbol relation lacking a mapping violates H4 and reports K701",
+      "input": {
+        "encoding": "utf-8",
+        "origin": "inline",
+        "source": "module \"knot.vector.program\";\neffect PURE;\n\nmaterial Counter {\n    property value: u64;\n    state Ready;\n    effect PURE;\n}\n\nsymbol CountView {\n    representation Scalar;\n    source Counter;\n}\n\nmeaning Compute {\n    intent \"compute deterministic result\";\n    scope Counter;\n    priority 1;\n    authority Declared;\n    evidence PURE;\n    condition \"pure state\";\n}\n\nharmony material_symbol Counter -> CountView {\n}\n\nharmony symbol_meaning CountView -> Compute {\n    condition \"declared intent\";\n}\n\nharmony material_meaning Counter -> Compute {\n    condition \"pure state\";\n}\n\nfn main() -> u64 {\n    return 1;\n}\n",
+        "source_sha256": "954e90c7a0973566d6506da6cc2daaab07b1c48191fa398026ebe83ff6f02a26"
+      },
+      "expect": {
+        "binary_hash": null,
+        "binary_hex": null,
+        "diagnostics": [
+          {
+            "category": "harmony",
+            "code": "K701",
+            "help": "add `mapping \"...\";` inside the harmony block",
+            "message": "[Invalid] relation `rel.0` has no explicit mapping rule",
+            "related": [],
+            "severity": "error",
+            "span": "src:0:364..421"
+          }
+        ],
+        "harmony": {
+          "passed": false,
+          "statuses": {
+            "H1_material_validity": "Valid",
+            "H2_symbol_validity": "Valid",
+            "H3_meaning_validity": "Valid",
+            "H4_material_symbol_consistency": "Invalid",
+            "H5_symbol_meaning_consistency": "Valid",
+            "H6_material_meaning_consistency": "Valid",
+            "H7_global_harmony_consistency": "Valid"
+          }
+        },
+        "ksir_hash": "caef336f7f6ad190b991d140a944c54234dd60f843eb21d829bbb912e7470308",
+        "outputs": [],
+        "source_hash": "954e90c7a0973566d6506da6cc2daaab07b1c48191fa398026ebe83ff6f02a26",
+        "status": "FAILED"
+      }
+    },
+    {
+      "id": "diagnostic/harmony-h5-k702",
+      "family": "diagnostic",
+      "description": "Symbol-meaning relation lacking a condition violates H5 and reports K702",
+      "input": {
+        "encoding": "utf-8",
+        "origin": "inline",
+        "source": "module \"knot.vector.program\";\neffect PURE;\n\nmaterial Counter {\n    property value: u64;\n    state Ready;\n    effect PURE;\n}\n\nsymbol CountView {\n    representation Scalar;\n    source Counter;\n}\n\nmeaning Compute {\n    intent \"compute deterministic result\";\n    scope Counter;\n    priority 1;\n    authority Declared;\n    evidence PURE;\n    condition \"pure state\";\n}\n\nharmony material_symbol Counter -> CountView {\n    mapping \"scalar projection\";\n}\n\nharmony symbol_meaning CountView -> Compute {\n}\n\nharmony material_meaning Counter -> Compute {\n    condition \"pure state\";\n}\n\nfn main() -> u64 {\n    return 1;\n}\n",
+        "source_sha256": "1e8d05b868cbd94199744ab90ff1c8255c04310bfe9edd964e8376bff8b5e1c4"
+      },
+      "expect": {
+        "binary_hash": null,
+        "binary_hex": null,
+        "diagnostics": [
+          {
+            "category": "harmony",
+            "code": "K702",
+            "help": "declare `condition \"...\";` in the harmony and meaning blocks",
+            "message": "[Invalid] meaning `Compute` has no checkable assignment condition for symbol `CountView`",
+            "related": [],
+            "severity": "error",
+            "span": "src:0:447..503"
+          }
+        ],
+        "harmony": {
+          "passed": false,
+          "statuses": {
+            "H1_material_validity": "Valid",
+            "H2_symbol_validity": "Valid",
+            "H3_meaning_validity": "Valid",
+            "H4_material_symbol_consistency": "Valid",
+            "H5_symbol_meaning_consistency": "Invalid",
+            "H6_material_meaning_consistency": "Valid",
+            "H7_global_harmony_consistency": "Valid"
+          }
+        },
+        "ksir_hash": "53d3602d9cf5f1760fe2306fec865c66e40990ead98106b3ed3c1b3f5aab5769",
+        "outputs": [],
+        "source_hash": "1e8d05b868cbd94199744ab90ff1c8255c04310bfe9edd964e8376bff8b5e1c4",
+        "status": "FAILED"
+      }
+    },
+    {
+      "id": "diagnostic/harmony-h6-k703",
+      "family": "diagnostic",
+      "description": "Meaning condition contradicting material state violates H6 and reports K703",
+      "input": {
+        "encoding": "utf-8",
+        "origin": "inline",
+        "source": "module \"knot.vector.program\";\neffect PURE;\n\nmaterial Counter {\n    property value: u64;\n    state Ready;\n    effect PURE;\n}\n\nsymbol CountView {\n    representation Scalar;\n    source Counter;\n}\n\nmeaning Compute {\n    intent \"compute deterministic result\";\n    scope Counter;\n    priority 1;\n    authority Declared;\n    evidence PURE;\n    condition \"state = Blocked\";\n}\n\nharmony material_symbol Counter -> CountView {\n    mapping \"scalar projection\";\n}\n\nharmony symbol_meaning CountView -> Compute {\n    condition \"declared intent\";\n}\n\nharmony material_meaning Counter -> Compute {\n    condition \"pure state\";\n}\n\nfn main() -> u64 {\n    return 1;\n}\n",
+        "source_sha256": "af960b43706ee650c12dc2a38530f7c6469464e7c027e90622427875fd332053"
+      },
+      "expect": {
+        "binary_hash": null,
+        "binary_hex": null,
+        "diagnostics": [
+          {
+            "category": "harmony",
+            "code": "K703",
+            "help": "align the meaning conditions with the declared material state",
+            "message": "[Invalid] meaning `Compute` requires state `Blocked` but material `Counter` is in state `Ready`",
+            "related": [],
+            "severity": "error",
+            "span": "src:0:44..131"
+          }
+        ],
+        "harmony": {
+          "passed": false,
+          "statuses": {
+            "H1_material_validity": "Valid",
+            "H2_symbol_validity": "Valid",
+            "H3_meaning_validity": "Valid",
+            "H4_material_symbol_consistency": "Valid",
+            "H5_symbol_meaning_consistency": "Valid",
+            "H6_material_meaning_consistency": "Invalid",
+            "H7_global_harmony_consistency": "Valid"
+          }
+        },
+        "ksir_hash": "e72ab0473e3b58bbb89b51fb24ef65da3f5ee945cd9131012eec8fc01a99d4b2",
+        "outputs": [],
+        "source_hash": "af960b43706ee650c12dc2a38530f7c6469464e7c027e90622427875fd332053",
+        "status": "FAILED"
+      }
+    },
+    {
+      "id": "diagnostic/harmony-h7-k704",
+      "family": "diagnostic",
+      "description": "Missing mandatory material-meaning relation violates H7 and reports K704",
+      "input": {
+        "encoding": "utf-8",
+        "origin": "inline",
+        "source": "module \"knot.vector.program\";\neffect PURE;\n\nmaterial Counter {\n    property value: u64;\n    state Ready;\n    effect PURE;\n}\n\nsymbol CountView {\n    representation Scalar;\n    source Counter;\n}\n\nmeaning Compute {\n    intent \"compute deterministic result\";\n    scope Counter;\n    priority 1;\n    authority Declared;\n    evidence PURE;\n    condition \"pure state\";\n}\n\nharmony material_symbol Counter -> CountView {\n    mapping \"scalar projection\";\n}\n\nharmony symbol_meaning CountView -> Compute {\n    condition \"declared intent\";\n}\n\nfn main() -> u64 {\n    return 1;\n}\n",
+        "source_sha256": "9dc9759e3e8c9a2a1aa28ec9d681d629f9f5992f7cf235667bc572f2fe66c89f"
+      },
+      "expect": {
+        "binary_hash": null,
+        "binary_hex": null,
+        "diagnostics": [
+          {
+            "category": "harmony",
+            "code": "K704",
+            "help": "declare all three material/symbol/meaning relations",
+            "message": "[Invalid] missing mandatory `material_meaning` harmony relation",
+            "related": [],
+            "severity": "error",
+            "span": null
+          }
+        ],
+        "harmony": {
+          "passed": false,
+          "statuses": {
+            "H1_material_validity": "Valid",
+            "H2_symbol_validity": "Valid",
+            "H3_meaning_validity": "Valid",
+            "H4_material_symbol_consistency": "Valid",
+            "H5_symbol_meaning_consistency": "Valid",
+            "H6_material_meaning_consistency": "Valid",
+            "H7_global_harmony_consistency": "Invalid"
+          }
+        },
+        "ksir_hash": "69541167f993fe51dcd39a014af7e8c94c85ae66e059e1440daa6f94c74d979d",
+        "outputs": [],
+        "source_hash": "9dc9759e3e8c9a2a1aa28ec9d681d629f9f5992f7cf235667bc572f2fe66c89f",
+        "status": "FAILED"
+      }
+    },
+    {
+      "id": "diagnostic/capability-ungranted-k1001",
+      "family": "diagnostic",
+      "description": "Capability call under the default deny-all pure policy is rejected by the independent verifier (K1001)",
+      "input": {
+        "encoding": "utf-8",
+        "origin": "inline",
+        "source": "module \"knot.vector.capability\";\neffect PURE;\neffect FS_READ;\ncapability \"reader\" FILE_READ \"example.txt\" quota 1 revocation_id \"rev-vector\";\nbudget fuel 50000 memory 32768 timeout 100 input 1024 output 1024 capcalls 2;\n\nmaterial Counter {\n    property value: u64;\n    state Ready;\n    effect PURE;\n}\nsymbol CountView {\n    representation Scalar;\n    source Counter;\n}\nmeaning Compute {\n    intent \"read deterministic bytes\";\n    scope Counter;\n    priority 1;\n    authority Declared;\n    evidence PURE;\n    condition \"pure state\";\n}\nharmony material_symbol Counter -> CountView {\n    mapping \"scalar projection\";\n}\nharmony symbol_meaning CountView -> Compute {\n    condition \"declared intent\";\n}\nharmony material_meaning Counter -> Compute {\n    condition \"pure state\";\n}\nfn main() -> bytes {\n    return cap(0, b\"example.txt\");\n}\n",
+        "source_sha256": "d5cc0a3411989fdbe19818878d82e8258c5516b295c57e00959c8240ff771f96"
+      },
+      "expect": {
+        "binary_hash": null,
+        "binary_hex": null,
+        "diagnostics": [
+          {
+            "category": "verification",
+            "code": "K1001",
+            "help": null,
+            "message": "[EffectNotAllowed] module declares effects {FS_READ} but policy allows only {PURE}",
+            "related": [],
+            "severity": "error",
+            "span": null
+          },
+          {
+            "category": "verification",
+            "code": "K1001",
+            "help": null,
+            "message": "[EffectNotAllowed] instruction exercises {FS_READ}, policy allows only {PURE}",
+            "related": [],
+            "severity": "error",
+            "span": null
+          },
+          {
+            "category": "verification",
+            "code": "K1001",
+            "help": null,
+            "message": "[CapabilityNotAllowed] capability reader (FILE_READ on example.txt) is not covered by any host grant",
+            "related": [],
+            "severity": "error",
+            "span": null
+          }
+        ],
+        "harmony": {
+          "passed": true,
+          "statuses": {
+            "H1_material_validity": "Valid",
+            "H2_symbol_validity": "Valid",
+            "H3_meaning_validity": "Valid",
+            "H4_material_symbol_consistency": "Valid",
+            "H5_symbol_meaning_consistency": "Valid",
+            "H6_material_meaning_consistency": "Valid",
+            "H7_global_harmony_consistency": "Valid"
+          }
+        },
+        "ksir_hash": "d5e45286e484e22d90f0e67b2c69ad271019c680a404407c39d28a8fb2434c13",
+        "outputs": [],
+        "source_hash": "d5cc0a3411989fdbe19818878d82e8258c5516b295c57e00959c8240ff771f96",
+        "status": "FAILED"
+      }
+    },
+    {
+      "id": "diagnostic/source-size-k001",
+      "family": "diagnostic",
+      "description": "Source above the 4 MiB untrusted-input ceiling is rejected before lexing (K001)",
+      "input": {
+        "encoding": "utf-8",
+        "origin": "inline",
+        "source_sha256": "2a76f3f295e355650a8a4949be3be38732500b441fed9313987a5cbee2ec7f89",
+        "synthetic": {
+          "times": 100000,
+          "unit": "// padding line for untrusted-input boundary check\n"
+        }
+      },
+      "expect": {
+        "binary_hash": null,
+        "binary_hex": null,
+        "diagnostics": [
+          {
+            "category": "lexical",
+            "code": "K001",
+            "help": "split the input into smaller modules before compiling (ARCH-003 §11.2)",
+            "message": "source size 5100000 bytes exceeds the maximum of 4194304 bytes",
+            "related": [],
+            "severity": "error",
+            "span": null
+          }
+        ],
+        "harmony": null,
+        "ksir_hash": null,
+        "outputs": [],
+        "source_hash": "2a76f3f295e355650a8a4949be3be38732500b441fed9313987a5cbee2ec7f89",
+        "status": "FAILED"
+      }
+    }
+  ]
+}

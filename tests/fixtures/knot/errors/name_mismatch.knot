@@ -1,0 +1,3 @@
+module "err.mismatch";
+import "wrong_name";
+effect PURE;

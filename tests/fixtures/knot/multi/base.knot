@@ -1,0 +1,30 @@
+module "base";
+effect PURE;
+
+type UnitBox {
+    value: u64;
+}
+
+material Counter {
+    property value: u64;
+    state Ready;
+    effect PURE;
+}
+
+symbol CountView {
+    representation Scalar;
+    source Counter;
+}
+
+meaning Compute {
+    intent "compute deterministic result";
+    scope Counter;
+    priority 1;
+    authority Declared;
+    evidence PURE;
+    condition "pure state";
+}
+
+fn base_number() -> u64 {
+    return 1024;
+}

@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use knot_compiler::{CompilationError, CompilerConfig, compile};
 use knot_diagnostics::{CATALOG, Diagnostic, Severity};
@@ -121,7 +121,8 @@ fn knotlang_crates_keep_safety_and_doc_gates() {
             }
         }
     }
-    assert_eq!(count, 16, "ARCH-003 §3.1 defines 16 knotlang crates");
+    // 16 ARCH-003 §3.1 crates plus `knot-vectors` (golden-vector tooling crate).
+    assert_eq!(count, 17, "ARCH-003 §3.1 crates plus knot-vectors");
 }
 
 #[test]
@@ -154,7 +155,7 @@ fn dependency_direction_is_strict_and_acyclic() {
             .collect();
         graph.insert(name, deps);
     }
-    assert_eq!(graph.len(), 16);
+    assert_eq!(graph.len(), 17);
     let mut visiting = HashSet::new();
     let mut visited = HashSet::new();
     fn dfs(
@@ -935,4 +936,237 @@ fn cap_builtin_requires_matching_host_grant_and_deny_all_host() {
         error.to_string().contains("CAPABILITY_DENIED"),
         "expected host denial, got: {error}"
     );
+}
+
+// --- Multi-file module linking (Work Package A) ----------------------------
+
+fn knot_fixture(relative: &str) -> PathBuf {
+    root().join("tests/fixtures/knot").join(relative)
+}
+
+fn multi_main() -> PathBuf {
+    knot_fixture("multi/main.knot")
+}
+
+fn error_fixture(name: &str) -> PathBuf {
+    knot_fixture("errors").join(name)
+}
+
+fn assert_link_error(path: &Path, code: &str, needle: &str) -> Vec<Diagnostic> {
+    let error = knot_compiler::load_modules(
+        &path.to_string_lossy(),
+        &[],
+        &knot_compiler::ModuleLimits::default(),
+    )
+    .expect_err("invalid module graph must be rejected");
+    let diagnostics = error_diagnostics(&error);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.code.as_str() == code && d.message.contains(needle)),
+        "expected {code} containing `{needle}`, got: {error}"
+    );
+    diagnostics
+}
+
+#[test]
+fn multi_module_linking_merges_all_declarations_into_one_binary() {
+    let artifact = knot_compiler::compile_file(&multi_main().to_string_lossy(), &config())
+        .expect("multi-module program compiles");
+    assert_eq!(artifact.status, knot_compiler::CompilationStatus::Success);
+    assert!(artifact.binary.starts_with(b"LBM0"));
+
+    let ksir = artifact.ksir.as_ref().expect("merged KSIR");
+    assert_eq!(ksir.header.module_id, "knot.example.multi.main");
+    assert_eq!(ksir.materials.len(), 1);
+    assert_eq!(ksir.symbols.len(), 1);
+    assert_eq!(ksir.meanings.len(), 1);
+    assert_eq!(ksir.relations.len(), 3);
+    assert_eq!(ksir.functions.len(), 3);
+    let names: HashSet<&str> = ksir.functions.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(names, HashSet::from(["main", "base_number", "double"]));
+    let harmony = artifact
+        .evidence_metadata
+        .harmony
+        .as_ref()
+        .expect("harmony evidence");
+    assert!(harmony.passed);
+    assert!(
+        harmony
+            .statuses
+            .iter()
+            .all(|(_, status)| *status == HarmonyStatus::Valid)
+    );
+
+    let canonical = artifact.canonical().expect("canonical module");
+    // Entry module's `main` stays stable at BSIR FunctionId(0) even though
+    // dependencies are merged in topological order before the entry module.
+    assert_eq!(canonical.module().functions[0].name_id, "main");
+    let verified = lbm_verifier::verify(&canonical, &config().policy)
+        .expect("independent verifier accepts linked binary");
+    let mut host = DenyAllHost;
+    let outcome = Runtime::new(ExecutionConfig::default())
+        .bind_policy(&config().policy)
+        .run_with_inputs(&verified, &[], &mut host)
+        .expect("linked binary executes");
+    assert_eq!(outcome.result.outputs, vec![Value::U64(3072)]);
+}
+
+#[test]
+fn multi_module_rejects_missing_cycle_traversal_and_name_mismatch() {
+    let missing = assert_link_error(
+        &error_fixture("missing_import.knot"),
+        "K201",
+        "unknown module",
+    );
+    assert!(missing[0].message.contains("missing_import.knot:2:8"));
+
+    let cycle = assert_link_error(&error_fixture("cycle_a.knot"), "K201", "circular import");
+    assert!(cycle[0].message.contains("cycle_b.knot:2:8"));
+
+    let traversal = assert_link_error(&error_fixture("traversal.knot"), "K201", "invalid import");
+    assert_eq!(traversal.len(), 5);
+    assert!(traversal[0].message.contains("traversal.knot:2:8"));
+
+    let mismatch = assert_link_error(
+        &error_fixture("name_mismatch.knot"),
+        "K201",
+        "module name mismatch",
+    );
+    assert!(mismatch[0].message.contains("name_mismatch.knot:2:8"));
+    assert_eq!(mismatch[0].related.len(), 1);
+    assert_eq!(
+        mismatch[0].related[0].code,
+        knot_diagnostics::DiagnosticCode::K201
+    );
+}
+
+#[test]
+fn multi_module_rejects_duplicates_with_real_file_locations() {
+    for (name, needle) in [
+        ("duplicate_main.knot", "duplicate function `main`"),
+        ("duplicate_module_name.knot", "duplicate module name"),
+    ] {
+        let path = error_fixture(name);
+        let (sources, diagnostics) = match knot_compiler::load_modules_with_sources(
+            &path.to_string_lossy(),
+            &[],
+            &knot_compiler::ModuleLimits::default(),
+        ) {
+            Ok(loaded) => {
+                let (_, _, diagnostics) = knot_compiler::analyze_loaded(&loaded, &config());
+                (loaded.sources, diagnostics)
+            }
+            Err((sources, error)) => (sources, error_diagnostics(&error)),
+        };
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.code.as_str() == "K201" && d.message.contains(needle)),
+            "expected `{needle}` in {diagnostics:?}"
+        );
+        for diagnostic in &diagnostics {
+            if let Some(span) = diagnostic.span {
+                let location = sources.location(span).unwrap_or_else(|| {
+                    panic!("span must resolve to a real source file: {diagnostic}")
+                });
+                assert!(location.contains(".knot:"), "{location}");
+                assert!(!location.contains("<input>"), "{location}");
+            }
+        }
+    }
+}
+
+#[test]
+fn multi_module_deterministic_rebuild_and_dependency_hash_propagation() {
+    let work = std::env::temp_dir().join(format!("knot-suite-multi-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&work);
+    fs::create_dir_all(&work).expect("create work dir");
+    for name in ["base.knot", "helper.knot", "main.knot"] {
+        let content = fs::read_to_string(knot_fixture("multi").join(name)).expect("fixture");
+        fs::write(work.join(name), content).expect("copy fixture");
+    }
+    let entry = work.join("main.knot").to_string_lossy().into_owned();
+
+    let first =
+        knot_compiler::compile_file_with_paths(&entry, &[], &config()).expect("first linked build");
+    let second = knot_compiler::compile_file_with_paths(&entry, &[], &config())
+        .expect("second linked build");
+    assert_eq!(first.binary, second.binary);
+    assert_eq!(first.source_hash, second.source_hash);
+    assert_eq!(first.ksir_hash, second.ksir_hash);
+    assert_eq!(first.binary_hash, second.binary_hash);
+
+    // Changing a transitive dependency must change the merged unit's hashes.
+    let base = work.join("base.knot");
+    let updated = fs::read_to_string(&base)
+        .expect("base")
+        .replace("return 1024;", "return 2048;");
+    fs::write(&base, updated).expect("update base dependency");
+    let third =
+        knot_compiler::compile_file_with_paths(&entry, &[], &config()).expect("third linked build");
+    assert_ne!(first.source_hash, third.source_hash);
+    assert_ne!(first.ksir_hash, third.ksir_hash);
+    assert_ne!(first.binary_hash, third.binary_hash);
+
+    let canonical = third.canonical().expect("canonical module");
+    let verified = lbm_verifier::verify(&canonical, &config().policy)
+        .expect("independent verifier accepts updated binary");
+    let mut host = DenyAllHost;
+    let outcome = Runtime::new(ExecutionConfig::default())
+        .bind_policy(&config().policy)
+        .run_with_inputs(&verified, &[], &mut host)
+        .expect("updated binary executes");
+    assert_eq!(outcome.result.outputs, vec![Value::U64(6144)]);
+
+    let _ = fs::remove_dir_all(&work);
+}
+
+#[test]
+fn multi_module_module_paths_and_resource_limits_are_enforced() {
+    let dir = knot_fixture("multi").to_string_lossy().into_owned();
+    let loaded = knot_compiler::load_modules(
+        &multi_main().to_string_lossy(),
+        &[dir.clone(), dir],
+        &knot_compiler::ModuleLimits::default(),
+    )
+    .expect("explicit module paths resolve deterministically");
+    assert_eq!(
+        loaded.order,
+        vec!["base", "helper", "knot.example.multi.main"]
+    );
+    assert_eq!(loaded.sources.len(), 3);
+    assert_eq!(loaded.known_modules.len(), 3);
+
+    let entry = multi_main().to_string_lossy().into_owned();
+    for (limits, code) in [
+        (
+            knot_compiler::ModuleLimits {
+                max_modules: 2,
+                ..Default::default()
+            },
+            "K201",
+        ),
+        (
+            knot_compiler::ModuleLimits {
+                max_depth: 1,
+                ..Default::default()
+            },
+            "K201",
+        ),
+        (
+            knot_compiler::ModuleLimits {
+                max_total_bytes: 128,
+                ..Default::default()
+            },
+            "K201",
+        ),
+    ] {
+        let error = knot_compiler::load_modules(&entry, &[], &limits)
+            .expect_err("resource ceiling must reject the module graph");
+        assert!(
+            codes(&error).contains(code),
+            "expected {code} for limits {limits:?}, got: {error}"
+        );
+    }
 }

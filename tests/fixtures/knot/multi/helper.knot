@@ -1,0 +1,17 @@
+module "helper";
+import "base";
+effect PURE;
+
+harmony material_symbol Counter -> CountView {
+    mapping "scalar projection";
+}
+harmony symbol_meaning CountView -> Compute {
+    condition "declared intent";
+}
+harmony material_meaning Counter -> Compute {
+    condition "pure state";
+}
+
+fn double(x: u64) -> u64 {
+    return x * 2;
+}

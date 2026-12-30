@@ -198,3 +198,64 @@ conformance artifact. A stable specification beyond the Architecture Draft and
 an external standardisation process remain outside repository control
 (ADR-022). The file pins reference 0.1 behaviour; any future format revision
 must add a new schema revision rather than editing `lbm-vectors/1` in place.
+
+## KnotLang golden vectors (`knotlang.json` / `knot-vectors/1`)
+
+`tests/vectors/knotlang.json` (`knot-vectors/1`) is the compiler-facing
+companion corpus, generated and replayed by `knot-vectors`
+(`knotlang/knot-vectors/`). It pins KnotLang 0.1 / compiler 0.3.0 behaviour on
+top of the frozen LBM 0.1 ABI (`LBM0/1`) and covers every committed fixture in
+`tests/fixtures/knot/` plus deterministic inline programs (operators, control
+flow, multiple functions, `hash`, `cap` authorization, structured-type
+metadata, runtime traps and diagnostic negative cases from `K001` to `K1001`).
+
+Document shape:
+
+```json
+{
+  "schema": "knot-vectors/1",
+  "compiler_version": "0.3.0",
+  "language_version": "0.1",
+  "target_abi": "LBM0/1",
+  "generator": "knot-vectors",
+  "digest": "<sha256 of compact JSON of vectors>",
+  "vectors": [
+    { "id": "fixture/hello", "family": "compile", "description": "...",
+      "input": { "encoding": "utf-8", "source_sha256": "...", "source": "..." },
+      "expect": { "status": "SUCCESS", "ksir_hash": "...", "binary_hash": "...",
+                  "binary_hex": "...", "harmony": { ... }, "verification": { ... },
+                  "execution": { ... }, "outputs": [ ... ], "diagnostics": [ ... ] } }
+  ]
+}
+```
+
+`digest` is the lower-case SHA-256 of the compact JSON encoding of `vectors`
+(`knot_vectors::vectors_digest`). Each `input` carries `encoding: "utf-8"`,
+`source_sha256` and either embedded `source`, a deterministic `synthetic`
+repeat recipe (used for the 4 MiB untrusted-input ceiling vector), or a linked
+fixture bundle (`entry`, `sources` and `source_sha256s` for multi-file module
+graphs). Successful
+entries record `expect.status: "SUCCESS"`, KSIR/binary hashes, canonical
+`binary_hex`, Harmony H1–H7 statuses, independent verification results and
+runtime outputs/evidence. Failed entries record `expect.status: "FAILED"` with
+the structured `K001`–`K1001` diagnostics. Runtime `evidence_digest` normalizes
+`ExecutionEvidence.timestamp` to `0` so the corpus stays byte-deterministic.
+
+Commands (same interface as `lbm-vectors`):
+
+```sh
+cargo run -q -p knot-vectors -- --root . --write              # regenerate the file
+cargo run -q -p knot-vectors -- --root . --check              # committed file must match fresh generation
+cargo run -q -p knot-vectors -- --root . --replay             # replay every vector from the file alone
+cargo run -q -p knot-vectors -- --root . --check --replay     # both (also run by scripts/check.sh)
+cargo run -q -p knot-vectors -- --root . --json               # machine-readable summary
+```
+
+With no action flag, `--check` and `--replay` both run. `--replay` verifies the
+document header and `digest`, reconstructs each source (including linked
+module bundles in a temporary directory) and checks its `source_sha256`,
+recompiles with the recorded host policy, independently
+re-verifies the binary with `lbm-verifier::verify`, executes it with
+`lbm-runtime::Runtime`, and compares every expectation; any mismatch fails
+closed with a non-zero exit code. Adding or editing a `.knot` fixture or
+changing compiler output requires `knot-vectors --write` and a reviewed diff.

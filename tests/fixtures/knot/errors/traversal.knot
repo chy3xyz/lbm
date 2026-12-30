@@ -1,0 +1,7 @@
+module "err.traversal";
+import "../multi/helper";
+import "sub/helper";
+import "/etc/passwd";
+import "helper.txt";
+import "helper.knot";
+effect PURE;

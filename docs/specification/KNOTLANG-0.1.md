@@ -50,12 +50,12 @@ budget fuel 100000 memory 65536 timeout 1000 input 4096 output 4096 capcalls 4;
 | `capability "<id>" <OP> "<resource>" [quota N] [scope "<text>"] [expiry N] [delegation_policy N] [revocation_id "<text>"] [authorized_by "<text>"];` | Explicit capability grant declaration with optional traceable authorization fields; never derived from natural language |
 | `budget fuel N memory N timeout N input N output N capcalls N;` | Resource budget; all non-zero limits required by LBM 0.1 |
 
-### 3.1 Imports and type declarations
+### 3.1 Imports, module linking and type declarations
 
 `import` and `type` may appear with the header or among top-level items:
 
 ```text
-import "knot.core.types";
+import "helper";
 
 type Point {
     x: u64;
@@ -66,9 +66,23 @@ type Status = Ok | Err(u64);
 
 | Declaration | Meaning |
 |---|---|
-| `import "<module.path>";` | Imported logical module path; empty or duplicate paths are rejected (`K201`) |
+| `import "<name>";` | Imported module name; deterministic mapping to `<module-path>/<name>.knot` (see below) |
 | `type Name { field: Type; ... }` | Struct-like named type with typed fields (§5.1) |
 | `type Name = A \| B(Type);` | Enum-like named type with `\|`-separated variants; a variant may carry one parenthesized payload type |
+
+#### 3.1.1 Deterministic module linking
+
+`knot-compiler` resolves `import "name";` before semantic analysis:
+
+1. **Search path.** `--module-path <dir>` (repeatable, max 32) lists search directories in priority order; when absent, the entry file's directory is used. The first existing `<dir>/<name>.knot` file (verified to stay inside the canonicalized search directory) is loaded. No implicit fallback to the entry directory exists when `--module-path` is given.
+2. **Fail-closed name validation.** `<name>` must be non-empty ASCII matching `[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*`: no leading/trailing dot, no `..`, no `/`, `\`, `:`, no `.knot` suffix and no other illegal characters. Absolute paths, parent-directory traversal, non-`.knot` targets and symlinks escaping the search directory are rejected (`K201`) before any file read.
+3. **Module identity.** An imported file's `module "<name>";` declaration must equal the import target name; mismatches are rejected (`K201`, with a `related` location pointing at the mismatched declaration). Two different files declaring the same logical module name are rejected as a duplicate module name (`K201`); duplicate imports within one file are also `K201`.
+4. **Dependency graph.** Imports are traversed depth-first in declaration order using post-order topological ordering (dependencies precede importers). Cycles are detected and reported with the full import chain (`K201`), as are missing modules (`K201`). All errors are deterministic and carry `file:line:column` locations via `knot-source::SourceId` / `SourceFile::line_col`.
+5. **Single compilation unit.** All loaded modules are merged into one AST in topological order and analyzed once. Functions, `material` / `symbol` / `meaning` nodes, `harmony` relations and `type` declarations from every module participate in the same KSIR, Harmony Sema and lowering pass; cross-module function calls and three-source relations are therefore valid. Imported `effect` and `capability` headers are merged in topological order (an imported capability without explicit `scope` keeps its own module name as scope). The entry module's `module` name and `budget` own the compilation unit; an imported `budget` declaration is rejected (`K201`) rather than silently ignored. All declarations share one global namespace, so duplicate function, node or type names across modules are rejected (`K201`). The entry module's `main` still maps to BSIR `FunctionId(0)` and a single canonical LBM 0.1 binary is emitted.
+6. **Hashes.** `source_hash` is SHA-256 over length-prefixed `(logical module name, per-module content hash)` chunks in topological order; `ksir_hash` covers the merged KSIR. Any semantic change in a dependency changes the merged KSIR and therefore the final `binary_hash`.
+7. **Resource ceilings (§10).** At most 64 modules, 4 MiB total source bytes, import depth 32; exceeding any ceiling fails closed (`K201` / `K001`).
+
+The string API `knot_compiler::compile(&str, &CompilerConfig)` keeps single-source semantics (imports are only syntax/name checked); file-based APIs (`compile_file`, `compile_file_with_paths`, `load_modules` + `compile_loaded`) link imports.
 
 ---
 
@@ -221,19 +235,19 @@ Harmony Sema returns `Valid`, `Invalid`, or `Undetermined` for each of H1–H7. 
 
 ```bash
 knot --version | -V [--json]               # compiler, language, KSIR and LBM versions
-knot check <file> [--json]                 # syntax, type, three-source checks
-knot build <file> [--out <path>] [--json]  # compile and emit canonical LBM binary
-knot explain [file] [--json]               # diagnostic code catalog or file explanations + relations
-knot inspect <file> [--json]               # KSIR hash, BSIR / binary structure
-knot verify <file> [--json]                # independent LBM 0.1 verifier (LBM0 binary only)
-knot run <file> [--input u64,..] [--json]  # re-verify then execute
+knot check <file> [--module-path <dir>] [--json]                 # syntax, type, three-source checks
+knot build <file> [--out <path>] [--module-path <dir>] [--json]  # compile and emit canonical LBM binary
+knot explain [file] [--module-path <dir>] [--json]               # diagnostic code catalog or file explanations + relations
+knot inspect <file> [--module-path <dir>] [--json]               # KSIR hash, BSIR / binary structure
+knot verify <file> [--json]                                      # independent LBM 0.1 verifier (LBM0 binary only)
+knot run <file> [--input u64,..] [--module-path <dir>] [--json]  # re-verify then execute
 ```
 
 Version constants are managed independently (ARCH-003 §14.1): `COMPILER_VERSION = "0.3.0"` (`knot-compiler`), `LANGUAGE_VERSION = "0.1"`, `KSIR_VERSION = "0.1"` (`knot-ksir`), and LBM `0.1` (`SPEC_VERSION_MAJOR.SPEC_VERSION_MINOR`). `--version` prints `knot 0.3.0 (KnotLang 0.1, KSIR 0.1, LBM 0.1)` or a `command: "version"` JSON envelope with `compiler_version`, `language_version`, `ksir_version` and `lbm_version`.
 
 `knot explain` without a file prints the stable diagnostic catalog (code, category, meaning and description); with `<file>` it renders the file's diagnostics with code explanations plus KSIR three-source nodes/relations and Harmony statuses. `knot verify` accepts **only LBM Binary** with magic `LBM0` (`.knot` source and other non-LBM0 inputs are rejected explicitly; build source first with `knot build`).
 
-`--grant OPERATION[:REVOCATION_ID[:QUOTA]]` adds a host capability grant to `VerifyPolicy` (up to 64, repeatable/comma-separated); lowering and independent verification reject declarations not covered by the host grants. `--effect <NAME>` adds an effect bit to the host `VerifyPolicy` for `build`, `verify` and `run`; `--input <u64,..>` supplies at most 64 `u64` inputs to `run`. The default policy is deny-by-default (`PURE`, no capability grants). `run` always re-verifies before executing; unverified binaries never reach the interpreter. Runtime side effects remain denied by `DenyAllHost` even with policy grants. `run` emits structured `ExecutionEvidence` (`evidence` object with `module_hash`, `policy_hash`, `verifier_version`, `status`, `fuel_consumed`, `memory_peak`, `outputs_digest`, `outputs_count`, `emitted_count`, `timestamp`) plus its `evidence_digest`.
+`--module-path <dir>` (repeatable, max 32; default: entry file's directory) sets the module search directories used to resolve `import "name";` as `<dir>/name.knot` for `check`, `build`, `inspect`, `explain` and `run` (§3.1.1); `check --json` includes the topological `modules` list. `--grant OPERATION[:REVOCATION_ID[:QUOTA]]` adds a host capability grant to `VerifyPolicy` (up to 64, repeatable/comma-separated); lowering and independent verification reject declarations not covered by the host grants. `--effect <NAME>` adds an effect bit to the host `VerifyPolicy` for `build`, `verify` and `run`; `--input <u64,..>` supplies at most 64 `u64` inputs to `run`. The default policy is deny-by-default (`PURE`, no capability grants). `run` always re-verifies before executing; unverified binaries never reach the interpreter. Runtime side effects remain denied by `DenyAllHost` even with policy grants. `run` emits structured `ExecutionEvidence` (`evidence` object with `module_hash`, `policy_hash`, `verifier_version`, `status`, `fuel_consumed`, `memory_peak`, `outputs_digest`, `outputs_count`, `emitted_count`, `timestamp`) plus its `evidence_digest`.
 
 All commands share a uniform JSON envelope when `--json` is set: success prints `ok: true` with `command` and `compiler_version`; every failure prints a single `ok: false` envelope with `command`, `compiler_version`, `error`, `diagnostics` (and `explanations` for `explain`) and exits with code 1.
 
@@ -243,7 +257,7 @@ All commands share a uniform JSON envelope when `--json` is set: success prints 
 
 Stable codes (ARCH-003 §12.2): `K001` lexical, `K101` syntax, `K201` resolution, `K301` type, `K401` material, `K501` symbol, `K601` meaning, `K701` material-symbol, `K702` symbol-meaning, `K703` material-meaning, `K704` global harmony, `K801` lowering, `K901` encoding, `K1001` LBM verification. `knot explain` prints the catalog.
 
-`Diagnostic::render(Some(&SourceFile))` renders `error[Kxxx] <category> at <name>:<line>:<column>: <message>` with optional `help:` and `related [Kxxx] at <location>: <message>` lines; without source it prints the raw span. JSON diagnostics carry `code`, `category`, `severity`, `description` (stable code meaning), `message`, `span`, `related` and `help`. LBM verifier diagnostics are wrapped as `K1001` with `lbm_code`, `function`, `block`, `instruction` and `opcode`.
+`Diagnostic::render(Some(&SourceFile))` renders `error[Kxxx] <category> at <name>:<line>:<column>: <message>` with optional `help:` and `related [Kxxx] at <location>: <message>` lines; without source it prints the raw span. JSON diagnostics carry `code`, `category`, `severity`, `description` (stable code meaning), `message`, `span`, `location` (`file:line:column` resolved from the source map, `null` when no source is known), `related` (with per-related `location`) and `help`. Module linking errors reuse `K201` (missing/cyclic/invalid import, module name mismatch, duplicate module/function/node/type) and `K001` (per-file size ceiling); no new diagnostic codes are introduced. LBM verifier diagnostics are wrapped as `K1001` with `lbm_code`, `function`, `block`, `instruction` and `opcode`.
 
 ---
 
@@ -306,4 +320,8 @@ Expected result: `U64(2097152)`, `status: Returned`, Harmony Sema `Valid`, LBM 0
 `knot-lexer` caps source size at `MAX_SOURCE_BYTES = 4 MiB`, token count at
 20 000 and literal length at 64 KiB (`K101`). `knot-parser` caps recursion at
 `MAX_DEPTH = 64` (`K001`) and `knot-compiler` rejects oversized sources before
-lexing. `knot-ksir` decoding enforces its own size, count and depth ceilings.
+lexing. For multi-file linking, `knot-compiler` additionally caps the module
+graph at 64 files, 4 MiB total source bytes and import depth 32 (`ModuleLimits`,
+`K201` / `K001`), and rejects path traversal and non-`.knot` targets before any
+file read (§3.1.1). `knot-ksir` decoding enforces its own size, count and depth
+ceilings.

@@ -1,0 +1,3 @@
+module "same_name";
+import "same_name";
+effect PURE;

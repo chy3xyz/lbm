@@ -6,7 +6,15 @@
 //! The compiler runs Frontend → KSIR → Harmony Sema → Lowering → LBM Encoding
 //! → Independent Verification. A compilation never returns a binary when any
 //! semantic or verification error is present.
+//!
+//! [`compile`] keeps single-source string semantics for API compatibility.
+//! [`load_modules`] + [`compile_loaded`] (or [`compile_file_with_paths`])
+//! perform deterministic multi-file module linking: all imported `.knot` files
+//! are merged into one AST compilation unit before semantic analysis.
 
+pub mod module;
+
+use std::collections::HashSet;
 use std::fmt;
 
 use knot_diagnostics::{Diagnostic, DiagnosticCode};
@@ -14,13 +22,17 @@ use knot_harmony::HarmonyResult;
 use knot_ksir::{KsirModule, ksir_hash};
 use knot_lowering::{LoweringContext, LoweringMetadata, TargetVersion, lower_ksir};
 use knot_parser::parse;
-use knot_sema::{SemaConfig, analyze};
+use knot_sema::{SemaConfig, analyze, analyze_with_imports};
 use knot_source::{SourceFile, SourceId};
 use lbm_canonical::CanonicalModule;
 use lbm_core::Hash256;
 use lbm_encoder::{encode_canonical, encode_to_canonical};
 use lbm_hash::{module_hash, sha256};
 use lbm_verifier::{VerificationReport, VerifiedModule, VerifyPolicy, verify};
+pub use module::{
+    LoadedModules, MAX_DEPTH, MAX_MODULE_PATHS, MAX_MODULES, MAX_TOTAL_SOURCE_BYTES, ModuleLimits,
+    SourceMap, load_modules, load_modules_with_sources,
+};
 
 /// Compiler version, managed independently from the language version (§14.1).
 pub const COMPILER_VERSION: &str = "0.3.0";
@@ -65,6 +77,17 @@ impl Default for CompilerConfig {
         }
     }
 }
+
+/// Outcome of a semantic analysis pass (KSIR, Harmony evidence, diagnostics).
+pub type AnalysisOutcome = (Option<KsirModule>, Option<HarmonyResult>, Vec<Diagnostic>);
+
+/// Outcome of loading a module graph and analyzing its merged AST.
+pub type LoadedAnalysisOutcome = (
+    LoadedModules,
+    Option<KsirModule>,
+    Option<HarmonyResult>,
+    Vec<Diagnostic>,
+);
 
 /// Compilation outcome status (§10.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -209,6 +232,10 @@ impl fmt::Display for CompilationError {
 impl std::error::Error for CompilationError {}
 
 /// Compile `source` into a canonical LBM 0.1 binary.
+///
+/// This string entry point keeps single-source semantics (imports are only
+/// syntax/name checked). For real multi-file linking use [`load_modules`] with
+/// [`compile_loaded`], or [`compile_file_with_paths`].
 pub fn compile(
     source: &str,
     config: &CompilerConfig,
@@ -220,7 +247,112 @@ pub fn compile(
             source.len(),
         )]));
     }
+    validate_gates(config)?;
 
+    let source_file = SourceFile::new(SourceId(0), "<input>", source);
+    let source_hash = sha256(source.as_bytes());
+    let mut diagnostics = Vec::new();
+
+    let parsed = parse(&source_file);
+    diagnostics.extend(parsed.diagnostics);
+    if has_errors(&diagnostics) {
+        return Err(CompilationError::Diagnostics(diagnostics));
+    }
+    let Some(ast) = parsed.module else {
+        return Err(CompilationError::Diagnostics(diagnostics));
+    };
+
+    compile_ast(&ast, source_hash, &HashSet::new(), config, diagnostics)
+}
+
+/// Compile a previously linked [`LoadedModules`] unit into one canonical LBM
+/// 0.1 binary.
+pub fn compile_loaded(
+    loaded: &LoadedModules,
+    config: &CompilerConfig,
+) -> Result<CompilationArtifact, CompilationError> {
+    validate_gates(config)?;
+    compile_ast(
+        &loaded.ast,
+        loaded.source_hash,
+        &loaded.known_modules,
+        config,
+        loaded.diagnostics.clone(),
+    )
+}
+
+/// Load `path` and its transitive imports from `module_paths` (default: the
+/// entry file's directory) and compile the merged unit into one LBM 0.1 binary.
+pub fn compile_file_with_paths(
+    path: &str,
+    module_paths: &[String],
+    config: &CompilerConfig,
+) -> Result<CompilationArtifact, CompilationError> {
+    let loaded = load_modules(path, module_paths, &ModuleLimits::default())?;
+    compile_loaded(&loaded, config)
+}
+
+/// Compile a KnotLang source file into a canonical LBM binary.
+///
+/// Uses the entry file's directory as the module search path, so imported
+/// modules are linked deterministically.
+pub fn compile_file(
+    path: &str,
+    config: &CompilerConfig,
+) -> Result<CompilationArtifact, CompilationError> {
+    compile_file_with_paths(path, &[], config)
+}
+
+/// Stop at semantic analysis and return KSIR plus Harmony results for tooling.
+pub fn analyze_source(source: &str, config: &CompilerConfig) -> AnalysisOutcome {
+    if source.len() > knot_parser::MAX_SOURCE_BYTES {
+        return (None, None, vec![source_too_large(source.len())]);
+    }
+    let source_file = SourceFile::new(SourceId(0), "<input>", source);
+    let parsed = parse(&source_file);
+    let mut diagnostics = parsed.diagnostics;
+    let Some(ast) = parsed.module else {
+        return (None, None, diagnostics);
+    };
+    let sema = analyze(
+        &ast,
+        &SemaConfig {
+            source_hash: hex(&sha256(source.as_bytes())),
+            target_abi: config.target.abi(),
+        },
+    );
+    diagnostics.extend(sema.diagnostics);
+    (sema.ksir, sema.harmony, diagnostics)
+}
+
+/// Stop at semantic analysis for a linked [`LoadedModules`] unit.
+pub fn analyze_loaded(loaded: &LoadedModules, config: &CompilerConfig) -> AnalysisOutcome {
+    let mut diagnostics = loaded.diagnostics.clone();
+    let sema = analyze_with_imports(
+        &loaded.ast,
+        &SemaConfig {
+            source_hash: hex(&loaded.source_hash),
+            target_abi: config.target.abi(),
+        },
+        &loaded.known_modules,
+    );
+    diagnostics.extend(sema.diagnostics);
+    (sema.ksir, sema.harmony, diagnostics)
+}
+
+/// Load a file and stop at semantic analysis, returning the source map for
+/// exact `file:line:column` diagnostic rendering.
+pub fn analyze_file_with_paths(
+    path: &str,
+    module_paths: &[String],
+    config: &CompilerConfig,
+) -> Result<LoadedAnalysisOutcome, CompilationError> {
+    let loaded = load_modules(path, module_paths, &ModuleLimits::default())?;
+    let (ksir, harmony, diagnostics) = analyze_loaded(&loaded, config);
+    Ok((loaded, ksir, harmony, diagnostics))
+}
+
+fn validate_gates(config: &CompilerConfig) -> Result<(), CompilationError> {
     // §11.3.1/2/8: verification gates are mandatory configuration, never
     // bypassable switches. Keep the §10.1 config fields, but reject `false`.
     let mut disabled = Vec::new();
@@ -244,29 +376,27 @@ pub fn compile(
             .with_help("set verify_lbm = true; the independent LBM verifier must run"),
         );
     }
-    if !disabled.is_empty() {
-        return Err(CompilationError::Diagnostics(disabled));
+    if disabled.is_empty() {
+        Ok(())
+    } else {
+        Err(CompilationError::Diagnostics(disabled))
     }
+}
 
-    let source_file = SourceFile::new(SourceId(0), "<input>", source);
-    let source_hash = sha256(source.as_bytes());
-    let mut diagnostics = Vec::new();
-
-    let parsed = parse(&source_file);
-    diagnostics.extend(parsed.diagnostics);
-    if has_errors(&diagnostics) {
-        return Err(CompilationError::Diagnostics(diagnostics));
-    }
-    let Some(ast) = parsed.module else {
-        return Err(CompilationError::Diagnostics(diagnostics));
-    };
-
-    let sema = analyze(
-        &ast,
+fn compile_ast(
+    ast: &knot_ast::Module,
+    source_hash: Hash256,
+    known_modules: &HashSet<String>,
+    config: &CompilerConfig,
+    mut diagnostics: Vec<Diagnostic>,
+) -> Result<CompilationArtifact, CompilationError> {
+    let sema = analyze_with_imports(
+        ast,
         &SemaConfig {
             source_hash: hex(&source_hash),
             target_abi: config.target.abi(),
         },
+        known_modules,
     );
     diagnostics.extend(sema.diagnostics);
     if has_errors(&diagnostics) {
@@ -339,48 +469,8 @@ pub fn compile(
     )
 }
 
-/// Compile a KnotLang source file into a canonical LBM binary.
-pub fn compile_file(
-    path: &str,
-    config: &CompilerConfig,
-) -> Result<CompilationArtifact, CompilationError> {
-    let source = std::fs::read_to_string(path).map_err(|error| {
-        CompilationError::Diagnostics(vec![Diagnostic::error(
-            DiagnosticCode::K101,
-            format!("cannot read `{path}`: {error}"),
-            None,
-        )])
-    })?;
-    compile(&source, config)
-}
-
-/// Stop at semantic analysis and return KSIR plus Harmony results for tooling.
-pub fn analyze_source(
-    source: &str,
-    config: &CompilerConfig,
-) -> (Option<KsirModule>, Option<HarmonyResult>, Vec<Diagnostic>) {
-    if source.len() > knot_parser::MAX_SOURCE_BYTES {
-        return (None, None, vec![source_too_large(source.len())]);
-    }
-    let source_file = SourceFile::new(SourceId(0), "<input>", source);
-    let parsed = parse(&source_file);
-    let mut diagnostics = parsed.diagnostics;
-    let Some(ast) = parsed.module else {
-        return (None, None, diagnostics);
-    };
-    let sema = analyze(
-        &ast,
-        &SemaConfig {
-            source_hash: hex(&sha256(source.as_bytes())),
-            target_abi: config.target.abi(),
-        },
-    );
-    diagnostics.extend(sema.diagnostics);
-    (sema.ksir, sema.harmony, diagnostics)
-}
-
 /// K001 boundary diagnostic for sources exceeding `MAX_SOURCE_BYTES` (§11.2).
-fn source_too_large(len: usize) -> Diagnostic {
+pub(crate) fn source_too_large(len: usize) -> Diagnostic {
     Diagnostic::error(
         DiagnosticCode::K001,
         format!(

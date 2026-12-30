@@ -1,0 +1,2 @@
+module "same_name";
+effect PURE;

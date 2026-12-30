@@ -546,3 +546,271 @@ fn run_reports_structured_execution_evidence() {
     }
     let _ = fs::remove_file(&out);
 }
+
+fn fixture_dir(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/knot")
+        .join(name)
+        .canonicalize()
+        .expect("fixture directory exists")
+}
+
+fn multi_fixture(name: &str) -> String {
+    fixture_dir("multi")
+        .join(name)
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn error_fixture(name: &str) -> String {
+    fixture_dir("errors")
+        .join(name)
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn diagnostic_codes(json: &serde_json::Value) -> Vec<&str> {
+    json["diagnostics"]
+        .as_array()
+        .expect("diagnostics array")
+        .iter()
+        .map(|d| d["code"].as_str().expect("diagnostic code"))
+        .collect()
+}
+
+#[test]
+fn multi_module_check_build_inspect_and_run_link_all_files() {
+    let main = multi_fixture("main.knot");
+    let out = temp_file("multi-module.lbm", b"");
+    let bin = out.to_string_lossy().into_owned();
+
+    let (ok, stdout, stderr) = run(&["check", &main, "--json"]);
+    assert!(ok, "check failed: {stderr}");
+    let check: serde_json::Value = serde_json::from_str(&stdout).expect("valid JSON");
+    assert_eq!(check["ok"], true);
+    assert_eq!(
+        check["modules"],
+        serde_json::json!(["base", "helper", "knot.example.multi.main"])
+    );
+
+    let (ok, stdout, stderr) = run(&["build", &main, "--out", &bin, "--json"]);
+    assert!(ok, "build failed: {stderr}");
+    let build: serde_json::Value = serde_json::from_str(&stdout).expect("valid JSON");
+    assert_eq!(build["ok"], true);
+    assert_eq!(build["verified"], true);
+    assert_eq!(build["harmony_passed"], true);
+
+    let (ok, stdout, stderr) = run(&["inspect", &main, "--json"]);
+    assert!(ok, "inspect source failed: {stderr}");
+    let inspect_src: serde_json::Value = serde_json::from_str(&stdout).expect("valid JSON");
+    assert_eq!(inspect_src["materials"], 1);
+    assert_eq!(inspect_src["ksir_hash"], build["ksir_hash"]);
+    assert_eq!(inspect_src["binary_hash"], build["binary_hash"]);
+
+    let (ok, stdout, stderr) = run(&["inspect", &bin, "--json"]);
+    assert!(ok, "inspect binary failed: {stderr}");
+    let inspect_bin: serde_json::Value = serde_json::from_str(&stdout).expect("valid JSON");
+    assert_eq!(inspect_bin["module_hash"], build["binary_hash"]);
+
+    // Cross-module function calls: base_number() = 1024, double() = 2048,
+    // main() returns 2048 + 1024 = 3072.
+    let (ok, stdout, stderr) = run(&["run", &main, "--json"]);
+    assert!(ok, "run source failed: {stderr}");
+    let run_src: serde_json::Value = serde_json::from_str(&stdout).expect("valid JSON");
+    assert_eq!(run_src["outputs"][0], "U64(3072)");
+    assert_eq!(run_src["evidence"]["module_hash"], build["binary_hash"]);
+
+    let (ok, stdout, stderr) = run(&["run", &bin, "--json"]);
+    assert!(ok, "run binary failed: {stderr}");
+    let run_bin: serde_json::Value = serde_json::from_str(&stdout).expect("valid JSON");
+    assert_eq!(run_bin["outputs"][0], "U64(3072)");
+
+    let _ = fs::remove_file(&out);
+}
+
+#[test]
+fn module_path_is_repeatable_and_rejects_missing_value() {
+    let dir = fixture_dir("multi");
+    let dir_str = dir.to_string_lossy().into_owned();
+    let entry = temp_file(
+        "external-entry.knot",
+        b"module \"external.entry\";\nimport \"helper\";\neffect PURE;\nfn main() -> u64 { return double(base_number()); }\n",
+    );
+    let entry_str = entry.to_string_lossy().into_owned();
+    let out = temp_file("external-module-path.lbm", b"");
+    let bin = out.to_string_lossy().into_owned();
+
+    let (ok, stdout, stderr) = run(&[
+        "build",
+        &entry_str,
+        "--module-path",
+        &dir_str,
+        "--module-path",
+        &dir_str,
+        "--out",
+        &bin,
+        "--json",
+    ]);
+    assert!(ok, "build with --module-path failed: {stderr}");
+    let build: serde_json::Value = serde_json::from_str(&stdout).expect("valid JSON");
+    assert_eq!(build["ok"], true);
+
+    let (ok, stdout, stderr) = run(&["run", &bin, "--json"]);
+    assert!(ok, "run failed: {stderr}");
+    let executed: serde_json::Value = serde_json::from_str(&stdout).expect("valid JSON");
+    assert_eq!(executed["outputs"][0], "U64(2048)");
+
+    assert_failure_envelope(&["check", &entry_str, "--module-path", "--json"], "check");
+    let (ok, stdout, stderr) = run(&["run", &entry_str, "--module-path", &dir_str, "--json"]);
+    assert!(ok, "run source with --module-path failed: {stderr}");
+    let executed: serde_json::Value = serde_json::from_str(&stdout).expect("valid JSON");
+    assert_eq!(executed["outputs"][0], "U64(2048)");
+    let _ = fs::remove_file(&entry);
+    let _ = fs::remove_file(&out);
+}
+
+#[test]
+fn missing_import_reports_k201_with_exact_location() {
+    let path = error_fixture("missing_import.knot");
+    let json = assert_failure_envelope(&["check", &path, "--json"], "check");
+    assert!(diagnostic_codes(&json).contains(&"K201"), "{json}");
+    let diagnostic = &json["diagnostics"][0];
+    assert_eq!(diagnostic["location"], "missing_import.knot:2:8");
+    assert!(
+        diagnostic["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("unknown module `no_such_module`")),
+        "{json}"
+    );
+    assert_failure_envelope(&["build", &path, "--json"], "build");
+}
+
+#[test]
+fn circular_import_reports_k201() {
+    let path = error_fixture("cycle_a.knot");
+    let json = assert_failure_envelope(&["check", &path, "--json"], "check");
+    assert!(diagnostic_codes(&json).contains(&"K201"), "{json}");
+    assert!(
+        json["diagnostics"]
+            .as_array()
+            .expect("diagnostics")
+            .iter()
+            .any(|d| d["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("circular import"))),
+        "{json}"
+    );
+    assert_failure_envelope(&["build", &path, "--json"], "build");
+}
+
+#[test]
+fn path_traversal_imports_fail_closed() {
+    let path = error_fixture("traversal.knot");
+    let json = assert_failure_envelope(&["check", &path, "--json"], "check");
+    let codes = diagnostic_codes(&json);
+    assert_eq!(
+        codes.len(),
+        5,
+        "every invalid import must be rejected: {json}"
+    );
+    assert!(codes.iter().all(|code| *code == "K201"), "{json}");
+    assert!(
+        json["diagnostics"]
+            .as_array()
+            .expect("diagnostics")
+            .iter()
+            .all(|d| d["message"].as_str().is_some_and(|m| {
+                m.contains("invalid import") || m.contains("unknown module `helper.txt`")
+            })),
+        "{json}"
+    );
+    assert_eq!(json["diagnostics"][0]["location"], "traversal.knot:2:8");
+}
+
+#[test]
+fn module_name_mismatch_reports_k201_with_related_location() {
+    let path = error_fixture("name_mismatch.knot");
+    let json = assert_failure_envelope(&["check", &path, "--json"], "check");
+    assert!(diagnostic_codes(&json).contains(&"K201"), "{json}");
+    let diagnostic = &json["diagnostics"][0];
+    assert_eq!(diagnostic["location"], "name_mismatch.knot:2:8");
+    assert!(
+        diagnostic["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("module name mismatch")),
+        "{json}"
+    );
+    assert_eq!(diagnostic["related"][0]["location"], "wrong_name.knot:1:8");
+}
+
+#[test]
+fn duplicate_declaration_across_modules_reports_k201() {
+    for fixture in ["duplicate_main.knot", "duplicate_module_name.knot"] {
+        let path = error_fixture(fixture);
+        let json = assert_failure_envelope(&["check", &path, "--json"], "check");
+        assert!(diagnostic_codes(&json).contains(&"K201"), "{json}");
+        assert!(
+            json["diagnostics"]
+                .as_array()
+                .expect("diagnostics")
+                .iter()
+                .any(|d| d["location"]
+                    .as_str()
+                    .is_some_and(|loc| loc.contains(".knot:"))),
+            "diagnostic must name a real file: {json}"
+        );
+    }
+}
+
+#[test]
+fn multi_module_rebuild_is_deterministic_and_dependency_change_changes_hashes() {
+    let dir = temp_file("multi-det-dir", b"")
+        .parent()
+        .expect("parent")
+        .to_path_buf();
+    let work = dir.join(format!("knot-multi-det-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&work);
+    fs::create_dir_all(&work).expect("create work dir");
+    for name in ["base.knot", "helper.knot", "main.knot"] {
+        let content = fs::read_to_string(fixture_dir("multi").join(name)).expect("fixture");
+        fs::write(work.join(name), content).expect("copy fixture");
+    }
+    let main = work.join("main.knot").to_string_lossy().into_owned();
+    let out = work.join("out.lbm");
+    let bin = out.to_string_lossy().into_owned();
+
+    let (ok, first, stderr) = run(&["build", &main, "--out", &bin, "--json"]);
+    assert!(ok, "first build failed: {stderr}");
+    let first: serde_json::Value = serde_json::from_str(&first).expect("valid JSON");
+    let first_bytes = fs::read(&out).expect("first binary");
+    let (ok, second, stderr) = run(&["build", &main, "--out", &bin, "--json"]);
+    assert!(ok, "second build failed: {stderr}");
+    let second: serde_json::Value = serde_json::from_str(&second).expect("valid JSON");
+    assert_eq!(first["binary_hash"], second["binary_hash"]);
+    assert_eq!(first["source_hash"], second["source_hash"]);
+    assert_eq!(first["ksir_hash"], second["ksir_hash"]);
+    assert_eq!(first_bytes, fs::read(&out).expect("second binary"));
+
+    let helper = work.join("helper.knot");
+    let updated = fs::read_to_string(&helper)
+        .expect("helper")
+        .replace("return x * 2;", "return x * 3;");
+    assert_ne!(
+        updated,
+        fs::read_to_string(&helper).expect("helper original")
+    );
+    fs::write(&helper, updated).expect("update dependency");
+    let (ok, third, stderr) = run(&["build", &main, "--out", &bin, "--json"]);
+    assert!(ok, "third build failed: {stderr}");
+    let third: serde_json::Value = serde_json::from_str(&third).expect("valid JSON");
+    assert_ne!(first["source_hash"], third["source_hash"]);
+    assert_ne!(first["ksir_hash"], third["ksir_hash"]);
+    assert_ne!(first["binary_hash"], third["binary_hash"]);
+
+    let (ok, stdout, stderr) = run(&["run", &bin, "--json"]);
+    assert!(ok, "run failed: {stderr}");
+    let executed: serde_json::Value = serde_json::from_str(&stdout).expect("valid JSON");
+    assert_eq!(executed["outputs"][0], "U64(4096)");
+
+    let _ = fs::remove_dir_all(&work);
+}

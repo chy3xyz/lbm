@@ -203,6 +203,7 @@ dependencies = [
 name = "knot-compiler"
 version = "0.1.0"
 dependencies = [
+ "knot-ast",
  "knot-diagnostics",
  "knot-harmony",
  "knot-ksir",
@@ -345,6 +346,30 @@ name = "knot-types"
 version = "0.1.0"
 dependencies = [
  "knot-diagnostics",
+]
+
+[[package]]
+name = "knot-vectors"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "knot-compiler",
+ "knot-diagnostics",
+ "knot-harmony",
+ "knot-ksir",
+ "lbm-canonical",
+ "lbm-capability",
+ "lbm-core",
+ "lbm-evidence",
+ "lbm-interpreter",
+ "lbm-ir",
+ "lbm-parser",
+ "lbm-runtime",
+ "lbm-verifier",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror",
 ]
 
 [[package]]

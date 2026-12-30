@@ -1,0 +1,7 @@
+module "knot.example.hello";
+
+effect PURE;
+
+material Counter {
+    property value: u64;
+    state Re

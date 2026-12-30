@@ -10,6 +10,22 @@ with every entry.
 
 ### Added
 
+- **KnotLang module linking, fuzz boundaries and golden vectors.** `import`
+  now resolves a deterministic multi-file module graph (`--module-path`,
+  repeatable): DFS post-order topological loading with cycle, missing-module,
+  duplicate, path-traversal and size/depth bounds (64 files / 4 MiB / depth 32),
+  per-file `SourceId` diagnostics with `file:line:column`, merged KSIR so
+  cross-module functions, three-source nodes and Harmony relations participate
+  in one LBM 0.1 binary, and a `source_hash` covering all linked modules in
+  topological order. Three new cargo-fuzz targets (`knot_parse`,
+  `knot_ksir_decode`, `knot_compile_pipeline`) with committed seed corpora are
+  wired into `scripts/fuzz-targets.sh` and CI (nine targets total). New
+  `knotlang/knot-vectors` crate generates and replays `knot-vectors/1`
+  (`tests/vectors/knotlang.json`, 36 vectors) with independent LBM verification
+  and execution, enforced in `scripts/check.sh`. New
+  `docs/guide/KNOTLANG.md` user guide. Workspace test count is 611 total; 0.1
+  format, verifier, runtime and pinned hashes are unchanged.
+
 - **KnotLang usability, short-circuit and differential acceptance batch.** Two
   real execution-semantics gaps were found and fixed while completing the
   ARCH-003 §13.1 test layering: `main` is now lowered as BSIR `FunctionId(0)`

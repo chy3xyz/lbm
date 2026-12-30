@@ -1,0 +1,3 @@
+module "err.missing";
+import "no_such_module";
+effect PURE;

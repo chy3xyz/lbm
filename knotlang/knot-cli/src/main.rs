@@ -5,7 +5,8 @@
 use std::process::ExitCode;
 
 use knot_compiler::{
-    COMPILER_VERSION, CompilationError, CompilerConfig, LANGUAGE_VERSION, analyze_source, compile,
+    COMPILER_VERSION, CompilationError, CompilerConfig, LANGUAGE_VERSION, LoadedModules,
+    ModuleLimits, SourceMap, analyze_loaded, compile_loaded, load_modules_with_sources,
 };
 use knot_diagnostics::{CATALOG, Diagnostic, DiagnosticCode};
 use knot_harmony::HarmonyStatus;
@@ -24,7 +25,7 @@ use serde_json::{Value as Json, json};
 const MAX_INPUTS: usize = 64;
 /// Upper bound on `--grant` options and comma-separated grants (§9.3, §11.2).
 const MAX_GRANTS: usize = 64;
-const VALUE_FLAGS: &[&str] = &["--out", "--effect", "--input", "--grant"];
+const VALUE_FLAGS: &[&str] = &["--out", "--effect", "--input", "--grant", "--module-path"];
 
 /// Uniform CLI failure, rendered into the §10.3 JSON envelope by `main`.
 struct CliError {
@@ -150,6 +151,10 @@ fn print_help() {
         "  --grant <OP[:REV[:QUOTA]]>  wildcard host capability grant (repeatable or comma-separated, max {MAX_GRANTS})"
     );
     println!("  --input <u64,..>  u64 inputs for `run` (at most {MAX_INPUTS})");
+    println!(
+        "  --module-path <dir>  search directory for `import \"name\"` -> `<dir>/name.knot` (repeatable, max {}; default: entry file directory)",
+        knot_compiler::MAX_MODULE_PATHS
+    );
 }
 
 fn version_string() -> String {
@@ -207,14 +212,15 @@ fn validate_options(args: &[String]) -> Result<(), String> {
     let mut iter = args.iter();
     let mut input_options = 0usize;
     let mut grant_values = 0usize;
+    let mut module_path_options = 0usize;
     while let Some(arg) = iter.next() {
         match arg.as_str() {
             "--json" | "--version" | "-V" => {}
-            "--out" | "--effect" | "--input" | "--grant" => {
+            "--out" | "--effect" | "--input" | "--grant" | "--module-path" => {
                 let value = iter
                     .next()
                     .ok_or_else(|| format!("missing value for `{arg}`"))?;
-                if value.starts_with("--") {
+                if value.starts_with("--") || value.is_empty() {
                     return Err(format!("missing value for `{arg}`"));
                 }
                 if arg == "--input" {
@@ -227,6 +233,15 @@ fn validate_options(args: &[String]) -> Result<(), String> {
                     grant_values += value.split(',').count();
                     if grant_values > MAX_GRANTS {
                         return Err(format!("too many `--grant` values (max {MAX_GRANTS})"));
+                    }
+                }
+                if arg == "--module-path" {
+                    module_path_options += 1;
+                    if module_path_options > knot_compiler::MAX_MODULE_PATHS {
+                        return Err(format!(
+                            "too many `--module-path` options (max {})",
+                            knot_compiler::MAX_MODULE_PATHS
+                        ));
                     }
                 }
             }
@@ -344,22 +359,54 @@ fn knot_types_effect(name: &str) -> Option<lbm_core::EffectSet> {
     })
 }
 
-fn read_source(command: &str, path: &str) -> Result<String, CliError> {
-    std::fs::read_to_string(path)
-        .map_err(|error| CliError::new(command, format!("cannot read `{path}`: {error}")))
-}
-
 fn is_lbm_binary(bytes: &[u8]) -> bool {
     bytes.starts_with(b"LBM0")
 }
 
-fn compilation_failure(command: &str, error: CompilationError) -> CliError {
+fn compilation_failure(
+    command: &str,
+    error: CompilationError,
+    sources: Option<&SourceMap>,
+) -> CliError {
     let diagnostics: Vec<Diagnostic> = match &error {
         CompilationError::Diagnostics(diagnostics)
         | CompilationError::Verification(diagnostics) => diagnostics.clone(),
         CompilationError::Encoding(diagnostic) => vec![diagnostic.clone()],
     };
-    CliError::with_diagnostics(command, error.to_string(), &diagnostics)
+    let mut message = match error {
+        CompilationError::Encoding(diagnostic) => format!("encoding failed: {diagnostic}"),
+        _ => format!(
+            "compilation failed with {} diagnostic(s)",
+            diagnostics.len()
+        ),
+    };
+    for diagnostic in &diagnostics {
+        let rendered = match sources {
+            Some(sources) => sources.render(diagnostic),
+            None => diagnostic.to_string(),
+        };
+        message.push_str("\n  - ");
+        message.push_str(&rendered);
+    }
+    CliError::with_json_diagnostics(
+        command,
+        message,
+        diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic_json_with(diagnostic, sources))
+            .collect(),
+    )
+}
+
+/// Load the entry file and its transitive imports using `--module-path`.
+fn load_entry(command: &str, path: &str, args: &[String]) -> Result<LoadedModules, CliError> {
+    let module_paths = take_options(args, "--module-path");
+    load_modules_with_sources(path, &module_paths, &ModuleLimits::default())
+        .map_err(|(sources, error)| compilation_failure(command, error, Some(&sources)))
+}
+
+fn render_diagnostics(diagnostics: &[Diagnostic], sources: &SourceMap) -> Vec<String> {
+    diagnostics.iter().map(|d| sources.render(d)).collect()
 }
 
 fn verified_from_bytes(
@@ -397,8 +444,13 @@ fn verified_from_bytes(
     })
 }
 
-/// §12.2 diagnostic JSON, including secondary `related` locations.
+/// §12.2 diagnostic JSON, including secondary `related` locations and
+/// `file:line:column` locations resolved through the source map.
 fn diagnostic_json(diagnostic: &Diagnostic) -> Json {
+    diagnostic_json_with(diagnostic, None)
+}
+
+fn diagnostic_json_with(diagnostic: &Diagnostic, sources: Option<&SourceMap>) -> Json {
     json!({
         "code": diagnostic.code.as_str(),
         "category": diagnostic.category.as_str(),
@@ -406,10 +458,12 @@ fn diagnostic_json(diagnostic: &Diagnostic) -> Json {
         "description": diagnostic.code.description(),
         "message": diagnostic.message,
         "span": diagnostic.span.map(|span| span.to_string()),
+        "location": diagnostic.span.and_then(|span| sources.and_then(|s| s.location(span))),
         "related": diagnostic.related.iter().map(|related| json!({
             "code": related.code.as_str(),
             "message": related.message,
             "span": related.span.map(|span| span.to_string()),
+            "location": related.span.and_then(|span| sources.and_then(|s| s.location(span))),
         })).collect::<Vec<_>>(),
         "help": diagnostic.help,
     })
@@ -464,8 +518,9 @@ fn cmd_check(args: &[String], json: bool) -> CliResult {
         return Err(CliError::new("check", "usage: knot check <file> [--json]"));
     };
     let config = config_from("check", args)?;
-    let source = read_source("check", path)?;
-    let (ksir, harmony, diagnostics) = analyze_source(&source, &config);
+    let loaded = load_entry("check", path, args)?;
+    let (ksir, harmony, diagnostics) = analyze_loaded(&loaded, &config);
+    let sources = &loaded.sources;
     let errors: Vec<_> = diagnostics.iter().filter(|d| d.is_error()).collect();
     let harmony_rejected = harmony.as_ref().is_some_and(|h| !h.passed);
 
@@ -473,8 +528,8 @@ fn cmd_check(args: &[String], json: bool) -> CliResult {
         if diagnostics.is_empty() {
             println!("check: OK ({path})");
         } else {
-            for diagnostic in &diagnostics {
-                println!("{diagnostic}");
+            for line in render_diagnostics(&diagnostics, sources) {
+                println!("{line}");
             }
         }
         if let Some(harmony) = &harmony {
@@ -495,7 +550,14 @@ fn cmd_check(args: &[String], json: bool) -> CliResult {
         } else {
             format!("check failed with {} error(s)", errors.len())
         };
-        return Err(CliError::with_diagnostics("check", message, &diagnostics));
+        return Err(CliError::with_json_diagnostics(
+            "check",
+            message,
+            diagnostics
+                .iter()
+                .map(|d| diagnostic_json_with(d, Some(sources)))
+                .collect(),
+        ));
     }
     if json {
         let statuses: Vec<Json> = harmony
@@ -513,7 +575,8 @@ fn cmd_check(args: &[String], json: bool) -> CliResult {
             "ok": true,
             "compiler_version": COMPILER_VERSION,
             "file": path,
-            "diagnostics": diagnostics.iter().map(diagnostic_json).collect::<Vec<_>>(),
+            "modules": loaded.order,
+            "diagnostics": diagnostics.iter().map(|d| diagnostic_json_with(d, Some(sources))).collect::<Vec<_>>(),
             "harmony": statuses,
             "ksir_hash": ksir.as_ref().map(ksir_hash_hex),
         }));
@@ -530,9 +593,9 @@ fn cmd_build(args: &[String], json: bool) -> CliResult {
         ));
     };
     let config = config_from("build", args)?;
-    let source = read_source("build", path)?;
-    let artifact =
-        compile(&source, &config).map_err(|error| compilation_failure("build", error))?;
+    let loaded = load_entry("build", path, args)?;
+    let artifact = compile_loaded(&loaded, &config)
+        .map_err(|error| compilation_failure("build", error, Some(&loaded.sources)))?;
     let out_path = take_option(args, "--out").unwrap_or_else(|| format!("{path}.lbm"));
     std::fs::write(&out_path, &artifact.binary)
         .map_err(|error| CliError::new("build", format!("cannot write `{out_path}`: {error}")))?;
@@ -593,15 +656,16 @@ fn cmd_explain(args: &[String], json: bool) -> CliResult {
         return Ok(());
     };
     let config = config_from("explain", args)?;
-    let source = read_source("explain", path)?;
-    let (ksir, harmony, diagnostics) = analyze_source(&source, &config);
+    let loaded = load_entry("explain", path, args)?;
+    let (ksir, harmony, diagnostics) = analyze_loaded(&loaded, &config);
+    let sources = &loaded.sources;
     let errors: Vec<_> = diagnostics.iter().filter(|d| d.is_error()).collect();
     let harmony_rejected = harmony.as_ref().is_some_and(|h| !h.passed);
 
     if !json {
         println!("explain: {path}");
         for diagnostic in &diagnostics {
-            println!("  {diagnostic}");
+            println!("  {}", sources.render(diagnostic));
             println!("    explanation: {}", diagnostic.code.description());
             if let Some(help) = &diagnostic.help {
                 println!("    help: {help}");
@@ -654,7 +718,14 @@ fn cmd_explain(args: &[String], json: bool) -> CliResult {
         } else {
             format!("explain failed with {} error(s)", errors.len())
         };
-        let mut error = CliError::with_diagnostics("explain", message, &diagnostics);
+        let mut error = CliError::with_json_diagnostics(
+            "explain",
+            message,
+            diagnostics
+                .iter()
+                .map(|d| diagnostic_json_with(d, Some(sources)))
+                .collect(),
+        );
         error.explanations = explain_codes(&diagnostics);
         return Err(error);
     }
@@ -665,7 +736,7 @@ fn cmd_explain(args: &[String], json: bool) -> CliResult {
             "compiler_version": COMPILER_VERSION,
             "file": path,
             "explanations": explain_codes(&diagnostics),
-            "diagnostics": diagnostics.iter().map(diagnostic_json).collect::<Vec<_>>(),
+            "diagnostics": diagnostics.iter().map(|d| diagnostic_json_with(d, Some(sources))).collect::<Vec<_>>(),
             "materials": ksir.as_ref().map(|k| k.materials.iter().map(|m| m.id.0.clone()).collect::<Vec<_>>()),
             "symbols": ksir.as_ref().map(|k| k.symbols.iter().map(|s| s.id.0.clone()).collect::<Vec<_>>()),
             "meanings": ksir.as_ref().map(|k| k.meanings.iter().map(|m| m.id.0.clone()).collect::<Vec<_>>()),
@@ -742,14 +813,15 @@ fn cmd_inspect(args: &[String], json: bool) -> CliResult {
         }
         return Ok(());
     }
-    let source = String::from_utf8(bytes).map_err(|_| {
-        CliError::new(
+    if std::str::from_utf8(&bytes).is_err() {
+        return Err(CliError::new(
             "inspect",
             format!("`{path}` is neither UTF-8 source nor LBM0 binary"),
-        )
-    })?;
-    let artifact =
-        compile(&source, &config).map_err(|error| compilation_failure("inspect", error))?;
+        ));
+    }
+    let loaded = load_entry("inspect", path, args)?;
+    let artifact = compile_loaded(&loaded, &config)
+        .map_err(|error| compilation_failure("inspect", error, Some(&loaded.sources)))?;
     let canonical = artifact
         .canonical()
         .ok_or_else(|| CliError::new("inspect", "inspection could not parse generated binary"))?;
@@ -880,10 +952,12 @@ fn cmd_run(args: &[String], json: bool) -> CliResult {
     let verified = if is_lbm_binary(&bytes) {
         verified_from_bytes("run", &bytes, &config.policy)?
     } else {
-        let source =
-            String::from_utf8(bytes).map_err(|_| CliError::new("run", "invalid UTF-8 source"))?;
-        let artifact =
-            compile(&source, &config).map_err(|error| compilation_failure("run", error))?;
+        if std::str::from_utf8(&bytes).is_err() {
+            return Err(CliError::new("run", "invalid UTF-8 source"));
+        }
+        let loaded = load_entry("run", path, args)?;
+        let artifact = compile_loaded(&loaded, &config)
+            .map_err(|error| compilation_failure("run", error, Some(&loaded.sources)))?;
         verified_from_bytes("run", &artifact.binary, &config.policy)?
     };
     // `run` always re-verifies before execution (§10.3).

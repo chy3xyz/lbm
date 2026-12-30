@@ -1,0 +1,39 @@
+module "knot.fuzz.extended";
+effect PURE;
+effect FS_READ;
+capability "reader" FILE_READ "example.txt" quota 2;
+budget fuel 50000 memory 32768 timeout 100 input 1024 output 1024 capcalls 2;
+
+material Counter {
+    property value: u64;
+    state Ready;
+    effect PURE;
+}
+symbol View {
+    representation Scalar;
+    source Counter;
+    property view: u64;
+}
+meaning Goal {
+    intent "compute";
+    scope Counter;
+    priority 1;
+    authority Declared;
+    evidence PURE;
+    condition "bounded";
+}
+harmony material_symbol Counter -> View {
+    mapping "scalar projection";
+}
+harmony symbol_meaning View -> Goal {
+    condition "declared intent";
+}
+harmony material_meaning Counter -> Goal {
+    condition "pure state";
+}
+fn helper(n: u64) -> u64 { return n + 1; }
+fn main() -> u64 {
+    let a: u64 = 1024;
+    let b: u64 = a + a;
+    if b < 4096 { return helper(b); } else { return b + a; }
+}

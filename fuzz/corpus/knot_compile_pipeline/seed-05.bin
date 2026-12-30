@@ -1,0 +1,9 @@
+module "knot.fuzz.sema";
+material Counter {
+    property value: u64;
+}
+symbol View {
+    representation Scalar;
+    source Counter;
+}
+fn main() -> u64 { return 0; }

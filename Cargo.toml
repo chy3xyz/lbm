@@ -64,6 +64,7 @@ members = [
     "knotlang/knot-lowering",
     "knotlang/knot-compiler",
     "knotlang/knot-cli",
+    "knotlang/knot-vectors",
     "tests/suite",
 ]
 

@@ -1,0 +1,6 @@
+module "dup";
+effect PURE;
+
+fn main() -> u64 {
+    return 2;
+}

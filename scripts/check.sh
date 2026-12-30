@@ -42,3 +42,4 @@ cargo run -q -p knot-cli -- build tests/fixtures/knot/hello.knot --out "$knot_ou
 cargo run -q -p knot-cli -- verify "$knot_out" --json > /dev/null
 cargo run -q -p knot-cli -- run "$knot_out" --json > /dev/null
 rm -f "$knot_out"
+cargo run -q -p knot-vectors -- --root . --check --replay

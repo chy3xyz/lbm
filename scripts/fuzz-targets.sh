@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # Coverage-guided fuzzing smoke run for every cargo-fuzz target.
 #
-# The first five are the 0.1 TCB targets of the ADR-023 release gate;
+# The first five are the 0.1 TCB targets of the ADR-023 release gate.
+# knot_parse, knot_ksir_decode and knot_compile_pipeline cover the ARCH-003
+# production KnotLang untrusted-input boundary (lexer/parser, canonical KSIR
+# decoder, full compiler pipeline); they are part of the 0.1 production path,
+# not the 0.2 prototype.
 # capval_codec is an additional non-normative 0.2 prototype target and is
 # deliberately excluded from the 72-hour gate (scripts/fuzz-campaign.sh).
 #
@@ -25,7 +29,7 @@ fi
 TOOLCHAIN="${LBM_FUZZ_TOOLCHAIN:-nightly}"
 SCRATCH="${LBM_FUZZ_SCRATCH:-target/fuzz-corpus}"
 
-for target in parser verifier runtime capsule registry capval_codec; do
+for target in parser verifier runtime capsule registry knot_parse knot_ksir_decode knot_compile_pipeline capval_codec; do
   corpus="$SCRATCH/$target"
   rm -rf "$corpus"
   mkdir -p "$corpus"
