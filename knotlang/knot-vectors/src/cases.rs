@@ -570,7 +570,9 @@ fn fixture_cases(root: &Path) -> Result<Vec<VectorCase>, VectorError> {
             path: path.clone(),
             source,
         })?;
-        by_stem.insert(stem, (path, text));
+        // Normalize CRLF to LF so golden vectors are byte-identical across
+        // platforms even when a checkout converts `.knot` line endings.
+        by_stem.insert(stem, (path, text.replace("\r\n", "\n")));
     }
     let mut result = Vec::new();
     for (entry, (path, _)) in &by_stem {
