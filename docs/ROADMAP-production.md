@@ -129,6 +129,23 @@ derivation and exact hash-pinned signatures). General phi joins, a
 region/borrow discipline, in-runtime dynamic delegation, package resolution
 beyond hash pins and P2-3 bindings remain out of scope.
 
+### 0.2 Semantic Contract proposal (ADR-034, not adopted)
+
+`docs/decisions/ADR-034-0.2-semantic-contract-proposal.md` and
+`docs/specification/LBM-0.2-SEMANTIC-CONTRACT-DRAFT.md` propose the additive
+`LBM02SC` / ABI 2 revision that would unblock the ARCH-003 §5.1–§5.3
+value-level structured types and §8.5 semantic fidelity currently marked
+DEFERRED (`K301`) under the frozen 0.1 ABI. Stage A covers `struct`, `enum`,
+tuple, fixed array, `Option<T>` and `Result<T, E>` with canonical tagged
+encoding and a KSIR-hash-pinned three-source `SEMANTIC_CONTRACT` section;
+Stage B (additional integer widths, deterministic floats, executable
+`string`) and first-class `cap<E>` capability values stay separate (`capval`
+remains independent per ADR-030/033). Implementation may start only after
+acceptance and resolution of the draft's §10 open questions; production
+promotion additionally requires external review (ADR-020), a 72-hour fuzz
+campaign (ADR-023) and release-gate promotion. No 0.1 binary, verifier,
+runtime, pinned hash or golden vector changes.
+
 ## Milestones
 
 * **M1 — Pilot ready**: P0-1 (done), P0-4, P0-2, P0-6 (Linux/macOS CI, fuzz targets, audit), P1-1, P1-3.

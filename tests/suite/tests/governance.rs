@@ -1262,6 +1262,47 @@ fn capability_values_draft_is_recorded() {
     assert!(read("README.md").contains("ADR-033"));
     assert!(read("CHANGELOG.md").contains("0.2 semantic baseline (ADR-033)"));
     assert!(read("docs/ROADMAP-production.md").contains("ADR-033"));
+
+    let proposal = read("docs/decisions/ADR-034-0.2-semantic-contract-proposal.md");
+    for needle in [
+        "Status: proposed",
+        "LBM02SC",
+        "ABI 2",
+        "D1.",
+        "D2.",
+        "D3.",
+        "D4.",
+        "D5.",
+        "D6.",
+        "D7.",
+        "D8.",
+        "D9.",
+        "D10.",
+        "does not adopt 0.2",
+        "does not merge `capval`",
+    ] {
+        assert!(proposal.contains(needle), "ADR-034 must cover {needle:?}");
+    }
+    let draft = read("docs/specification/LBM-0.2-SEMANTIC-CONTRACT-DRAFT.md");
+    for needle in [
+        "NOT ADOPTED",
+        "LBM02SC",
+        "SEMANTIC_CONTRACT",
+        "STRUCT_PACK",
+        "ENUM_MAKE",
+        "ARRAY_NEW",
+        "V1",
+        "V9",
+        "Open questions",
+    ] {
+        assert!(
+            draft.contains(needle),
+            "LBM-0.2-SEMANTIC-CONTRACT-DRAFT.md must cover {needle:?}"
+        );
+    }
+    assert!(read("README.md").contains("ADR-034"));
+    assert!(read("CHANGELOG.md").contains("0.2 Semantic Contract proposal (ADR-034)"));
+    assert!(read("docs/ROADMAP-production.md").contains("ADR-034"));
 }
 
 #[test]

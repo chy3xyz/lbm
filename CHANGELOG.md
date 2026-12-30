@@ -10,6 +10,19 @@ with every entry.
 
 ### Added
 
+- **0.2 Semantic Contract proposal (ADR-034).** New proposed ADR and
+  `docs/specification/LBM-0.2-SEMANTIC-CONTRACT-DRAFT.md` (marked
+  **NOT ADOPTED**) define an additive `LBM02SC` / ABI 2 format revision for
+  value-level `struct`/`enum`/tuple/array/`Option`/`Result` types and an
+  explicit, KSIR-hash-pinned three-source Semantic Contract section. Stage B
+  (additional integer widths, deterministic floats, executable `string`)
+  remains deferred; first-class `cap<E>` capability values stay in the
+  independent `lbm-capval` prototype (ADR-030/033). Promotion gates require
+  an acceptance vote, full 0.2 vectors/differential tests, external review
+  (ADR-020) and 72-hour fuzz campaign (ADR-023). Nothing in the 0.1 frozen
+  protocol, TCB, pinned hashes, golden vectors or release gate changes;
+  governance assertions cover ADR-034 and the draft.
+
 - **KnotLang module linking, fuzz boundaries and golden vectors.** `import`
   now resolves a deterministic multi-file module graph (`--module-path`,
   repeatable): DFS post-order topological loading with cycle, missing-module,
