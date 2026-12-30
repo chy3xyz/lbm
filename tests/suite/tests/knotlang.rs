@@ -825,3 +825,114 @@ fn operators_compile_deterministically_and_ksir_round_trips() {
     assert_eq!(first_run.result.outputs, second_run.result.outputs);
     assert_eq!(first_run.result.outputs, vec![Value::Bool(true)]);
 }
+
+// --- Entry function ordering and builtin expressions (§5.2, §8.3, §9.4) -----
+
+/// §8.3 / §9.4: LBM 0.1 enters at `FunctionId(0)`. Helper functions declared
+/// before `main` must not steal the entry slot, otherwise `knot run` executes
+/// the helper with the wrong input arity.
+#[test]
+fn main_is_entry_function_even_when_helpers_precede_it() {
+    let source = valid_program().replace(
+        "fn main() -> u64 {\n    let a: u64 = 1024;\n    let b: u64 = a + a;\n    if b < 4096 {\n        return b * a;\n    } else {\n        return b + a;\n    }\n}",
+        "fn double(x: u64) -> u64 {\n    return x + x;\n}\n\nfn main() -> u64 {\n    let a: u64 = double(21);\n    if a == 42 {\n        return double(a) + 1;\n    } else {\n        return 0;\n    }\n}",
+    );
+    let artifact = compile_ok(&source);
+    let canonical = artifact.canonical().expect("canonical module");
+    let module = canonical.module();
+    assert_eq!(module.functions[0].name_id, "main");
+    assert_eq!(module.functions[0].signature.params.len(), 0);
+    assert_eq!(module.functions[1].name_id, "double");
+    assert_eq!(module.functions[1].signature.params.len(), 1);
+
+    let verified = lbm_verifier::verify(&canonical, &config().policy)
+        .expect("independent verifier accepts ordered functions");
+    let mut host = DenyAllHost;
+    let outcome = Runtime::new(ExecutionConfig::default())
+        .bind_policy(&config().policy)
+        .run_with_inputs(&verified, &[], &mut host)
+        .expect("entry `main` executes with zero inputs");
+    assert_eq!(outcome.result.outputs, vec![Value::U64(85)]);
+    assert_eq!(compile_ok(&source).binary, artifact.binary);
+}
+
+/// §5.2: `hash(bytes)` lowers through the frozen `HASH_SHA256` opcode and
+/// produces a `Hash256` value verified and executable by LBM 0.1.
+#[test]
+fn hash_builtin_compiles_verifies_and_runs() {
+    let source = valid_program().replace(
+        "    let a: u64 = 1024;",
+        "    let digest: hash256 = hash(b\"abc\");\n    let a: u64 = 1024;",
+    );
+    let artifact = compile_ok(&source);
+    let canonical = artifact.canonical().expect("canonical module");
+    let has_sha256 = canonical.module().functions.iter().any(|function| {
+        function.blocks.iter().any(|block| {
+            block
+                .instructions
+                .iter()
+                .any(|instruction| instruction.opcode == lbm_opcode::ids::HASH_SHA256)
+        })
+    });
+    assert!(has_sha256, "hash(...) must emit HASH_SHA256");
+    let verified = lbm_verifier::verify(&canonical, &config().policy)
+        .expect("independent verifier accepts hash builtin");
+    let mut host = DenyAllHost;
+    let outcome = Runtime::new(ExecutionConfig::default())
+        .bind_policy(&config().policy)
+        .run_with_inputs(&verified, &[], &mut host)
+        .expect("hash program executes");
+    assert_eq!(outcome.result.outputs, vec![Value::U64(2097152)]);
+}
+
+/// §9.3 / §11.3: a declared capability with a matching host grant compiles and
+/// verifies, but the default `DenyAllHost` still refuses the runtime side
+/// effect; without the grant, compilation fails closed with `K601`.
+#[test]
+fn cap_builtin_requires_matching_host_grant_and_deny_all_host() {
+    let source = valid_program()
+        .replacen(
+            "effect PURE;",
+            "effect FS_READ;\ncapability \"cap-read\" FILE_READ \"example.txt\" quota 1;",
+            1,
+        )
+        .replace(
+            "    let a: u64 = 1024;",
+            "    let data = cap(0, b\"request\");\n    let a: u64 = 1024;",
+        );
+    let denied = compile(&source, &config()).expect_err("missing host grant must be rejected");
+    assert!(
+        codes(&denied).contains("K1001")
+            && error_diagnostics(&denied)
+                .iter()
+                .any(|d| d.message.contains("CapabilityNotAllowed")),
+        "expected independent verifier capability rejection, got: {denied}"
+    );
+
+    let grant = lbm_ir::CapabilityGrant {
+        capability_id: "*".into(),
+        resource_id: "*".into(),
+        operation: "FILE_READ".into(),
+        scope: "*".into(),
+        quota: 0,
+        expiry: 0,
+        delegation_policy: 1,
+        revocation_id: String::new(),
+    };
+    let mut granted = config();
+    granted.policy.allowed_effects = lbm_core::EffectSet::FS_READ;
+    granted.policy.allowed_capabilities.push(grant);
+    let artifact = compile(&source, &granted).expect("host grant enables compilation");
+    let canonical = artifact.canonical().expect("canonical module");
+    let verified = lbm_verifier::verify(&canonical, &granted.policy)
+        .expect("independent verifier accepts granted capability");
+    let mut host = DenyAllHost;
+    let error = Runtime::new(ExecutionConfig::default())
+        .bind_policy(&granted.policy)
+        .run_with_inputs(&verified, &[], &mut host)
+        .expect_err("DenyAllHost must refuse the side effect");
+    assert!(
+        error.to_string().contains("CAPABILITY_DENIED"),
+        "expected host denial, got: {error}"
+    );
+}

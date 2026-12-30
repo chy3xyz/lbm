@@ -161,7 +161,7 @@ Primitives and structured expressions may be used in type declarations, `type <T
 | `bytes` | `Bytes` | `b"..."` literals, `hash(...)`, `cap(...)` |
 | `hash256` | `Hash256` | result of `hash(bytes)` |
 
-String literals are descriptive (intent/mapping/condition text) and are rejected in executable expressions (`K301`), preventing silent downgrade into byte storage. Other primitives and composite/structured types are non-executable in LBM 0.1: they are rejected in executable function signatures and expressions (`K301`) or recorded as semantic metadata (§8.5), never silently discarded or coerced.
+String literals are descriptive (intent/mapping/condition text) and are rejected in executable expressions (`K301`), preventing silent downgrade into byte storage. Other primitives and composite/structured types (including value-level struct/enum construction and field/variant access on `type` declarations) are **DEFERRED** under the frozen LBM 0.1 ABI (ARCH-003 §9.2, §14.3): they are rejected in executable function signatures and expressions (`K301`) or recorded as semantic metadata (ARCH-003 §8.5), never silently discarded or coerced. Value-level structured types require a future LBM 0.2 Semantic Contract proposal.
 
 ### 5.2 Statements and expressions
 
@@ -183,7 +183,7 @@ fn main() -> u64 {
 - Expressions: integers, booleans, `b"..."` bytes, variables, unary `!`, binary `+ - * / % == != < <= > >= && ||`, `hash(bytes)`, `cap(index, bytes)`, and same-module function calls.
 - Floating-point literals (`1.5`, `1e3`, `2.5E-4`) are recognized by the lexer with exact spelling and span, but have no executable expression form in LBM 0.1 (`K101` in expression position).
 
-Every control-flow path must return (`K301`). Function bodies lower to SSA basic blocks with block arguments at `if` joins; no general phi node is introduced. Parser diagnostics (`K101`) point to the exact offending token span; lexical diagnostics (`K001`) to the invalid character or literal.
+Every control-flow path must return (`K301`). Function bodies lower to SSA basic blocks with block arguments at `if` joins; no general phi node is introduced. When a `main` function is declared, lowering maps it to BSIR `FunctionId(0)` (the LBM 0.1 entry point) regardless of helper declaration order; all other functions retain stable source order so internal call ids remain deterministic. Parser diagnostics (`K101`) point to the exact offending token span; lexical diagnostics (`K001`) to the invalid character or literal.
 
 ### 5.3 Operators, types and precedence
 
@@ -205,7 +205,7 @@ All operators lower exclusively through frozen LBM 0.1 opcodes (`§9.2`, ABI 1):
 
 - `%` = `a - (a / b) * b` via `DIV_U64`, `MUL_U64`, `SUB_U64`; `DIV_U64` runs first so a zero divisor raises the existing `DIVISION_BY_ZERO` trap.
 - `!=`, `<=`, `>=`, `!` invert `EQ_U64` / `LT_U64` (`<=` compares `b < a`, `>=` compares `a < b`) with a `COND_BRANCH` diamond returning a typed `bool` join-block argument.
-- `&&` and `||` select between `rhs` and a synthesized bool constant with `COND_BRANCH` (`&&`: `a ? b : false`; `||`: `a ? true : b`). Since LBM 0.1 types `Bool` separately from `U64`, boolean composition never emits arithmetic opcodes on bool values.
+- `&&` and `||` are **short-circuiting**: `rhs` is lowered only inside the selected `COND_BRANCH` arm (`&&`: `a ? b : false`; `||`: `a ? true : b`), so a trapped right operand is never evaluated when the result is already determined. Since LBM 0.1 types `Bool` separately from `U64`, boolean composition never emits arithmetic opcodes on bool values.
 
 Boolean values are LBM 0.1 `Bool` (`0`/`1`), synthesized by pure `0 < 1` / `0 < 0` comparisons when constants are needed. Every synthesized instruction is checked against `lbm-opcode::lookup` before emission, so no unsupported opcode or ill-typed operand reaches the independent verifier.
 
@@ -233,7 +233,7 @@ Version constants are managed independently (ARCH-003 §14.1): `COMPILER_VERSION
 
 `knot explain` without a file prints the stable diagnostic catalog (code, category, meaning and description); with `<file>` it renders the file's diagnostics with code explanations plus KSIR three-source nodes/relations and Harmony statuses. `knot verify` accepts **only LBM Binary** with magic `LBM0` (`.knot` source and other non-LBM0 inputs are rejected explicitly; build source first with `knot build`).
 
-`--grant OPERATION[:REVOCATION_ID[:QUOTA]]` adds a host capability grant to `VerifyPolicy` (up to 64, repeatable/comma-separated); lowering and independent verification reject declarations not covered by the host grants. `--effect <NAME>` adds an effect bit to the host `VerifyPolicy` for `build`, `verify` and `run`; `--input <u64,..>` supplies at most 64 `u64` inputs to `run`. The default policy is deny-by-default (`PURE`, no capability grants). `run` always re-verifies before executing; unverified binaries never reach the interpreter.
+`--grant OPERATION[:REVOCATION_ID[:QUOTA]]` adds a host capability grant to `VerifyPolicy` (up to 64, repeatable/comma-separated); lowering and independent verification reject declarations not covered by the host grants. `--effect <NAME>` adds an effect bit to the host `VerifyPolicy` for `build`, `verify` and `run`; `--input <u64,..>` supplies at most 64 `u64` inputs to `run`. The default policy is deny-by-default (`PURE`, no capability grants). `run` always re-verifies before executing; unverified binaries never reach the interpreter. Runtime side effects remain denied by `DenyAllHost` even with policy grants. `run` emits structured `ExecutionEvidence` (`evidence` object with `module_hash`, `policy_hash`, `verifier_version`, `status`, `fuel_consumed`, `memory_peak`, `outputs_digest`, `outputs_count`, `emitted_count`, `timestamp`) plus its `evidence_digest`.
 
 All commands share a uniform JSON envelope when `--json` is set: success prints `ok: true` with `command` and `compiler_version`; every failure prints a single `ok: false` envelope with `command`, `compiler_version`, `error`, `diagnostics` (and `explanations` for `explain`) and exits with code 1.
 
@@ -301,7 +301,7 @@ fn main() -> u64 {
 
 Expected result: `U64(2097152)`, `status: Returned`, Harmony Sema `Valid`, LBM 0.1 verification `accepted`.
 
-## 8. Untrusted input limits
+## 10. Untrusted input limits
 
 `knot-lexer` caps source size at `MAX_SOURCE_BYTES = 4 MiB`, token count at
 20 000 and literal length at 64 KiB (`K101`). `knot-parser` caps recursion at

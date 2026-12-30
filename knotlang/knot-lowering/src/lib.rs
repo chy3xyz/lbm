@@ -14,7 +14,9 @@ use std::fmt;
 
 use knot_diagnostics::{Diagnostic, DiagnosticCode, Span};
 use knot_harmony::{HarmonyCheck, HarmonyResult, HarmonyStatus};
-use knot_ksir::{CapabilitySpec, KsirBinaryOp, KsirExpr, KsirModule, KsirStmt, ksir_hash};
+use knot_ksir::{
+    CapabilitySpec, KsirBinaryOp, KsirExpr, KsirFunction, KsirModule, KsirStmt, ksir_hash,
+};
 use knot_types::{PrimitiveType, Type};
 use lbm_capability::{grant_covers, is_supported_operation, operation_effect};
 use lbm_core::{ABI_VERSION, EffectSet, Hash256, ModuleVersion};
@@ -303,12 +305,16 @@ pub fn lower_ksir(
         policy_hash,
     };
 
+    // §8.3 / §9.4: LBM 0.1 enters at `FunctionId(0)`. When `main` is declared,
+    // lower it first so helper functions may precede it in source order; all
+    // other functions keep their deterministic source order and call ids.
+    let ordered_functions = entry_first_functions(&ksir.functions);
     let mut functions = Vec::new();
-    for (index, function) in ksir.functions.iter().enumerate() {
+    for (index, function) in ordered_functions.iter().enumerate() {
         match ssa::lower_function(
             function,
             index as u32,
-            &ksir.functions,
+            &ordered_functions,
             &type_map,
             &capabilities,
             &effective_effects,
@@ -355,6 +361,18 @@ pub fn lower_ksir(
     };
 
     Ok(LoweringResult { module, metadata })
+}
+
+/// §8.3 / §9.4: place `main` at BSIR `FunctionId(0)` (the LBM 0.1 entry point)
+/// while keeping every other function in stable source order. Call targets are
+/// resolved against this same order in `ssa`, so internal call ids stay aligned.
+fn entry_first_functions(functions: &[KsirFunction]) -> Vec<&KsirFunction> {
+    let mut ordered: Vec<&KsirFunction> = functions
+        .iter()
+        .filter(|function| function.name == "main")
+        .collect();
+    ordered.extend(functions.iter().filter(|function| function.name != "main"));
+    ordered
 }
 
 /// §8.2: never trust the incoming `HarmonyResult` blindly. Recompute H1–H7

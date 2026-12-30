@@ -501,3 +501,48 @@ fn successful_json_responses_include_compiler_version() {
     }
     let _ = fs::remove_file(&out);
 }
+
+#[test]
+fn run_reports_structured_execution_evidence() {
+    let src = fixture();
+    let out = temp_file("run-evidence", b"");
+    let bin = out.to_string_lossy().into_owned();
+    let (ok, build_out, stderr) = run(&["build", &src, "--out", &bin, "--json"]);
+    assert!(ok, "build failed: {stderr}");
+    let build: serde_json::Value = serde_json::from_str(&build_out).expect("valid build JSON");
+
+    let (ok, stdout, stderr) = run(&["run", &bin, "--json"]);
+    assert!(ok, "run failed: {stderr}");
+    let json: serde_json::Value = serde_json::from_str(&stdout).expect("valid run JSON");
+    let evidence = &json["evidence"];
+    assert_eq!(evidence["module_hash"], build["binary_hash"]);
+    assert_eq!(evidence["status"], "RETURNED");
+    assert_eq!(evidence["outputs_count"], 1);
+    assert_eq!(evidence["fuel_consumed"], json["fuel_consumed"]);
+    assert_eq!(evidence["memory_peak"], json["memory_peak"]);
+    assert!(
+        evidence["verifier_version"]
+            .as_str()
+            .is_some_and(|version| !version.is_empty())
+    );
+    for field in ["module_hash", "policy_hash", "outputs_digest"] {
+        assert_eq!(
+            evidence[field].as_str().expect("hex digest").len(),
+            64,
+            "invalid {field}: {evidence}"
+        );
+    }
+    assert_eq!(json["evidence_digest"].as_str().expect("digest").len(), 64);
+
+    let (ok, text, stderr) = run(&["run", &bin]);
+    assert!(ok, "plain run failed: {stderr}");
+    for label in [
+        "evidence_digest:",
+        "module_hash:",
+        "policy_hash:",
+        "outputs_digest:",
+    ] {
+        assert!(text.contains(label), "missing {label} in: {text}");
+    }
+    let _ = fs::remove_file(&out);
+}

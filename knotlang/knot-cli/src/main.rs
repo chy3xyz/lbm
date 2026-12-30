@@ -900,6 +900,8 @@ fn cmd_run(args: &[String], json: bool) -> CliResult {
         .iter()
         .map(|value| format!("{value:?}"))
         .collect();
+    let evidence_digest = lbm_evidence::evidence_digest(&outcome.evidence);
+    let evidence = &outcome.evidence;
     if json {
         emit(json!({
             "command": "run", "ok": true, "compiler_version": COMPILER_VERSION, "file": path,
@@ -907,17 +909,30 @@ fn cmd_run(args: &[String], json: bool) -> CliResult {
             "outputs": outputs,
             "fuel_consumed": outcome.result.fuel_consumed,
             "memory_peak": outcome.result.memory_peak,
-            "evidence_digest": hex(&lbm_evidence::evidence_digest(&outcome.evidence)),
+            "evidence_digest": hex(&evidence_digest),
+            "evidence": {
+                "module_hash": hex(&evidence.module_hash),
+                "policy_hash": hex(&evidence.policy_hash),
+                "verifier_version": evidence.verifier_version,
+                "status": evidence.status,
+                "fuel_consumed": evidence.fuel_consumed,
+                "memory_peak": evidence.memory_peak,
+                "outputs_digest": hex(&evidence.outputs_digest),
+                "outputs_count": evidence.outputs_count,
+                "emitted_count": evidence.emitted_count,
+                "timestamp": evidence.timestamp,
+            },
         }));
     } else {
         println!("run: {:?}", outcome.result.status);
         println!("outputs: {}", outputs.join(", "));
         println!("fuel:    {}", outcome.result.fuel_consumed);
         println!("memory:  {}", outcome.result.memory_peak);
-        println!(
-            "evidence: {}",
-            hex(&lbm_evidence::evidence_digest(&outcome.evidence))
-        );
+        println!("evidence_digest: {}", hex(&evidence_digest));
+        println!("module_hash:     {}", hex(&evidence.module_hash));
+        println!("policy_hash:     {}", hex(&evidence.policy_hash));
+        println!("outputs_digest:  {}", hex(&evidence.outputs_digest));
+        println!("verifier:        {}", evidence.verifier_version);
     }
     Ok(())
 }

@@ -10,6 +10,24 @@ with every entry.
 
 ### Added
 
+- **KnotLang usability, short-circuit and differential acceptance batch.** Two
+  real execution-semantics gaps were found and fixed while completing the
+  ARCH-003 §13.1 test layering: `main` is now lowered as BSIR `FunctionId(0)`
+  (the LBM 0.1 entry point) even when helper functions precede it in source
+  order, and `&&` / `||` now lower their right operand lazily inside the
+  selected `COND_BRANCH` arm, so a trapped right operand is never evaluated
+  when short-circuited (nested boolean diamonds preserve their control flow).
+  `knot run` emits structured `ExecutionEvidence` (`module_hash`, `policy_hash`,
+  `verifier_version`, `status`, `outputs_digest`, counts, `timestamp`) in
+  addition to `evidence_digest`. New end-to-end tests cover multi-function
+  entry ordering, `hash(bytes)`, `cap(index, bytes)` with host-grant plus
+  `DenyAllHost` enforcement, and a five-case differential corpus over a seven
+  input pair matrix against an independent Rust reference. `docs/specification/
+  KNOTLANG-0.1.md` documents entry ordering, short-circuiting, structured
+  execution evidence and the DEFERRED value-level structured-type boundary
+  under the frozen LBM 0.1 ABI. Workspace test count is 592 total; 0.1 format,
+  verifier, runtime and pinned hashes are unchanged.
+
 - **KnotLang Wave 5: full operator set on frozen LBM 0.1.** Lexer, parser,
   AST, type checker, KSIR canonicalization/decoding, sema and lowering now
   support `%`, `!=`, `<=`, `>=`, `&&`, `||` and unary `!` with documented

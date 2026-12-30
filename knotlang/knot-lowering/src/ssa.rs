@@ -20,13 +20,14 @@ type Env = HashMap<String, (ValueId, TypeId)>;
 /// LBM 0.1 boolean constant (`0 < 1` / `0 < 0`) or an existing bool SSA value.
 enum BoolArm {
     Const(bool),
-    Value(ValueId),
+    /// Lazily lowered expression, evaluated only inside the selected arm.
+    Expr(KsirExpr),
 }
 
 pub(crate) fn lower_function(
     function: &KsirFunction,
     function_id: u32,
-    functions: &[KsirFunction],
+    functions: &[&KsirFunction],
     type_map: &TypeMap,
     capabilities: &CapabilityTable,
     effective_effects: &[EffectSet],
@@ -124,7 +125,7 @@ struct SsaBuilder<'a> {
     env: Env,
     type_map: &'a TypeMap,
     capabilities: &'a CapabilityTable,
-    functions: &'a [KsirFunction],
+    functions: &'a [&'a KsirFunction],
     function_names: &'a [String],
     effective_effects: &'a [EffectSet],
     function_effects: EffectSet,
@@ -244,9 +245,12 @@ impl SsaBuilder<'_> {
         self.active = then_index;
         let then_value = match then_arm {
             BoolArm::Const(value) => self.emit_bool_const(value, span)?,
-            BoolArm::Value(value) => value,
+            BoolArm::Expr(expr) => self.lower_expr(&expr)?,
         };
-        self.blocks[then_index].terminator = Terminator::Branch {
+        // Lowering a lazy `BoolArm::Expr` may build nested diamonds and move
+        // `self.active` to their join block; terminate the current block rather
+        // than the pre-allocated arm index so nested control flow is preserved.
+        self.blocks[self.active].terminator = Terminator::Branch {
             target: join_id,
             args: vec![then_value],
         };
@@ -254,9 +258,9 @@ impl SsaBuilder<'_> {
         self.active = else_index;
         let else_value = match else_arm {
             BoolArm::Const(value) => self.emit_bool_const(value, span)?,
-            BoolArm::Value(value) => value,
+            BoolArm::Expr(expr) => self.lower_expr(&expr)?,
         };
-        self.blocks[else_index].terminator = Terminator::Branch {
+        self.blocks[self.active].terminator = Terminator::Branch {
             target: join_id,
             args: vec![else_value],
         };
@@ -662,7 +666,6 @@ impl SsaBuilder<'_> {
                 span,
             } => {
                 let lhs_id = self.lower_expr(lhs)?;
-                let rhs_id = self.lower_expr(rhs)?;
                 let type_op = match op {
                     KsirBinaryOp::Add => BinaryOp::Add,
                     KsirBinaryOp::Sub => BinaryOp::Sub,
@@ -707,6 +710,20 @@ impl SsaBuilder<'_> {
                     );
                     return None;
                 }
+                // Short-circuit `&&` / `||`: lower `rhs` only inside the arm
+                // where it can affect the result, so a trapped right operand
+                // (e.g. division by zero) is never evaluated when short-circuited.
+                if matches!(op, KsirBinaryOp::And | KsirBinaryOp::Or) {
+                    let (then_arm, else_arm) = match op {
+                        KsirBinaryOp::And => {
+                            (BoolArm::Expr((**rhs).clone()), BoolArm::Const(false))
+                        }
+                        KsirBinaryOp::Or => (BoolArm::Const(true), BoolArm::Expr((**rhs).clone())),
+                        _ => unreachable!(),
+                    };
+                    return self.lower_bool_diamond(lhs_id, then_arm, else_arm, Some(*span));
+                }
+                let rhs_id = self.lower_expr(rhs)?;
                 match op {
                     KsirBinaryOp::Add
                     | KsirBinaryOp::Sub
@@ -833,29 +850,7 @@ impl SsaBuilder<'_> {
                             Some(*span),
                         )
                     }
-                    KsirBinaryOp::And | KsirBinaryOp::Or => {
-                        if *lhs.ty() != Type::bool() || *rhs.ty() != Type::bool() {
-                            self.error(
-                                DiagnosticCode::K801,
-                                format!(
-                                    "operator {op:?} requires bool operands, got {} and {}",
-                                    lhs.ty().display(),
-                                    rhs.ty().display()
-                                ),
-                                Some(*span),
-                            );
-                            return None;
-                        }
-                        // Both operands are statically 0/1 bools, so the
-                        // diamond yields `a && b` (b when a is true, else
-                        // false) or `a || b` (true when a is true, else b).
-                        let (then_arm, else_arm) = match op {
-                            KsirBinaryOp::And => (BoolArm::Value(rhs_id), BoolArm::Const(false)),
-                            KsirBinaryOp::Or => (BoolArm::Const(true), BoolArm::Value(rhs_id)),
-                            _ => unreachable!(),
-                        };
-                        self.lower_bool_diamond(lhs_id, then_arm, else_arm, Some(*span))
-                    }
+                    KsirBinaryOp::And | KsirBinaryOp::Or => unreachable!(),
                 }
             }
             KsirExpr::Hash(inner, ty, span) => {

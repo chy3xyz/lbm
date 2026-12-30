@@ -4,7 +4,7 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Rust 1.85+](https://img.shields.io/badge/rustc-1.85%2B-orange.svg)](https://www.rust-lang.org/)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
-[![Tests](https://img.shields.io/badge/tests-583%20passing-success)](#testing)
+[![Tests](https://img.shields.io/badge/tests-592%20passing-success)](#testing)
 
 ![LBM 30-second demo: build, verify, run and prove an arithmetic module](docs/assets/demo.gif)
 
@@ -66,7 +66,12 @@ ship AI-produced programs inside a real trust boundary.
   Declared|Derived|Authorized;`, `authorized_by "<id>";`,
   `require_runtime_check true|false;`. `Verified` meaning authority is never
   assigned by the compiler, and `Undetermined` is never promoted to `Valid`
-  (`docs/specification/KNOTLANG-0.1.md`).
+  (`docs/specification/KNOTLANG-0.1.md`). Executable expressions cover the full
+  frozen 0.1 operator set with genuinely short-circuiting `&&`/`||`, `main` as
+  BSIR `FunctionId(0)` regardless of helper order, `hash(bytes)` and `cap(index,
+  bytes)`; `knot run` emits structured `ExecutionEvidence` plus its digest, and
+  a deterministic differential corpus compares compiled binaries against an
+  independent Rust reference (`tests/suite/tests/knotlang_differential.rs`).
 * 🔒 **Verify before you run** — only `VerifiedModule` values are executable;
   the runtime re-hashes bytes and re-checks the policy on every execution.
 * 🎯 **Capability-based security** — deny-all by default; grants carry scope,
@@ -84,7 +89,7 @@ ship AI-produced programs inside a real trust boundary.
   for a tagged release; the release gate promotes a check only from valid
   evidence at threshold, and an external-review package plus pilot rollout
   playbook are ready (ADR-031).
-* 🧪 **Batteries included** — 583 tests, six cargo-fuzz targets, CI on
+* 🧪 **Batteries included** — 592 tests, six cargo-fuzz targets, CI on
   Linux/macOS/Windows × stable/1.85, audit/deny/SBOM gates.
 * ⚡ **Cheap to verify** — parse, verify and execute a module in single-digit
   µs; see the [honest performance vs productivity comparison](docs/guide/performance-productivity.md).
@@ -710,7 +715,7 @@ pure-Rust structural checks.
 
 ## Testing
 
-`cargo test --workspace` runs 583 tests: crate unit/integration tests (including
+`cargo test --workspace` runs 592 tests: crate unit/integration tests (including
 15 MCP protocol/round-trip tests, 4 KnotLang parser corpus tests, 18 Harmony H1–H7 tests, 11 KnotLang sema tests, KSIR codec
 round-trip/untrusted-input tests, Harmony Sema H1–H7 tests, KSIR→BSIR lowering
 rejection/determinism tests and `knot-cli` end-to-end tests) plus
