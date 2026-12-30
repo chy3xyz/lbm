@@ -486,3 +486,121 @@ fn diagnostic_K1001_independent_verification_failure() {
         "diagnostics: {error}"
     );
 }
+
+/// Program exercising the Wave 2 frontend syntax that can be statically
+/// validated under Harmony Sema: imports, struct/enum type declarations,
+/// structured type expressions in `type` items, `Derived` authority with an
+/// explicit `authorized_by` identity and `require_runtime_check false;`.
+/// `provenance` declares an external resource and therefore remains
+/// `Undetermined` under H4 (ARCH-003 §7.5), so it cannot appear in a pure
+/// compiled program; it is covered by the parser corpus tests.
+const NEW_SYNTAX_PROGRAM: &str = r#"module "knot.example.extended";
+import "knot.core.types";
+
+type Pair {
+    first: u64;
+    second: [u8; 2];
+}
+type Status = Ok | Err(u64);
+
+effect PURE;
+
+material Counter {
+    type Option<u64>;
+    property value: u64;
+    state Ready;
+    effect PURE;
+}
+
+symbol CountView {
+    representation Scalar;
+    source Counter;
+    type [u64; 4];
+}
+
+meaning Compute {
+    intent "compute deterministic result";
+    scope Counter;
+    priority 1;
+    authority Derived;
+    authorized_by "operator-1";
+    require_runtime_check false;
+    evidence PURE;
+    condition "pure state";
+}
+
+harmony material_symbol Counter -> CountView {
+    mapping "scalar projection";
+}
+harmony symbol_meaning CountView -> Compute {
+    condition "declared intent";
+}
+harmony material_meaning Counter -> Compute {
+    condition "pure state";
+}
+
+fn main() -> u64 {
+    let a: u64 = 1024;
+    let b: u64 = a + a;
+    if b < 4096 {
+        return b * a;
+    } else {
+        return b + a;
+    }
+}
+"#;
+
+#[test]
+fn new_syntax_program_compiles_verifies_and_runs() {
+    let artifact = compile_ok(NEW_SYNTAX_PROGRAM);
+    assert_eq!(artifact.status, knot_compiler::CompilationStatus::Success);
+    assert!(artifact.binary.starts_with(b"LBM0"));
+    let harmony = artifact
+        .evidence_metadata
+        .harmony
+        .as_ref()
+        .expect("harmony evidence");
+    assert!(harmony.passed);
+    assert!(
+        harmony
+            .statuses
+            .iter()
+            .all(|(_, status)| *status == HarmonyStatus::Valid)
+    );
+    assert!(artifact.evidence_metadata.verification.is_some());
+
+    let canonical = artifact.canonical().expect("generated binary parses");
+    let verified =
+        lbm_verifier::verify(&canonical, &config().policy).expect("LBM 0.1 verifier accepts");
+    assert!(verified.report().accepted());
+    let mut host = DenyAllHost;
+    let outcome = Runtime::new(ExecutionConfig::default())
+        .bind_policy(&config().policy)
+        .run(&verified, &mut host)
+        .expect("runtime executes verified artifact");
+    assert_eq!(outcome.result.outputs, vec![Value::U64(2_097_152)]);
+}
+
+#[test]
+fn new_syntax_program_builds_deterministically() {
+    let first = compile_ok(NEW_SYNTAX_PROGRAM);
+    let second = compile_ok(NEW_SYNTAX_PROGRAM);
+    assert_eq!(first.binary, second.binary);
+    assert_eq!(first.binary_hash, second.binary_hash);
+    assert_eq!(first.ksir_hash, second.ksir_hash);
+}
+
+#[test]
+fn new_syntax_rejects_invalid_import_and_unsupported_executable_type() {
+    let duplicate_import = NEW_SYNTAX_PROGRAM.replace(
+        "import \"knot.core.types\";",
+        "import \"knot.core.types\";\nimport \"knot.core.types\";",
+    );
+    assert_error_code(&duplicate_import, "K201");
+
+    let unsupported_type = NEW_SYNTAX_PROGRAM.replace(
+        "    let a: u64 = 1024;",
+        "    let s: Option<u64> = 1024;\n    let a: u64 = 1024;",
+    );
+    assert_error_code(&unsupported_type, "K301");
+}

@@ -638,3 +638,133 @@ fn p1_h1_property_uniqueness_and_external_resource_requirements() {
     assert_eq!(evidence.required_capability, None);
     assert!(evidence.require_runtime_check);
 }
+
+#[test]
+fn p1_h4_rejects_incompatible_semantic_types() {
+    let mut ksir = baseline();
+    // A material-symbol relation must connect Material -> Symbol typed nodes.
+    ksir.relations[0].source = node("CountView");
+    ksir.relations[0].target = node("Compute");
+    let result = verify(&ksir);
+    assert_eq!(
+        status_of(&result, HarmonyCheck::MaterialSymbolConsistency),
+        HarmonyStatus::Invalid
+    );
+    assert!(has_code(&result, DiagnosticCode::K701));
+    assert!(
+        result.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == DiagnosticCode::K701
+                && diagnostic.message.contains("incompatible semantic types")
+        }),
+        "diagnostics: {:?}",
+        result.diagnostics
+    );
+    assert!(!result.passed);
+}
+
+#[test]
+fn p1_h5_rejects_incompatible_semantic_types() {
+    let mut ksir = baseline();
+    // A symbol-meaning relation must connect Symbol -> Meaning typed nodes.
+    ksir.relations[1].source = node("Counter");
+    ksir.relations[1].target = node("CountView");
+    let result = verify(&ksir);
+    assert_eq!(
+        status_of(&result, HarmonyCheck::SymbolMeaningConsistency),
+        HarmonyStatus::Invalid
+    );
+    assert!(has_code(&result, DiagnosticCode::K702));
+    assert!(
+        result.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == DiagnosticCode::K702
+                && diagnostic.message.contains("incompatible semantic types")
+        }),
+        "diagnostics: {:?}",
+        result.diagnostics
+    );
+    assert!(!result.passed);
+}
+
+#[test]
+fn p1_h6_rejects_incompatible_semantic_types() {
+    let mut ksir = baseline();
+    // A material-meaning relation must connect Material -> Meaning typed nodes.
+    ksir.relations[2].source = node("CountView");
+    ksir.relations[2].target = node("Counter");
+    let result = verify(&ksir);
+    assert_eq!(
+        status_of(&result, HarmonyCheck::MaterialMeaningConsistency),
+        HarmonyStatus::Invalid
+    );
+    assert!(has_code(&result, DiagnosticCode::K703));
+    assert!(
+        result.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == DiagnosticCode::K703
+                && diagnostic.message.contains("incompatible semantic types")
+        }),
+        "diagnostics: {:?}",
+        result.diagnostics
+    );
+    assert!(!result.passed);
+}
+
+#[test]
+fn p1_cross_source_rejects_missing_explicit_relation() {
+    let mut ksir = baseline();
+    ksir.materials.push(material("Other"));
+    ksir.relations.push(relation(
+        "r_cross",
+        "Other",
+        "Compute",
+        HarmonyRelationKind::CrossSource,
+    ));
+    let result = verify(&ksir);
+    assert_eq!(
+        status_of(&result, HarmonyCheck::GlobalHarmonyConsistency),
+        HarmonyStatus::Invalid
+    );
+    assert!(has_code(&result, DiagnosticCode::K704));
+    assert!(
+        result.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == DiagnosticCode::K704
+                && diagnostic.message.contains("incompatible semantic types")
+        }),
+        "diagnostics: {:?}",
+        result.diagnostics
+    );
+    assert!(!result.passed);
+}
+
+#[test]
+fn p1_semantic_type_compatible_three_sources_and_cross_source() {
+    let mut ksir = baseline();
+    let shared = type_id("Shared");
+    ksir.materials[0].type_id = shared.clone();
+    ksir.symbols[0].type_id = shared.clone();
+    ksir.meanings[0].type_id = shared.clone();
+    ksir.relations.push(relation(
+        "r_cross",
+        "Counter",
+        "Compute",
+        HarmonyRelationKind::CrossSource,
+    ));
+    let result = verify(&ksir);
+    assert!(result.passed, "diagnostics: {:?}", result.diagnostics);
+    assert!(result.diagnostics.is_empty());
+    assert_eq!(
+        status_of(&result, HarmonyCheck::MaterialSymbolConsistency),
+        HarmonyStatus::Valid
+    );
+    assert_eq!(
+        status_of(&result, HarmonyCheck::SymbolMeaningConsistency),
+        HarmonyStatus::Valid
+    );
+    assert_eq!(
+        status_of(&result, HarmonyCheck::MaterialMeaningConsistency),
+        HarmonyStatus::Valid
+    );
+    assert_eq!(
+        status_of(&result, HarmonyCheck::GlobalHarmonyConsistency),
+        HarmonyStatus::Valid
+    );
+}

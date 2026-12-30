@@ -23,13 +23,14 @@ KnotLang is a structured, AI-generatable source language. It is not a syntax wra
 
 - Identifiers: `[A-Za-z_][A-Za-z0-9_]*`
 - Unsigned integer literals: decimal digits, parsed as `u64`
+- Floating-point literals: decimal fraction and/or scientific exponent (`1.5`, `1e3`, `2.5E-4`, `1.25e+2`), validated as `f64` and kept as exact `Float(String)` spelling
 - String literals: `"..."` with escapes `\n`, `\r`, `\t`, `\"`, `\\` (descriptive only, not executable)
 - Byte-string literals: `b"..."` with the same escapes
 - Comments: `//` line comments and `/* ... */` block comments
-- Punctuation: `{ } ( ) : ; , -> = == < + - * / ::`
-- Keywords: `module`, `effect`, `capability`, `budget`, `fuel`, `memory`, `timeout`, `input`, `output`, `capcalls`, `material`, `symbol`, `meaning`, `harmony`, `fn`, `let`, `if`, `else`, `return`, `mutable`, `property`, `state`, `representation`, `source`, `intent`, `scope`, `priority`, `authority`, `evidence`, `mapping`, `condition`, `cap`, `hash`, `true`, `false`
+- Punctuation: `{ } ( ) [ ] : ; , -> = == < > & | + - * / ::`
+- Keywords: `module`, `effect`, `capability`, `budget`, `fuel`, `memory`, `timeout`, `input`, `output`, `capcalls`, `material`, `symbol`, `meaning`, `harmony`, `fn`, `let`, `if`, `else`, `return`, `mutable`, `property`, `state`, `representation`, `source`, `intent`, `scope`, `priority`, `authority`, `evidence`, `mapping`, `condition`, `cap`, `hash`, `true`, `false`, `type`, `import`, `provenance`, `authorized_by`, `require_runtime_check`
 
-Every token carries a `Span { source_id, start, end }` (byte offsets). Lexical errors produce `K001`; syntax errors produce `K101`.
+Every token, AST node, declaration, type expression and diagnostic carries a `Span { source_id, start, end }` (UTF-8 byte offsets). Spans slice the exact source lexeme and never exceed source bounds (ARCH-003 §4.1). Lexical errors produce `K001`; syntax errors produce `K101`.
 
 ---
 
@@ -49,6 +50,26 @@ budget fuel 100000 memory 65536 timeout 1000 input 4096 output 4096 capcalls 4;
 | `capability "<id>" <OP> "<resource>" [quota N];` | Explicit capability grant declaration; never derived from natural language |
 | `budget fuel N memory N timeout N input N output N capcalls N;` | Resource budget; all non-zero limits required by LBM 0.1 |
 
+### 3.1 Imports and type declarations
+
+`import` and `type` may appear with the header or among top-level items:
+
+```text
+import "knot.core.types";
+
+type Point {
+    x: u64;
+    y: [u8; 2];
+}
+type Status = Ok | Err(u64);
+```
+
+| Declaration | Meaning |
+|---|---|
+| `import "<module.path>";` | Imported logical module path; empty or duplicate paths are rejected (`K201`) |
+| `type Name { field: Type; ... }` | Struct-like named type with typed fields (§5.1) |
+| `type Name = A \| B(Type);` | Enum-like named type with `\|`-separated variants; a variant may carry one parenthesized payload type |
+
 ---
 
 ## 4. Three-Source Declarations
@@ -60,10 +81,12 @@ material Counter {
     property value: u64;
     state Ready;
     effect PURE;
+    provenance "fs:///tmp/counter" "external counter state";
+    type (u64, hash256);
 }
 ```
 
-`property <name>: <type> [mutable];`, `state <Name>;`, and `effect <NAME>;` are the allowed body items. A material must have at least one typed executable property and a declared state (H1 / `K401`).
+`property <name>: <type> [mutable];`, `state <Name>;`, `effect <NAME>;`, `provenance "<source>" "<description>";` and `type <TypeExpr>;` are the allowed body items. `provenance` records the external resource identity and human-readable provenance description (ARCH-003 §6.4). A material must have at least one typed executable property and a declared state (H1 / `K401`).
 
 ### 4.2 Symbol domain
 
@@ -74,7 +97,7 @@ symbol CountView {
 }
 ```
 
-`representation` accepts `Scalar`, `Vector`, `Matrix`, `Tensor`, `Graph`, `Text`, `Image`, `Audio`, `StructuredData`, or a custom name. `source` must name a declared material (H2 / `K501`, `K201`).
+`representation` accepts `Scalar`, `Vector`, `Matrix`, `Tensor`, `Graph`, `Text`, `Image`, `Audio`, `StructuredData`, or a custom name. `source` must name a declared material (H2 / `K501`, `K201`). Allowed body items are `representation <Kind>;`, `source <Material>;`, `property <name>: <type> [mutable];` and `type <TypeExpr>;`.
 
 ### 4.3 Meaning domain
 
@@ -83,13 +106,15 @@ meaning Compute {
     intent "compute deterministic result";
     scope Counter;
     priority 1;
-    authority Declared;
+    authority Authorized;
+    authorized_by "operator-1";
+    require_runtime_check false;
     evidence PURE;
     condition "pure state";
 }
 ```
 
-`authority` accepts `Declared`, `Derived`, `Authorized`, `Verified`. **`Verified` is rejected by the compiler (`K601`)**: the compiler MUST NOT assign verified authority from source text (ARCH-003 §6.6). A meaning must have a goal, scope, and at least one `condition` (H3 / `K601`).
+`authority` accepts `Declared`, `Derived`, `Authorized`, `Verified`. **`Verified` is rejected by the compiler (`K601`)**: the compiler MUST NOT assign verified authority from source text (ARCH-003 §6.6); only `Declared`, `Derived` and `Authorized` are recorded as structured `authority_kind`. `authorized_by "<id>";` names the external authorizing identity. `require_runtime_check true|false;` (or bare `require_runtime_check;` = `true`) declares whether an explicit runtime check is required; `Authorized` authority and `require_runtime_check true` are subject to the §6 lowering gate (an explicit capability grant / runtime check implementation is required). Its span is retained for diagnostics. A meaning must have a goal, scope, and at least one `condition` (H3 / `K601`).
 
 ### 4.4 Harmony relations
 
@@ -113,7 +138,20 @@ Relation kinds: `material_symbol`, `symbol_meaning`, `material_meaning`, `cross_
 
 ### 5.1 Types
 
-The `knot-types` crate defines the full type universe (§5.2–§5.4): primitives, tuples, arrays, vectors, structs, enums, option/result, function, reference, capability and semantic types. The LBM 0.1 lowering accepts only the exact executable subset:
+The 14 primitive names are `unit`, `bool`, `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f32`, `f64`, `string`, `bytes`, plus `hash256` (256-bit digest). A base type name may also refer to a declared type (§3.1).
+
+Structured type expressions are composable and carry exact spans:
+
+| Syntax | Shape |
+|---|---|
+| `<Base>` | `StructuredType::Base` (primitive, `hash256` or user-defined name) |
+| `(T, U)` | tuple; `(T)` is grouping, `(T,)` is a one-element tuple |
+| `[T; N]` | fixed-size array of `N` elements (`N` is a `u64` integer literal) |
+| `Option<T>` | optional value |
+| `Result<T, E>` | fallible result |
+| `&T` | reference |
+
+Primitives and structured expressions may be used in type declarations, `type <TypeExpr>;` items and properties (`property`, `type` field). The LBM 0.1 lowering accepts only the exact executable subset:
 
 | KnotLang type | LBM 0.1 type | Notes |
 |---|---|---|
@@ -123,7 +161,7 @@ The `knot-types` crate defines the full type universe (§5.2–§5.4): primitive
 | `bytes` | `Bytes` | `b"..."` literals, `hash(...)`, `cap(...)` |
 | `hash256` | `Hash256` | result of `hash(bytes)` |
 
-String literals are descriptive (intent/mapping/condition text) and are rejected in executable expressions (`K301`), preventing silent downgrade into byte storage. Composite and semantic types are represented as non-executable KSIR metadata (§8.5), never silently discarded or coerced.
+String literals are descriptive (intent/mapping/condition text) and are rejected in executable expressions (`K301`), preventing silent downgrade into byte storage. Other primitives and composite/structured types are non-executable in LBM 0.1: they are rejected in executable function signatures and expressions (`K301`) or recorded as semantic metadata (§8.5), never silently discarded or coerced.
 
 ### 5.2 Statements and expressions
 
@@ -143,8 +181,9 @@ fn main() -> u64 {
 - `return [<expr>];`
 - `if <expr> { <stmts> } [else { <stmts> }]`
 - Expressions: integers, booleans, `b"..."` bytes, variables, `+ - * / == <`, `hash(bytes)`, `cap(index, bytes)`, and same-module function calls.
+- Floating-point literals (`1.5`, `1e3`, `2.5E-4`) are recognized by the lexer with exact spelling and span, but have no executable expression form in LBM 0.1 (`K101` in expression position).
 
-Every control-flow path must return (`K301`). Function bodies lower to SSA basic blocks with block arguments at `if` joins; no general phi node is introduced.
+Every control-flow path must return (`K301`). Function bodies lower to SSA basic blocks with block arguments at `if` joins; no general phi node is introduced. Parser diagnostics (`K101`) point to the exact offending token span; lexical diagnostics (`K001`) to the invalid character or literal.
 
 ---
 
@@ -157,21 +196,30 @@ Harmony Sema returns `Valid`, `Invalid`, or `Undetermined` for each of H1–H7. 
 ## 7. CLI
 
 ```bash
+knot --version | -V [--json]               # compiler, language, KSIR and LBM versions
 knot check <file> [--json]                 # syntax, type, three-source checks
 knot build <file> [--out <path>] [--json]  # compile and emit canonical LBM binary
-knot explain [file] [--json]               # diagnostic catalog or semantic relations
+knot explain [file] [--json]               # diagnostic code catalog or file explanations + relations
 knot inspect <file> [--json]               # KSIR hash, BSIR / binary structure
-knot verify <file> [--json]                # independent LBM 0.1 verifier
+knot verify <file> [--json]                # independent LBM 0.1 verifier (LBM0 binary only)
 knot run <file> [--input u64,..] [--json]  # re-verify then execute
 ```
 
-`--effect <NAME>` adds an effect bit to the host `VerifyPolicy` for `build`, `verify` and `run`. The default policy is deny-by-default (`PURE`, no capability grants). `run` always re-verifies before executing; unverified binaries never reach the interpreter.
+Version constants are managed independently (ARCH-003 §14.1): `COMPILER_VERSION = "0.3.0"` (`knot-compiler`), `LANGUAGE_VERSION = "0.1"`, `KSIR_VERSION = "0.1"` (`knot-ksir`), and LBM `0.1` (`SPEC_VERSION_MAJOR.SPEC_VERSION_MINOR`). `--version` prints `knot 0.3.0 (KnotLang 0.1, KSIR 0.1, LBM 0.1)` or a `command: "version"` JSON envelope with `compiler_version`, `language_version`, `ksir_version` and `lbm_version`.
+
+`knot explain` without a file prints the stable diagnostic catalog (code, category, meaning and description); with `<file>` it renders the file's diagnostics with code explanations plus KSIR three-source nodes/relations and Harmony statuses. `knot verify` accepts **only LBM Binary** with magic `LBM0` (`.knot` source and other non-LBM0 inputs are rejected explicitly; build source first with `knot build`).
+
+`--effect <NAME>` adds an effect bit to the host `VerifyPolicy` for `build`, `verify` and `run`; `--input <u64,..>` supplies at most 64 `u64` inputs to `run`. The default policy is deny-by-default (`PURE`, no capability grants). `run` always re-verifies before executing; unverified binaries never reach the interpreter.
+
+All commands share a uniform JSON envelope when `--json` is set: success prints `ok: true` with `command` and `compiler_version`; every failure prints a single `ok: false` envelope with `command`, `compiler_version`, `error`, `diagnostics` (and `explanations` for `explain`) and exits with code 1.
 
 ---
 
 ## 8. Diagnostics
 
 Stable codes (ARCH-003 §12.2): `K001` lexical, `K101` syntax, `K201` resolution, `K301` type, `K401` material, `K501` symbol, `K601` meaning, `K701` material-symbol, `K702` symbol-meaning, `K703` material-meaning, `K704` global harmony, `K801` lowering, `K901` encoding, `K1001` LBM verification. `knot explain` prints the catalog.
+
+`Diagnostic::render(Some(&SourceFile))` renders `error[Kxxx] <category> at <name>:<line>:<column>: <message>` with optional `help:` and `related [Kxxx] at <location>: <message>` lines; without source it prints the raw span. JSON diagnostics carry `code`, `category`, `severity`, `description` (stable code meaning), `message`, `span`, `related` and `help`. LBM verifier diagnostics are wrapped as `K1001` with `lbm_code`, `function`, `block`, `instruction` and `opcode`.
 
 ---
 

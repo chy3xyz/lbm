@@ -8,24 +8,24 @@
 
 mod expr;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use knot_ast::{BinOp, HarmonyKind, Item, Module};
-use knot_diagnostics::{Diagnostic, DiagnosticCode};
+use knot_ast::{BinOp, HarmonyKind, Item, Module, PropertyDecl, StructuredType, TypeExpression};
+use knot_diagnostics::{Diagnostic, DiagnosticCode, RelatedDiagnostic, Span};
 use knot_harmony::{HarmonyResult, verify as verify_harmony};
 use knot_ksir::{
     BudgetSpec, CapabilitySpec, FunctionId, HarmonyConstraint, HarmonyRelation,
     HarmonyRelationKind, KSIR_VERSION, KsirFunction, KsirHeader, KsirModule, KsirParam,
     constraint_id, node_id, relation_id, semantic_type_id,
 };
-use knot_material::{MaterialNode, MaterialProperty, MaterialState, Mutability};
+use knot_material::{MaterialNode, MaterialProperty, MaterialState, Mutability, Provenance};
 use knot_meaning::{
     EvidencePolicy, Goal, Intent, IntentScope, MeaningAuthority, MeaningCondition, MeaningNode,
     Priority,
 };
-use knot_resolver::resolve;
+use knot_resolver::resolve_with_imports;
 use knot_symbol::{RepresentationKind, SymbolNode, SymbolProperty};
-use knot_types::{BinaryOp, Type, effect_compatible, parse_effect};
+use knot_types::{BinaryOp, EnumType, StructType, Type, effect_compatible, parse_effect};
 
 /// Configuration for one semantic analysis pass.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,8 +48,27 @@ pub struct SemaOutcome {
 }
 
 /// Analyze `module` and produce KSIR plus Harmony verification results.
+///
+/// Uses an empty known-module catalog, matching `knot_resolver::resolve`:
+/// empty/duplicate imports and duplicate type declarations produce `K201`,
+/// while unknown module paths are only rejected when a catalog is provided
+/// through [`analyze_with_imports`].
 pub fn analyze(module: &Module, config: &SemaConfig) -> SemaOutcome {
-    let (_, mut diagnostics) = resolve(module);
+    analyze_with_imports(module, config, &HashSet::new())
+}
+
+/// Analyze `module` against a catalog of known imported modules.
+///
+/// A non-empty `known_modules` catalog enables the `K201` unknown-module check
+/// in `knot_resolver::resolve_imports`; duplicate and empty imports as well as
+/// duplicate type declarations are always rejected (ARCH-003 §4.3).
+pub fn analyze_with_imports(
+    module: &Module,
+    config: &SemaConfig,
+    known_modules: &HashSet<String>,
+) -> SemaOutcome {
+    let (_, mut diagnostics) = resolve_with_imports(module, &module.imports, known_modules);
+    let declared = declared_types(module, &mut diagnostics);
     let mut effects = 0u64;
     for name in &module.header.effects {
         match parse_effect(&name.text) {
@@ -78,6 +97,24 @@ pub fn analyze(module: &Module, config: &SemaConfig) -> SemaOutcome {
                 0
             }
         };
+        if declaration.id.text.trim().is_empty() {
+            diagnostics.push(Diagnostic::error(
+                DiagnosticCode::K601,
+                "capability id must not be empty",
+                Some(declaration.id_span),
+            ));
+        }
+        if declaration.resource.text.trim().is_empty() {
+            diagnostics.push(Diagnostic::error(
+                DiagnosticCode::K601,
+                "capability resource must not be empty",
+                Some(
+                    declaration
+                        .resource_span
+                        .unwrap_or(declaration.resource.span),
+                ),
+            ));
+        }
         if !effect_compatible(effects, capability_effect) {
             diagnostics.push(Diagnostic::error(
                 DiagnosticCode::K601,
@@ -85,7 +122,7 @@ pub fn analyze(module: &Module, config: &SemaConfig) -> SemaOutcome {
                     "capability `{}` requires effect `{}` not declared by the module",
                     declaration.id.text, declaration.operation.text
                 ),
-                Some(declaration.span),
+                Some(declaration.id_span),
             ));
         }
         capabilities.push(CapabilitySpec {
@@ -115,8 +152,10 @@ pub fn analyze(module: &Module, config: &SemaConfig) -> SemaOutcome {
     let mut relations = Vec::new();
     let mut constraints = Vec::new();
     let mut function_signatures: HashMap<String, (Vec<Type>, Vec<Type>)> = HashMap::new();
+    let mut function_types: Vec<Option<(Vec<KsirParam>, Vec<Type>)>> =
+        vec![None; module.items.len()];
 
-    for item in &module.items {
+    for (index, item) in module.items.iter().enumerate() {
         match item {
             Item::Material(decl) => {
                 let mut material_effects = 0u64;
@@ -140,10 +179,13 @@ pub fn analyze(module: &Module, config: &SemaConfig) -> SemaOutcome {
                         Some(decl.span),
                     ));
                 }
+                if let Some(expr) = &decl.type_expr {
+                    resolve_type_expr(expr, &declared, &mut diagnostics);
+                }
                 let mut properties = Vec::new();
                 for property in &decl.properties {
-                    match Type::parse_name(&property.ty.name) {
-                        Some(ty) => properties.push(MaterialProperty {
+                    if let Some(ty) = property_type(property, &declared, &mut diagnostics) {
+                        properties.push(MaterialProperty {
                             property_id: property.name.text.clone(),
                             value_type: ty,
                             mutability: if property.mutable {
@@ -151,14 +193,13 @@ pub fn analyze(module: &Module, config: &SemaConfig) -> SemaOutcome {
                             } else {
                                 Mutability::Immutable
                             },
-                        }),
-                        None => diagnostics.push(Diagnostic::error(
-                            DiagnosticCode::K301,
-                            format!("unknown property type `{}`", property.ty.name),
-                            Some(property.ty.span),
-                        )),
+                        });
                     }
                 }
+                let provenance = decl.provenance.as_ref().map(|prov| Provenance {
+                    source: prov.source.clone(),
+                    description: prov.description.clone(),
+                });
                 materials.push(MaterialNode {
                     id: node_id(&decl.name.text),
                     type_id: semantic_type_id(&decl.name.text),
@@ -167,24 +208,22 @@ pub fn analyze(module: &Module, config: &SemaConfig) -> SemaOutcome {
                         Some(state) => MaterialState::Declared(state.text.clone()),
                         None => MaterialState::Undeclared,
                     },
-                    provenance: None,
+                    provenance,
                     effects: material_effects,
                     span: decl.span,
                 });
             }
             Item::Symbol(decl) => {
+                if let Some(expr) = &decl.type_expr {
+                    resolve_type_expr(expr, &declared, &mut diagnostics);
+                }
                 let mut properties = Vec::new();
                 for property in &decl.properties {
-                    match Type::parse_name(&property.ty.name) {
-                        Some(ty) => properties.push(SymbolProperty {
+                    if let Some(ty) = property_type(property, &declared, &mut diagnostics) {
+                        properties.push(SymbolProperty {
                             property_id: property.name.text.clone(),
                             value_type: ty,
-                        }),
-                        None => diagnostics.push(Diagnostic::error(
-                            DiagnosticCode::K301,
-                            format!("unknown property type `{}`", property.ty.name),
-                            Some(property.ty.span),
-                        )),
+                        });
                     }
                 }
                 symbols.push(SymbolNode {
@@ -198,28 +237,29 @@ pub fn analyze(module: &Module, config: &SemaConfig) -> SemaOutcome {
                 });
             }
             Item::Meaning(decl) => {
-                let authority = match MeaningAuthority::parse_name(&decl.authority.text) {
-                    Some(MeaningAuthority::Verified) => {
-                        diagnostics.push(Diagnostic::error(
-                            DiagnosticCode::K601,
-                            format!(
-                                "meaning `{}` cannot declare `Verified` authority; the compiler MUST NOT assign Verified from source text",
-                                decl.name.text
-                            ),
-                            Some(decl.authority.span),
-                        ));
-                        MeaningAuthority::Declared
-                    }
-                    Some(authority) => authority,
-                    None => {
-                        diagnostics.push(Diagnostic::error(
-                            DiagnosticCode::K601,
-                            format!("unknown authority `{}`", decl.authority.text),
-                            Some(decl.authority.span),
-                        ));
-                        MeaningAuthority::Declared
-                    }
-                };
+                let authority = resolve_authority(
+                    decl,
+                    &capabilities,
+                    &module.header.capabilities,
+                    &mut diagnostics,
+                );
+                if decl.intent.trim().is_empty() {
+                    diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::K601,
+                        format!("meaning `{}` requires a non-empty intent", decl.name.text),
+                        Some(decl.intent_span),
+                    ));
+                }
+                if decl.conditions.is_empty() {
+                    diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::K601,
+                        format!(
+                            "meaning `{}` requires at least one explicit condition",
+                            decl.name.text
+                        ),
+                        Some(decl.conditions_span.unwrap_or(decl.span)),
+                    ));
+                }
                 let mut evidence_effects = 0u64;
                 for evidence in &decl.evidence {
                     match parse_effect(&evidence.text) {
@@ -253,7 +293,7 @@ pub fn analyze(module: &Module, config: &SemaConfig) -> SemaOutcome {
                     authority,
                     evidence_policy: EvidencePolicy {
                         allowed_effects: evidence_effects,
-                        require_runtime_check: evidence_effects != 0,
+                        require_runtime_check: evidence_effects != 0 || decl.require_runtime_check,
                     },
                     span: decl.span,
                 });
@@ -265,6 +305,15 @@ pub fn analyze(module: &Module, config: &SemaConfig) -> SemaOutcome {
                     HarmonyKind::MaterialMeaning => HarmonyRelationKind::MaterialMeaning,
                     HarmonyKind::CrossSource => HarmonyRelationKind::CrossSource,
                 };
+                check_harmony_text_spans(decl, kind, &mut diagnostics);
+                let relation_span = decl
+                    .mapping_span
+                    .or(decl.condition_span)
+                    .unwrap_or(decl.span);
+                let constraint_span = decl
+                    .condition_span
+                    .or(decl.mapping_span)
+                    .unwrap_or(decl.span);
                 let index = relations.len();
                 let mapping_rule = decl.mapping.clone().or_else(|| decl.condition.clone());
                 let id = relation_id(index);
@@ -278,7 +327,7 @@ pub fn analyze(module: &Module, config: &SemaConfig) -> SemaOutcome {
                         declared: decl.mapping.is_some() || decl.condition.is_some(),
                     },
                     constraints: Vec::new(),
-                    span: decl.span,
+                    span: relation_span,
                 });
                 let required_effect = match kind {
                     HarmonyRelationKind::MaterialMeaning => meanings
@@ -303,42 +352,75 @@ pub fn analyze(module: &Module, config: &SemaConfig) -> SemaOutcome {
                     condition: decl.condition.clone(),
                     mandatory: true,
                     evidence_policy: required_effect,
-                    span: decl.span,
+                    span: constraint_span,
                 });
             }
             Item::Function(decl) => {
                 let mut params = Vec::new();
                 let mut param_types = Vec::new();
                 for param in &decl.params {
-                    match Type::parse_name(&param.ty.name) {
-                        Some(ty) => {
-                            params.push(KsirParam {
-                                name: param.name.text.clone(),
-                                ty: ty.clone(),
-                            });
-                            param_types.push(ty);
-                        }
-                        None => diagnostics.push(Diagnostic::error(
-                            DiagnosticCode::K301,
-                            format!("unknown parameter type `{}`", param.ty.name),
-                            Some(param.ty.span),
-                        )),
-                    }
-                }
-                let return_types = match Type::parse_name(&decl.returns.name) {
-                    Some(Type::Primitive(knot_types::PrimitiveType::Unit)) => Vec::new(),
-                    Some(ty) => vec![ty],
-                    None => {
+                    let (ty, span) = match &param.type_expr {
+                        Some(expr) => (
+                            resolve_type_expr(expr, &declared, &mut diagnostics),
+                            expr.span,
+                        ),
+                        None => (Type::parse_name(&param.ty.name), param.ty.span),
+                    };
+                    if let Some(ty) = ty {
+                        check_executable_type(
+                            &ty,
+                            span,
+                            &format!("parameter `{}`", param.name.text),
+                            &mut diagnostics,
+                        );
+                        params.push(KsirParam {
+                            name: param.name.text.clone(),
+                            ty: ty.clone(),
+                        });
+                        param_types.push(ty);
+                    } else if param.type_expr.is_none() {
                         diagnostics.push(Diagnostic::error(
                             DiagnosticCode::K301,
-                            format!("unknown return type `{}`", decl.returns.name),
-                            Some(decl.returns.span),
+                            format!("unknown parameter type `{}`", param.ty.name),
+                            Some(span),
                         ));
-                        Vec::new()
                     }
+                }
+                let return_types = match (&decl.type_expr, decl.return_type_explicit) {
+                    (Some(expr), _) => resolve_type_expr(expr, &declared, &mut diagnostics)
+                        .map(|ty| {
+                            check_executable_type(
+                                &ty,
+                                decl.return_type_span,
+                                "return type",
+                                &mut diagnostics,
+                            );
+                            normalize_returns(ty)
+                        })
+                        .unwrap_or_default(),
+                    (None, true) => Type::parse_name(&decl.returns.name)
+                        .map(|ty| {
+                            check_executable_type(
+                                &ty,
+                                decl.return_type_span,
+                                "return type",
+                                &mut diagnostics,
+                            );
+                            normalize_returns(ty)
+                        })
+                        .unwrap_or_else(|| {
+                            diagnostics.push(Diagnostic::error(
+                                DiagnosticCode::K301,
+                                format!("unknown return type `{}`", decl.returns.name),
+                                Some(decl.return_type_span),
+                            ));
+                            Vec::new()
+                        }),
+                    (None, false) => Vec::new(),
                 };
                 function_signatures
                     .insert(decl.name.text.clone(), (param_types, return_types.clone()));
+                function_types[index] = Some((params, return_types));
             }
         }
     }
@@ -346,32 +428,16 @@ pub fn analyze(module: &Module, config: &SemaConfig) -> SemaOutcome {
     let mut functions = Vec::new();
     for (index, item) in module.items.iter().enumerate() {
         if let Item::Function(decl) = item {
-            let params: Vec<KsirParam> = decl
-                .params
-                .iter()
-                .filter_map(|param| {
-                    Type::parse_name(&param.ty.name).map(|ty| KsirParam {
-                        name: param.name.text.clone(),
-                        ty,
-                    })
-                })
-                .collect();
+            let Some((params, returns)) = function_types[index].clone() else {
+                continue;
+            };
             let mut checker = expr::FunctionChecker::new(
                 &function_signatures,
                 &capabilities,
                 effects,
                 &mut diagnostics,
             );
-            let expected_returns = Type::parse_name(&decl.returns.name)
-                .map(|ty| {
-                    if ty == Type::unit() {
-                        Vec::new()
-                    } else {
-                        vec![ty]
-                    }
-                })
-                .unwrap_or_default();
-            let body = checker.check_body(&params, &decl.body, &expected_returns, decl.span);
+            let body = checker.check_body(&params, &decl.body, &returns, decl.span);
             let function_effects = checker.effects;
             if !effect_compatible(effects, function_effects) {
                 diagnostics.push(Diagnostic::error(
@@ -383,15 +449,6 @@ pub fn analyze(module: &Module, config: &SemaConfig) -> SemaOutcome {
                     Some(decl.span),
                 ));
             }
-            let returns = Type::parse_name(&decl.returns.name)
-                .map(|ty| {
-                    if ty == Type::unit() {
-                        Vec::new()
-                    } else {
-                        vec![ty]
-                    }
-                })
-                .unwrap_or_default();
             functions.push(KsirFunction {
                 id: FunctionId(index as u32),
                 name: decl.name.text.clone(),
@@ -444,6 +501,240 @@ pub fn analyze(module: &Module, config: &SemaConfig) -> SemaOutcome {
         ksir: Some(ksir),
         harmony: Some(harmony),
         diagnostics,
+    }
+}
+
+/// Build the `knot-types` representation of declared top-level types so that
+/// `TypeExpression` nodes can refer to them (§5.4, §5.5).
+fn declared_types(module: &Module, diagnostics: &mut Vec<Diagnostic>) -> HashMap<String, Type> {
+    let mut declared = HashMap::new();
+    for decl in &module.type_decls {
+        let name = decl.name.text.trim().to_string();
+        if name.is_empty() {
+            continue;
+        }
+        let ty = if !decl.variants.is_empty() {
+            let mut variants = Vec::new();
+            for variant in &decl.variants {
+                let payload: Vec<Type> = variant
+                    .payload
+                    .as_ref()
+                    .and_then(|payload| resolve_type_expr(payload, &declared, diagnostics))
+                    .into_iter()
+                    .collect();
+                variants.push((variant.name.text.clone(), payload));
+            }
+            Type::Enum(EnumType {
+                name: name.clone(),
+                variants,
+            })
+        } else {
+            let mut fields = Vec::new();
+            for field in &decl.fields {
+                if let Some(field_ty) = resolve_type_expr(&field.ty, &declared, diagnostics) {
+                    fields.push((field.name.text.clone(), field_ty));
+                }
+            }
+            Type::Struct(StructType {
+                name: name.clone(),
+                fields,
+            })
+        };
+        declared.insert(name, ty);
+    }
+    declared
+}
+
+/// Resolve a structured AST type expression through `Type::parse_expr`,
+/// falling back to declared top-level types and emitting `K301` on failure.
+fn resolve_type_expr(
+    expr: &TypeExpression,
+    declared: &HashMap<String, Type>,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Option<Type> {
+    let spelling = expr.kind.display();
+    if let Some(ty) = Type::parse_expr(&spelling) {
+        return Some(ty);
+    }
+    if let StructuredType::Base(name) = &expr.kind {
+        if let Some(ty) = declared.get(name) {
+            return Some(ty.clone());
+        }
+    }
+    diagnostics.push(Diagnostic::error(
+        DiagnosticCode::K301,
+        format!("unknown or unsupported type `{spelling}`"),
+        Some(expr.span),
+    ));
+    None
+}
+
+fn property_type(
+    property: &PropertyDecl,
+    declared: &HashMap<String, Type>,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Option<Type> {
+    let (ty, span) = match &property.type_expr {
+        Some(expr) => (resolve_type_expr(expr, declared, diagnostics), expr.span),
+        None => (Type::parse_name(&property.ty.name), property.ty.span),
+    };
+    if let Some(ty) = ty {
+        check_executable_type(
+            &ty,
+            span,
+            &format!("property `{}`", property.name.text),
+            diagnostics,
+        );
+        Some(ty)
+    } else if property.type_expr.is_none() {
+        diagnostics.push(Diagnostic::error(
+            DiagnosticCode::K301,
+            format!("unknown property type `{}`", property.ty.name),
+            Some(span),
+        ));
+        None
+    } else {
+        None
+    }
+}
+
+fn check_executable_type(ty: &Type, span: Span, label: &str, diagnostics: &mut Vec<Diagnostic>) {
+    if !ty.is_lbm_executable() {
+        diagnostics.push(Diagnostic::error(
+            DiagnosticCode::K301,
+            format!("{label} has non-executable type {}", ty.display()),
+            Some(span),
+        ));
+    }
+}
+
+fn normalize_returns(ty: Type) -> Vec<Type> {
+    if ty == Type::unit() {
+        Vec::new()
+    } else {
+        vec![ty]
+    }
+}
+
+/// Resolve meaning authority from `authority_kind` and `authorized_by`.
+///
+/// `Authorized` is only accepted when `authorized_by` matches a declared
+/// capability's id or resource; otherwise the meaning stays `Declared` so
+/// source text cannot forge a static authorization (ARCH-003 §6.6 / H3).
+fn resolve_authority(
+    decl: &knot_ast::MeaningDecl,
+    capabilities: &[CapabilitySpec],
+    capability_decls: &[knot_ast::CapabilityDecl],
+    diagnostics: &mut Vec<Diagnostic>,
+) -> MeaningAuthority {
+    if decl.authority.text == "Verified" {
+        diagnostics.push(Diagnostic::error(
+            DiagnosticCode::K601,
+            format!(
+                "meaning `{}` cannot declare `Verified` authority; the compiler MUST NOT assign Verified from source text",
+                decl.name.text
+            ),
+            Some(decl.authority.span),
+        ));
+        return MeaningAuthority::Declared;
+    }
+    match decl.authority_kind.as_deref() {
+        Some("Declared") => MeaningAuthority::Declared,
+        Some("Derived") => MeaningAuthority::Derived,
+        Some("Authorized") => {
+            let grant = decl
+                .authorized_by
+                .as_deref()
+                .map(str::trim)
+                .filter(|id| !id.is_empty());
+            let matched = grant.and_then(|id| {
+                capabilities
+                    .iter()
+                    .find(|capability| capability.id == id || capability.resource == id)
+            });
+            if matched.is_some() {
+                MeaningAuthority::Authorized
+            } else {
+                let mut diagnostic = Diagnostic::error(
+                    DiagnosticCode::K601,
+                    format!(
+                        "meaning `{}` declares `Authorized` authority without a traceable capability grant{}",
+                        decl.name.text,
+                        grant
+                            .map(|id| format!(" matching `{id}`"))
+                            .unwrap_or_default()
+                    ),
+                    Some(decl.authorized_by_span.unwrap_or(decl.authority.span)),
+                );
+                if let Some(capability) = capabilities.first() {
+                    let span = capability_decls
+                        .iter()
+                        .find(|declared_cap| declared_cap.id.text == capability.id)
+                        .map(|declared_cap| {
+                            declared_cap.resource_span.unwrap_or(declared_cap.id_span)
+                        });
+                    diagnostic = diagnostic.with_related(RelatedDiagnostic {
+                        code: DiagnosticCode::K601,
+                        message: format!(
+                            "declared capability `{}` targets `{}`",
+                            capability.id, capability.resource
+                        ),
+                        span,
+                    });
+                }
+                diagnostics.push(diagnostic);
+                MeaningAuthority::Declared
+            }
+        }
+        Some(other) => {
+            diagnostics.push(Diagnostic::error(
+                DiagnosticCode::K601,
+                format!("unknown authority kind `{other}`"),
+                Some(decl.authority.span),
+            ));
+            MeaningAuthority::Declared
+        }
+        None => match MeaningAuthority::parse_name(&decl.authority.text) {
+            Some(authority) => authority,
+            None => {
+                diagnostics.push(Diagnostic::error(
+                    DiagnosticCode::K601,
+                    format!("unknown authority `{}`", decl.authority.text),
+                    Some(decl.authority.span),
+                ));
+                MeaningAuthority::Declared
+            }
+        },
+    }
+}
+
+fn check_harmony_text_spans(
+    decl: &knot_ast::HarmonyDecl,
+    kind: HarmonyRelationKind,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    if let (Some(text), Some(span)) = (&decl.mapping, decl.mapping_span) {
+        if text.trim().is_empty() {
+            diagnostics.push(Diagnostic::error(
+                DiagnosticCode::K701,
+                "mapping rule must not be empty",
+                Some(span),
+            ));
+        }
+    }
+    if let (Some(text), Some(span)) = (&decl.condition, decl.condition_span) {
+        if text.trim().is_empty() {
+            let code = match kind {
+                HarmonyRelationKind::SymbolMeaning => DiagnosticCode::K702,
+                HarmonyRelationKind::MaterialMeaning => DiagnosticCode::K703,
+                _ => DiagnosticCode::K701,
+            };
+            diagnostics.push(Diagnostic::error(
+                code,
+                "condition must not be empty",
+                Some(span),
+            ));
+        }
     }
 }
 

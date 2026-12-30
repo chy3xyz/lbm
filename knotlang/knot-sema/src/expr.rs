@@ -46,17 +46,6 @@ impl<'a> FunctionChecker<'a> {
     ) -> Vec<KsirStmt> {
         let mut scope = HashMap::new();
         for param in params {
-            if !param.ty.is_lbm_executable() {
-                self.error(
-                    DiagnosticCode::K301,
-                    format!(
-                        "parameter `{}` has non-executable type {}",
-                        param.name,
-                        param.ty.display()
-                    ),
-                    Some(span),
-                );
-            }
             scope.insert(param.name.clone(), param.ty.clone());
         }
         self.scopes.push(scope);

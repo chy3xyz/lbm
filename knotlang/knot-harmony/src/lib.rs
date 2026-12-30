@@ -15,7 +15,10 @@ use knot_ksir::{
 use knot_material::{MaterialNode, MaterialState};
 use knot_meaning::{MeaningAuthority, MeaningCondition, MeaningNode};
 use knot_symbol::{RepresentationKind, SymbolNode};
-use knot_types::{NodeId, effect_compatible};
+use knot_types::{
+    NodeId, SemanticDomain, SemanticRelationKind, SemanticType, SemanticTypeRegistry,
+    effect_compatible,
+};
 
 /// One of the seven Harmony checks (§7.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -183,10 +186,13 @@ pub fn verify(module: &KsirModule) -> HarmonyResult {
     }
     result.statuses.push((HarmonyCheck::MeaningValidity, h3));
 
+    // §5.4–5.5 / §6.7: typed semantic identities and explicit relation rules.
+    let registry = build_semantic_registry(module);
+
     // H4: material-symbol consistency.
     let mut h4 = HarmonyStatus::Valid;
     for relation in relations_of(module, HarmonyRelationKind::MaterialSymbol) {
-        let status = check_material_symbol(module, relation, &mut result);
+        let status = check_material_symbol(module, relation, &registry, &mut result);
         result.relation_statuses.push((relation.id.clone(), status));
         h4 = merge_status(h4, status);
     }
@@ -197,7 +203,7 @@ pub fn verify(module: &KsirModule) -> HarmonyResult {
     // H5: symbol-meaning consistency.
     let mut h5 = HarmonyStatus::Valid;
     for relation in relations_of(module, HarmonyRelationKind::SymbolMeaning) {
-        let status = check_symbol_meaning(module, relation, &mut result);
+        let status = check_symbol_meaning(module, relation, &registry, &mut result);
         result.relation_statuses.push((relation.id.clone(), status));
         h5 = merge_status(h5, status);
     }
@@ -208,7 +214,7 @@ pub fn verify(module: &KsirModule) -> HarmonyResult {
     // H6: material-meaning consistency.
     let mut h6 = HarmonyStatus::Valid;
     for relation in relations_of(module, HarmonyRelationKind::MaterialMeaning) {
-        let status = check_material_meaning(module, relation, &mut result);
+        let status = check_material_meaning(module, relation, &registry, &mut result);
         result.relation_statuses.push((relation.id.clone(), status));
         h6 = merge_status(h6, status);
     }
@@ -217,7 +223,7 @@ pub fn verify(module: &KsirModule) -> HarmonyResult {
         .push((HarmonyCheck::MaterialMeaningConsistency, h6));
 
     // H7: global harmony consistency (includes CrossSource combination checks).
-    let h7 = check_global(module, &mut result);
+    let h7 = check_global(module, &registry, &mut result);
     result
         .statuses
         .push((HarmonyCheck::GlobalHarmonyConsistency, h7));
@@ -267,6 +273,103 @@ fn find_constraint<'a>(module: &'a KsirModule, id: &ConstraintId) -> Option<&'a 
         .constraints
         .iter()
         .find(|constraint| &constraint.id == id)
+}
+
+fn semantic_relation_kind(kind: HarmonyRelationKind) -> SemanticRelationKind {
+    match kind {
+        HarmonyRelationKind::MaterialSymbol => SemanticRelationKind::MaterialSymbol,
+        HarmonyRelationKind::SymbolMeaning => SemanticRelationKind::SymbolMeaning,
+        HarmonyRelationKind::MaterialMeaning => SemanticRelationKind::MaterialMeaning,
+        HarmonyRelationKind::CrossSource => SemanticRelationKind::CrossSource,
+    }
+}
+
+/// Build the typed semantic registry for `module` (§5.4–5.5, §6.7).
+///
+/// Every declared node contributes its `(domain, type_id)` identity. Declared
+/// pairwise `HarmonyRelation`s are collected as explicit type relations; they
+/// also provide the explicit typed link required for cross-source combinations
+/// over the same endpoints. A `CrossSource` declaration itself is never
+/// self-registered: §6.7 forbids treating a relation declaration as its own
+/// proof, so H7 requires an explicit pairwise relation or a derivation chain.
+fn build_semantic_registry(module: &KsirModule) -> SemanticTypeRegistry {
+    let mut registry = SemanticTypeRegistry::new();
+    for material in &module.materials {
+        let _ = registry.register_node(
+            material.id.clone(),
+            SemanticType {
+                domain: SemanticDomain::Material,
+                type_id: material.type_id.clone(),
+            },
+        );
+    }
+    for symbol in &module.symbols {
+        let _ = registry.register_node(
+            symbol.id.clone(),
+            SemanticType {
+                domain: SemanticDomain::Symbol,
+                type_id: symbol.type_id.clone(),
+            },
+        );
+    }
+    for meaning in &module.meanings {
+        let _ = registry.register_node(
+            meaning.id.clone(),
+            SemanticType {
+                domain: SemanticDomain::Meaning,
+                type_id: meaning.type_id.clone(),
+            },
+        );
+    }
+    for relation in &module.relations {
+        let kind = semantic_relation_kind(relation.kind);
+        if kind == SemanticRelationKind::CrossSource {
+            continue;
+        }
+        let (Some(left), Some(right)) = (
+            registry.node_type(&relation.source).cloned(),
+            registry.node_type(&relation.target).cloned(),
+        ) else {
+            continue;
+        };
+        let _ = registry.register_relation(left.clone(), right.clone(), kind);
+        let _ = registry.register_relation(left, right, SemanticRelationKind::CrossSource);
+    }
+    registry
+}
+
+fn semantic_types_compatible(
+    registry: &SemanticTypeRegistry,
+    left: &NodeId,
+    right: &NodeId,
+    kind: SemanticRelationKind,
+) -> bool {
+    match (registry.node_type(left), registry.node_type(right)) {
+        (Some(left_ty), Some(right_ty)) => {
+            registry.semantic_relation_compatible(&left_ty.type_id, &right_ty.type_id, kind)
+        }
+        _ => false,
+    }
+}
+
+fn incompatible_type_message(
+    registry: &SemanticTypeRegistry,
+    relation: &HarmonyRelation,
+    kind: SemanticRelationKind,
+) -> String {
+    let spelling = |node: &NodeId| match registry.node_type(node) {
+        Some(ty) => format!("{}::{}", ty.domain.as_str(), ty.type_id.0),
+        None => "<unregistered>".to_string(),
+    };
+    format!(
+        "relation `{}` has incompatible semantic types for `{}`: `{}` ({}) -> `{}` ({})",
+        relation.id.0,
+        kind.as_str(),
+        relation.source.0,
+        spelling(&relation.source),
+        relation.target.0,
+        spelling(&relation.target),
+    )
 }
 
 /// Any declared semantic node, used to verify endpoint existence across domains.
@@ -662,6 +765,7 @@ fn check_meaning(
 fn check_material_symbol(
     module: &KsirModule,
     relation: &HarmonyRelation,
+    registry: &SemanticTypeRegistry,
     result: &mut HarmonyResult,
 ) -> HarmonyStatus {
     let check = HarmonyCheck::MaterialSymbolConsistency;
@@ -675,6 +779,21 @@ fn check_material_symbol(
             required_capability: None,
             require_runtime_check,
         };
+    if !semantic_types_compatible(
+        registry,
+        &relation.source,
+        &relation.target,
+        SemanticRelationKind::MaterialSymbol,
+    ) {
+        return emit(
+            evidence(HarmonyStatus::Invalid, 0, false),
+            incompatible_type_message(registry, relation, SemanticRelationKind::MaterialSymbol),
+            Some(relation.span),
+            Some("declare compatible semantic types or an explicit typed relation".into()),
+            module,
+            result,
+        );
+    }
     let Some(material) = find_material(module, &relation.source.0) else {
         return emit(
             evidence(HarmonyStatus::Invalid, 0, false),
@@ -800,6 +919,7 @@ fn check_material_symbol(
 fn check_symbol_meaning(
     module: &KsirModule,
     relation: &HarmonyRelation,
+    registry: &SemanticTypeRegistry,
     result: &mut HarmonyResult,
 ) -> HarmonyStatus {
     let check = HarmonyCheck::SymbolMeaningConsistency;
@@ -812,6 +932,21 @@ fn check_symbol_meaning(
             required_capability: None,
             require_runtime_check,
         };
+    if !semantic_types_compatible(
+        registry,
+        &relation.source,
+        &relation.target,
+        SemanticRelationKind::SymbolMeaning,
+    ) {
+        return emit(
+            evidence(HarmonyStatus::Invalid, 0, false),
+            incompatible_type_message(registry, relation, SemanticRelationKind::SymbolMeaning),
+            Some(relation.span),
+            Some("declare compatible semantic types or an explicit typed relation".into()),
+            module,
+            result,
+        );
+    }
     let Some(symbol) = find_symbol(module, &relation.source.0) else {
         return emit(
             evidence(HarmonyStatus::Invalid, 0, false),
@@ -1078,6 +1213,7 @@ fn check_state_conditions(material: &MaterialNode, meaning: &MeaningNode) -> Sta
 fn check_material_meaning(
     module: &KsirModule,
     relation: &HarmonyRelation,
+    registry: &SemanticTypeRegistry,
     result: &mut HarmonyResult,
 ) -> HarmonyStatus {
     let check = HarmonyCheck::MaterialMeaningConsistency;
@@ -1090,6 +1226,21 @@ fn check_material_meaning(
             required_capability: None,
             require_runtime_check,
         };
+    if !semantic_types_compatible(
+        registry,
+        &relation.source,
+        &relation.target,
+        SemanticRelationKind::MaterialMeaning,
+    ) {
+        return emit(
+            evidence(HarmonyStatus::Invalid, 0, false),
+            incompatible_type_message(registry, relation, SemanticRelationKind::MaterialMeaning),
+            Some(relation.span),
+            Some("declare compatible semantic types or an explicit typed relation".into()),
+            module,
+            result,
+        );
+    }
     let Some(material) = find_material(module, &relation.source.0) else {
         return emit(
             evidence(HarmonyStatus::Invalid, 0, false),
@@ -1257,7 +1408,11 @@ fn relation_connects(relation: &HarmonyRelation, left: &NodeId, right: &NodeId) 
         || (&relation.source == right && &relation.target == left)
 }
 
-fn check_global(module: &KsirModule, result: &mut HarmonyResult) -> HarmonyStatus {
+fn check_global(
+    module: &KsirModule,
+    registry: &SemanticTypeRegistry,
+    result: &mut HarmonyResult,
+) -> HarmonyStatus {
     let check = HarmonyCheck::GlobalHarmonyConsistency;
     let mut status = HarmonyStatus::Valid;
     let required_kinds = [
@@ -1288,7 +1443,7 @@ fn check_global(module: &KsirModule, result: &mut HarmonyResult) -> HarmonyStatu
     // are checked for endpoint existence, declared mapping and combination
     // constraint consistency.
     for relation in relations_of(module, HarmonyRelationKind::CrossSource) {
-        let cross_status = check_cross_source(module, relation, result);
+        let cross_status = check_cross_source(module, relation, registry, result);
         status = merge_status(status, cross_status);
     }
     for constraint in &module.constraints {
@@ -1320,6 +1475,7 @@ fn check_global(module: &KsirModule, result: &mut HarmonyResult) -> HarmonyStatu
 fn check_cross_source(
     module: &KsirModule,
     relation: &HarmonyRelation,
+    registry: &SemanticTypeRegistry,
     result: &mut HarmonyResult,
 ) -> HarmonyStatus {
     let check = HarmonyCheck::GlobalHarmonyConsistency;
@@ -1358,6 +1514,24 @@ fn check_cross_source(
             result,
         );
     };
+    if !semantic_types_compatible(
+        registry,
+        &relation.source,
+        &relation.target,
+        SemanticRelationKind::CrossSource,
+    ) {
+        return emit(
+            evidence(HarmonyStatus::Invalid, 0, false),
+            incompatible_type_message(registry, relation, SemanticRelationKind::CrossSource),
+            Some(relation.span),
+            Some(
+                "declare an explicit typed relation or a derivation chain across the domains"
+                    .into(),
+            ),
+            module,
+            result,
+        );
+    }
     if !relation.mapping.declared || relation.mapping.rule.is_empty() {
         return emit(
             evidence(

@@ -10,6 +10,30 @@ with every entry.
 
 ### Added
 
+- **KnotLang Wave 2: frontend syntax, spans, type registry and CLI diagnostics.**
+  Frontend tokens, AST nodes, type expressions and diagnostics now carry exact
+  UTF-8 byte spans that slice the source lexeme; `knot-lexer` recognizes float
+  literals with exact spelling and `knot-parser` accepts `import "<path>";`,
+  struct-like `type Name { field: Type; ... }` and enum-like
+  `type Name = A | B(Type);` declarations, structured type expressions
+  (`(T, U)`, `[T; N]`, `Option<T>`, `Result<T, E>`, `&T`, all 14 primitives plus
+  `hash256`), `material` `provenance "<source>" "<description>";` and `meaning`
+  `authority Declared|Derived|Authorized;`, `authorized_by "<id>";` and
+  `require_runtime_check true|false;`. A semantic type registry resolves those
+  declarations without silently coercing non-executable types into LBM 0.1;
+  diagnostics render `code`/`severity`/`category`/`line:column`/`help`/`related`
+  with stable code meanings in `knot explain`, and `--version` / `-V` reports
+  the independent compiler, language, KSIR and LBM versions (plain or `--json`).
+- **KnotLang Wave 1: mandatory verification gates, deterministic lowering and
+  fail-closed KSIR.** `compile()` enforces both the Harmony Sema and independent
+  LBM verifier gates as non-disableable configuration; KSIR → BSIR lowering
+  is deterministic and fails closed under seven rejection rules, with Harmony
+  Sema H1–H7 (including `cross_source`) never promoting `Undetermined` to
+  `Valid`. KSIR canonical bytes, SHA-256 hashing and the untrusted-bytes decoder
+  are fail-closed with round-trip and corruption checks. The CLI routes every
+  failure through one JSON envelope (`ok:false` ⇒ exit 1), `verify` accepts only
+  `LBM0` binaries, every stable `K001`–`K1001` code has a reachable diagnostic
+  coverage test, and a deterministic fuzz smoke checks parser/codec robustness.
 - **KnotLang + LBM unified Rust pipeline (KNOT-LBM-ARCH-003, Phases 0–6).**
   Sixteen `knotlang/*` crates implement the architecture baseline without
   touching the frozen LBM 0.1 protocol: independent frontend (`knot-source`

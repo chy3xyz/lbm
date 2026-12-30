@@ -4,7 +4,7 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Rust 1.85+](https://img.shields.io/badge/rustc-1.85%2B-orange.svg)](https://www.rust-lang.org/)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
-[![Tests](https://img.shields.io/badge/tests-539%20passing-success)](#testing)
+[![Tests](https://img.shields.io/badge/tests-558%20passing-success)](#testing)
 
 ![LBM 30-second demo: build, verify, run and prove an arithmetic module](docs/assets/demo.gif)
 
@@ -54,9 +54,19 @@ ship AI-produced programs inside a real trust boundary.
   `HarmonyRelation` / `HarmonyConstraint`, canonicalized and hashable),
   Harmony Sema H1–H7 with tri-state `Valid / Invalid / Undetermined`, and
   fail-closed KSIR → BSIR lowering onto the unchanged LBM 0.1 ABI. The `knot`
-  CLI provides `check`, `build`, `explain`, `inspect`, `verify` and `run`;
-  `Verified` meaning authority is never assigned by the compiler, and
-  `Undetermined` is never promoted to `Valid` (`docs/specification/KNOTLANG-0.1.md`).
+  CLI provides `check`, `build`, `explain`, `inspect`, `verify` and `run` plus
+  `--version` (compiler/language/KSIR/LBM versions), rendered diagnostics
+  (`error[Kxxx] category at name:line:column`, `help`/`related` and `explain`
+  code meanings), and one uniform JSON error envelope (`ok:false` ⇒ exit 1);
+  `verify` accepts only `LBM0` binaries. Frontend syntax covers `import "<path>";`,
+  `type Name { field: Type; ... }` / `type Name = A | B(Type);`, structured type
+  expressions (`(T, U)`, `[T; N]`, `Option<T>`, `Result<T, E>`, `&T`, all 14
+  primitives + `hash256`), float literals with exact spans, `material`
+  `provenance "<source>" "<description>";` and `meaning` `authority
+  Declared|Derived|Authorized;`, `authorized_by "<id>";`,
+  `require_runtime_check true|false;`. `Verified` meaning authority is never
+  assigned by the compiler, and `Undetermined` is never promoted to `Valid`
+  (`docs/specification/KNOTLANG-0.1.md`).
 * 🔒 **Verify before you run** — only `VerifiedModule` values are executable;
   the runtime re-hashes bytes and re-checks the policy on every execution.
 * 🎯 **Capability-based security** — deny-all by default; grants carry scope,
@@ -74,7 +84,7 @@ ship AI-produced programs inside a real trust boundary.
   for a tagged release; the release gate promotes a check only from valid
   evidence at threshold, and an external-review package plus pilot rollout
   playbook are ready (ADR-031).
-* 🧪 **Batteries included** — 539 tests, six cargo-fuzz targets, CI on
+* 🧪 **Batteries included** — 558 tests, six cargo-fuzz targets, CI on
   Linux/macOS/Windows × stable/1.85, audit/deny/SBOM gates.
 * ⚡ **Cheap to verify** — parse, verify and execute a module in single-digit
   µs; see the [honest performance vs productivity comparison](docs/guide/performance-productivity.md).
@@ -193,7 +203,8 @@ cargo run -p lbm-capability-broker --bin lbm-broker -- audit examples/config/cap
 cargo build -p lbm-cli -p lbm-mcp
 LBM_BIN="$PWD/target/debug/lbm" ./target/debug/lbm-mcp
 
-# KnotLang: check, inspect, lower, verify and run a three-source program
+# KnotLang: versions, check, explain diagnostics, inspect, lower, verify and run
+cargo run -q -p knot-cli -- --version --json
 cargo run -q -p knot-cli -- check tests/fixtures/knot/hello.knot --json
 cargo run -q -p knot-cli -- explain tests/fixtures/knot/hello.knot --json
 cargo run -q -p knot-cli -- inspect tests/fixtures/knot/hello.knot --json
@@ -339,8 +350,8 @@ KnotLang crates (`knotlang/`, ARCH-003; one-way dependency on `lbm-*`, never the
 | `knot-source` | `SourceId`, UTF-8 byte `Span` and `SourceFile` with `line_col`/`location` mapping |
 | `knot-diagnostics` | stable `K001`–`K1001` diagnostic catalog, `Diagnostic`, `Severity`, `DiagnosticCategory` |
 | `knot-ast` | pure syntax `Module` / `Item` / `Stmt` / `Expr` with spans; no semantic judgement |
-| `knot-lexer` | span-carrying tokenizer with `K001` lexical diagnostics |
-| `knot-parser` | recoverable recursive-descent parser, `K101` syntax diagnostics with exact spans |
+| `knot-lexer` | span-carrying tokenizer (14 primitives, `hash256`, floats, structural keywords) with `K001` lexical diagnostics |
+| `knot-parser` | recoverable recursive-descent parser (`import`, `type`, structured types, `provenance`, `authority`), `K101` syntax diagnostics with exact spans |
 | `knot-types` | primitive, composite, function and capability types plus distinct `SemanticType` domains |
 | `knot-resolver` | symbol/module resolution, duplicate declarations, relation endpoint checks |
 | `knot-material` | `MaterialNode`, typed properties, declared state and provenance (H1) |
@@ -351,7 +362,7 @@ KnotLang crates (`knotlang/`, ARCH-003; one-way dependency on `lbm-*`, never the
 | `knot-sema` | AST → KSIR construction, function/expression type checking, Harmony Sema dispatch |
 | `knot-lowering` | fail-closed KSIR → BSIR lowering, SSA construction, semantic mapping metadata |
 | `knot-compiler` | `compile()` / `compile_file()` pipeline: parse → analyze → lower → encode → verify |
-| `knot-cli` | `knot` binary: `check`, `build`, `explain`, `inspect`, `verify`, `run` |
+| `knot-cli` | `knot` binary: `--version`, `check`, `build`, `explain`, `inspect`, `verify` (LBM0 only), `run`, with uniform JSON error envelope (`ok:false` ⇒ exit 1) |
 
 Dependency rules: `lbm-ir` never depends on the binary crates; the verifier
 never depends on the generator; the interpreter never depends on the runtime;
@@ -615,7 +626,7 @@ dependency to `lbm-verifier`, `lbm-ir` or `lbm-interpreter`.
 | `docs/specification/FUZZ-0.1.md` | deterministic campaign, generator, invariants, CLI, limits |
 | `docs/specification/DIAGNOSTICS-0.1.md` | reference table of every `DiagCode` and its meaning |
 | `docs/specification/CAP-VALUES-0.2-DRAFT.md` | non-normative 0.2 draft: prototype capability-value rules, structured control flow, cross-module components, diagnostics, encodings and open questions |
-| `docs/specification/KNOTLANG-0.1.md` | KnotLang language v0.1: lexical grammar, module header, three-source declarations, Harmony gate, CLI, stable diagnostics and reference program |
+| `docs/specification/KNOTLANG-0.1.md` | KnotLang language v0.1: lexical grammar, module header, imports/type declarations, structured types, three-source declarations, Harmony gate, CLI, stable diagnostics and reference program |
 | `docs/architecture/KNOT-LBM-ARCH-003.md` | KnotLang + LBM unified Rust architecture specification v0.3: KSIR three-source semantics, Harmony Sema, Lowering, LBM 0.1 backend and phase gates (implemented across Phases 0–6) |
 | `docs/architecture/system-architecture.md` | layers, data flow, trust-boundary objects |
 | `docs/architecture/trust-model.md` | parties, threats, TCB, out-of-scope |
@@ -699,8 +710,8 @@ pure-Rust structural checks.
 
 ## Testing
 
-`cargo test --workspace` runs 539 tests: crate unit/integration tests (including
-15 MCP protocol/round-trip tests, 4 KnotLang parser corpus tests, KSIR codec
+`cargo test --workspace` runs 558 tests: crate unit/integration tests (including
+15 MCP protocol/round-trip tests, 4 KnotLang parser corpus tests, 11 KnotLang sema tests, 18 Harmony H1–H7 tests, KSIR codec
 round-trip/untrusted-input tests, Harmony Sema H1–H7 tests, KSIR→BSIR lowering
 rejection/determinism tests and `knot-cli` end-to-end tests) plus
 thirty-eight integration suites in `tests/suite/tests/`:
