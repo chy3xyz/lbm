@@ -1,0 +1,11 @@
+[package]
+name = "knot-resolver"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Symbol and module resolution"
+
+[dependencies]
+knot-ast.workspace = true
+knot-diagnostics.workspace = true

@@ -1,0 +1,11 @@
+[package]
+name = "knot-lexer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "KnotLang lexer"
+
+[dependencies]
+knot-source.workspace = true
+knot-diagnostics.workspace = true

@@ -1,0 +1,18 @@
+[package]
+name = "knot-lowering"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "KSIR to BSIR lowering with semantic fidelity metadata"
+
+[dependencies]
+knot-ksir.workspace = true
+knot-harmony.workspace = true
+knot-types.workspace = true
+knot-diagnostics.workspace = true
+lbm-core.workspace = true
+lbm-types.workspace = true
+lbm-ir.workspace = true
+lbm-opcode.workspace = true
+lbm-hash.workspace = true

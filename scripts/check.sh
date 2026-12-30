@@ -32,3 +32,13 @@ cargo run -q -p lbm-capval -- fuzz --iterations 20000
 
 echo "==> lbm-schema JSON Schema validation"
 cargo run -q -p lbm-schema -- --root .
+
+echo "==> knotlang end-to-end pipeline smoke"
+knot_out="$(mktemp)"
+cargo run -q -p knot-cli -- check tests/fixtures/knot/hello.knot --json > /dev/null
+cargo run -q -p knot-cli -- explain tests/fixtures/knot/hello.knot --json > /dev/null
+cargo run -q -p knot-cli -- inspect tests/fixtures/knot/hello.knot --json > /dev/null
+cargo run -q -p knot-cli -- build tests/fixtures/knot/hello.knot --out "$knot_out" --json > /dev/null
+cargo run -q -p knot-cli -- verify "$knot_out" --json > /dev/null
+cargo run -q -p knot-cli -- run "$knot_out" --json > /dev/null
+rm -f "$knot_out"

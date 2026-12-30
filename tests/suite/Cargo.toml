@@ -50,3 +50,17 @@ lbm-resource.workspace = true
 ed25519-dalek.workspace = true
 hex.workspace = true
 serde_json.workspace = true
+knot-source.workspace = true
+knot-diagnostics.workspace = true
+knot-parser.workspace = true
+knot-resolver.workspace = true
+knot-types.workspace = true
+knot-material.workspace = true
+knot-symbol.workspace = true
+knot-meaning.workspace = true
+knot-ksir.workspace = true
+knot-harmony.workspace = true
+knot-sema.workspace = true
+knot-lowering.workspace = true
+knot-compiler.workspace = true
+

@@ -48,6 +48,22 @@ members = [
     "crates/lbm-bench",
     "crates/lbm-cli",
     "crates/lbm-mcp",
+    "knotlang/knot-source",
+    "knotlang/knot-diagnostics",
+    "knotlang/knot-ast",
+    "knotlang/knot-lexer",
+    "knotlang/knot-parser",
+    "knotlang/knot-types",
+    "knotlang/knot-resolver",
+    "knotlang/knot-material",
+    "knotlang/knot-symbol",
+    "knotlang/knot-meaning",
+    "knotlang/knot-ksir",
+    "knotlang/knot-harmony",
+    "knotlang/knot-sema",
+    "knotlang/knot-lowering",
+    "knotlang/knot-compiler",
+    "knotlang/knot-cli",
     "tests/suite",
 ]
 
@@ -105,3 +121,18 @@ lbm-vectors = { path = "crates/lbm-vectors", version = "0.1.0" }
 lbm-delegation = { path = "crates/lbm-delegation", version = "0.1.0" }
 lbm-capval = { path = "crates/lbm-capval", version = "0.1.0" }
 lbm-schema = { path = "crates/lbm-schema", version = "0.1.0" }
+knot-source = { path = "knotlang/knot-source", version = "0.1.0" }
+knot-diagnostics = { path = "knotlang/knot-diagnostics", version = "0.1.0" }
+knot-ast = { path = "knotlang/knot-ast", version = "0.1.0" }
+knot-lexer = { path = "knotlang/knot-lexer", version = "0.1.0" }
+knot-parser = { path = "knotlang/knot-parser", version = "0.1.0" }
+knot-types = { path = "knotlang/knot-types", version = "0.1.0" }
+knot-resolver = { path = "knotlang/knot-resolver", version = "0.1.0" }
+knot-material = { path = "knotlang/knot-material", version = "0.1.0" }
+knot-symbol = { path = "knotlang/knot-symbol", version = "0.1.0" }
+knot-meaning = { path = "knotlang/knot-meaning", version = "0.1.0" }
+knot-ksir = { path = "knotlang/knot-ksir", version = "0.1.0" }
+knot-harmony = { path = "knotlang/knot-harmony", version = "0.1.0" }
+knot-sema = { path = "knotlang/knot-sema", version = "0.1.0" }
+knot-lowering = { path = "knotlang/knot-lowering", version = "0.1.0" }
+knot-compiler = { path = "knotlang/knot-compiler", version = "0.1.0" }

@@ -1,0 +1,16 @@
+[package]
+name = "knot-ksir"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "KSIR semantic graph, canonicalization and hashing"
+
+[dependencies]
+knot-source.workspace = true
+knot-types.workspace = true
+knot-material.workspace = true
+knot-symbol.workspace = true
+knot-meaning.workspace = true
+knot-diagnostics.workspace = true
+sha2.workspace = true

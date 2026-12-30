@@ -170,6 +170,177 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
+name = "knot-ast"
+version = "0.1.0"
+dependencies = [
+ "knot-source",
+]
+
+[[package]]
+name = "knot-cli"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "knot-compiler",
+ "knot-diagnostics",
+ "knot-harmony",
+ "knot-ksir",
+ "knot-source",
+ "lbm-canonical",
+ "lbm-capability",
+ "lbm-core",
+ "lbm-evidence",
+ "lbm-hash",
+ "lbm-interpreter",
+ "lbm-parser",
+ "lbm-runtime",
+ "lbm-verifier",
+ "serde_json",
+]
+
+[[package]]
+name = "knot-compiler"
+version = "0.1.0"
+dependencies = [
+ "knot-diagnostics",
+ "knot-harmony",
+ "knot-ksir",
+ "knot-lowering",
+ "knot-parser",
+ "knot-sema",
+ "knot-source",
+ "lbm-canonical",
+ "lbm-core",
+ "lbm-encoder",
+ "lbm-hash",
+ "lbm-parser",
+ "lbm-verifier",
+]
+
+[[package]]
+name = "knot-diagnostics"
+version = "0.1.0"
+dependencies = [
+ "knot-source",
+]
+
+[[package]]
+name = "knot-harmony"
+version = "0.1.0"
+dependencies = [
+ "knot-diagnostics",
+ "knot-ksir",
+ "knot-material",
+ "knot-meaning",
+ "knot-symbol",
+ "knot-types",
+]
+
+[[package]]
+name = "knot-ksir"
+version = "0.1.0"
+dependencies = [
+ "knot-diagnostics",
+ "knot-material",
+ "knot-meaning",
+ "knot-source",
+ "knot-symbol",
+ "knot-types",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "knot-lexer"
+version = "0.1.0"
+dependencies = [
+ "knot-diagnostics",
+ "knot-source",
+]
+
+[[package]]
+name = "knot-lowering"
+version = "0.1.0"
+dependencies = [
+ "knot-diagnostics",
+ "knot-harmony",
+ "knot-ksir",
+ "knot-types",
+ "lbm-core",
+ "lbm-hash",
+ "lbm-ir",
+ "lbm-opcode",
+ "lbm-types",
+]
+
+[[package]]
+name = "knot-material"
+version = "0.1.0"
+dependencies = [
+ "knot-diagnostics",
+ "knot-types",
+]
+
+[[package]]
+name = "knot-meaning"
+version = "0.1.0"
+dependencies = [
+ "knot-diagnostics",
+ "knot-types",
+]
+
+[[package]]
+name = "knot-parser"
+version = "0.1.0"
+dependencies = [
+ "knot-ast",
+ "knot-diagnostics",
+ "knot-lexer",
+ "knot-source",
+]
+
+[[package]]
+name = "knot-resolver"
+version = "0.1.0"
+dependencies = [
+ "knot-ast",
+ "knot-diagnostics",
+]
+
+[[package]]
+name = "knot-sema"
+version = "0.1.0"
+dependencies = [
+ "knot-ast",
+ "knot-diagnostics",
+ "knot-harmony",
+ "knot-ksir",
+ "knot-material",
+ "knot-meaning",
+ "knot-resolver",
+ "knot-symbol",
+ "knot-types",
+]
+
+[[package]]
+name = "knot-source"
+version = "0.1.0"
+
+[[package]]
+name = "knot-symbol"
+version = "0.1.0"
+dependencies = [
+ "knot-diagnostics",
+ "knot-types",
+]
+
+[[package]]
+name = "knot-types"
+version = "0.1.0"
+dependencies = [
+ "knot-diagnostics",
+]
+
+[[package]]
 name = "lbm-bench"
 version = "0.1.0"
 dependencies = [
@@ -301,6 +472,19 @@ version = "0.1.0"
 dependencies = [
  "ed25519-dalek",
  "hex",
+ "knot-compiler",
+ "knot-diagnostics",
+ "knot-harmony",
+ "knot-ksir",
+ "knot-lowering",
+ "knot-material",
+ "knot-meaning",
+ "knot-parser",
+ "knot-resolver",
+ "knot-sema",
+ "knot-source",
+ "knot-symbol",
+ "knot-types",
  "lbm-binary",
  "lbm-canonical",
  "lbm-capability",

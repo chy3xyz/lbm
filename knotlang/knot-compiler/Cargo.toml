@@ -1,0 +1,22 @@
+[package]
+name = "knot-compiler"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "KnotLang compilation pipeline orchestration"
+
+[dependencies]
+knot-source.workspace = true
+knot-diagnostics.workspace = true
+knot-parser.workspace = true
+knot-sema.workspace = true
+knot-ksir.workspace = true
+knot-harmony.workspace = true
+knot-lowering.workspace = true
+lbm-core.workspace = true
+lbm-canonical.workspace = true
+lbm-parser.workspace = true
+lbm-encoder.workspace = true
+lbm-verifier.workspace = true
+lbm-hash.workspace = true

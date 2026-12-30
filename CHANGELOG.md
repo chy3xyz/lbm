@@ -10,6 +10,30 @@ with every entry.
 
 ### Added
 
+- **KnotLang + LBM unified Rust pipeline (KNOT-LBM-ARCH-003, Phases 0–6).**
+  Sixteen `knotlang/*` crates implement the architecture baseline without
+  touching the frozen LBM 0.1 protocol: independent frontend (`knot-source`
+  spans, `knot-lexer`, `knot-parser`, `knot-ast`, `knot-diagnostics` with
+  stable `K001`–`K1001` codes), type system and resolver (`knot-types`,
+  `knot-resolver`), three-source domain models (`knot-material`,
+  `knot-symbol`, `knot-meaning`), an independent KSIR semantic graph with
+  deterministic canonical bytes, SHA-256 hashing and fail-closed decoding
+  (`knot-ksir`), Harmony Sema H1–H7 with tri-state
+  `Valid / Invalid / Undetermined` semantics (`knot-harmony`, `knot-sema`),
+  fail-closed KSIR → BSIR lowering with semantic mapping metadata
+  (`knot-lowering`), compiled `compile()` API (`knot-compiler`), and the
+  `knot` CLI (`check`, `build`, `explain`, `inspect`, `verify`, `run`).
+  `MeaningAuthority::Verified` is rejected from source text,
+  `Undetermined` is never promoted to `Valid`, `run` re-verifies before
+  executing, and identical source/config/compiler produces identical
+  canonical LBM 0.1 bytes. Documented in `docs/architecture/KNOT-LBM-ARCH-003.md`
+  and `docs/specification/KNOTLANG-0.1.md`; validated by the T1–T8
+  conformance family, a parser span/error corpus, KSIR codec round-trip and
+  untrusted-input tests, and the `./scripts/check.sh` end-to-end smoke.
+  The parser corpus also fixed budget keyword recognition (`fuel`,
+  `memory`, `timeout`, `input`, `output`, `capcalls`), required property
+  semicolons and error-recovery boundary consumption. Workspace test count
+  is 458 total; 0.1 format, verifier, runtime and pinned hashes are unchanged.
 - **0.2 semantic baseline (ADR-033).** New ADR decides the §10 semantic
   questions in `CAP-VALUES-0.2-DRAFT.md`: structured carries rather than
   general phi or a separate `while`, early `Return` from loops with a

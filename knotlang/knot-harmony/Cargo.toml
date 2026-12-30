@@ -1,0 +1,15 @@
+[package]
+name = "knot-harmony"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Three-source harmony verification engine"
+
+[dependencies]
+knot-ksir.workspace = true
+knot-types.workspace = true
+knot-diagnostics.workspace = true
+knot-material.workspace = true
+knot-symbol.workspace = true
+knot-meaning.workspace = true

@@ -1,0 +1,10 @@
+[package]
+name = "knot-diagnostics"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Stable KnotLang diagnostic codes and reports"
+
+[dependencies]
+knot-source.workspace = true

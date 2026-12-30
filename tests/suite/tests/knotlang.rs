@@ -1,0 +1,364 @@
+//! KnotLang + LBM unified Rust architecture conformance (ARCH-003 §13, §16).
+#![allow(non_snake_case)]
+
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::PathBuf;
+
+use knot_compiler::{CompilationError, CompilerConfig, compile};
+use knot_diagnostics::{CATALOG, Diagnostic};
+use knot_harmony::HarmonyStatus;
+use knot_ksir::{canonical_bytes, from_canonical_bytes, ksir_hash};
+use knot_lowering::{LoweringContext, TargetVersion, lower_ksir};
+use knot_sema::{SemaConfig, analyze};
+use knot_source::{SourceFile, SourceId};
+use lbm_capability::DenyAllHost;
+use lbm_interpreter::{ExecutionConfig, Value};
+use lbm_runtime::Runtime;
+
+const VALID_PROGRAM: &str = include_str!("../../fixtures/knot/hello.knot");
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+}
+
+fn config() -> CompilerConfig {
+    CompilerConfig::default()
+}
+
+fn compile_ok(source: &str) -> knot_compiler::CompilationArtifact {
+    compile(source, &config()).expect("valid KnotLang program compiles")
+}
+
+fn error_diagnostics(error: &CompilationError) -> Vec<Diagnostic> {
+    match error {
+        CompilationError::Diagnostics(diagnostics)
+        | CompilationError::Verification(diagnostics) => diagnostics.clone(),
+        CompilationError::Encoding(diagnostic) => vec![diagnostic.clone()],
+    }
+}
+
+fn codes(error: &CompilationError) -> HashSet<String> {
+    error_diagnostics(error)
+        .into_iter()
+        .map(|diagnostic| diagnostic.code.as_str().to_string())
+        .collect()
+}
+
+fn ksir_of(source: &str) -> (knot_ksir::KsirModule, knot_harmony::HarmonyResult) {
+    let file = SourceFile::new(SourceId(0), "<test>", source);
+    let parsed = knot_parser::parse(&file);
+    assert!(
+        parsed.diagnostics.is_empty(),
+        "parser diagnostics: {:?}",
+        parsed.diagnostics
+    );
+    let sema = analyze(
+        parsed.module.as_ref().expect("module parsed"),
+        &SemaConfig {
+            source_hash: "00".repeat(32),
+            target_abi: 1,
+        },
+    );
+    (
+        sema.ksir.expect("ksir constructed"),
+        sema.harmony.expect("harmony evaluated"),
+    )
+}
+
+#[test]
+fn knotlang_crates_keep_safety_and_doc_gates() {
+    let mut count = 0usize;
+    for entry in fs::read_dir(root().join("knotlang")).expect("knotlang/ exists") {
+        let dir = entry.expect("readable entry").path();
+        if !dir.join("Cargo.toml").is_file() {
+            continue;
+        }
+        count += 1;
+        for name in ["lib.rs", "main.rs"] {
+            let path = dir.join("src").join(name);
+            if path.is_file() {
+                let text = fs::read_to_string(&path).expect("readable source");
+                assert!(
+                    text.contains("#![forbid(unsafe_code)]"),
+                    "{} must forbid unsafe code",
+                    path.display()
+                );
+                if name == "lib.rs" {
+                    assert!(
+                        text.contains("#![deny(missing_docs)]"),
+                        "{} must deny missing docs",
+                        path.display()
+                    );
+                }
+            }
+        }
+    }
+    assert_eq!(count, 16, "ARCH-003 §3.1 defines 16 knotlang crates");
+}
+
+#[test]
+fn dependency_direction_is_strict_and_acyclic() {
+    let mut graph: HashMap<String, Vec<String>> = HashMap::new();
+    for entry in fs::read_dir(root().join("crates")).expect("crates/ exists") {
+        let manifest = entry.expect("readable entry").path().join("Cargo.toml");
+        if !manifest.is_file() {
+            continue;
+        }
+        let text = fs::read_to_string(&manifest).expect("readable Cargo.toml");
+        assert!(
+            !text.contains("knot-"),
+            "LBM crate {} must not depend on KnotLang (ARCH-003 §3.3)",
+            manifest.display()
+        );
+    }
+    for entry in fs::read_dir(root().join("knotlang")).expect("knotlang/ exists") {
+        let dir = entry.expect("readable entry").path();
+        let manifest = dir.join("Cargo.toml");
+        if !manifest.is_file() {
+            continue;
+        }
+        let name = dir.file_name().unwrap().to_string_lossy().into_owned();
+        let text = fs::read_to_string(&manifest).expect("readable Cargo.toml");
+        let deps: Vec<String> = text
+            .lines()
+            .filter(|line| line.starts_with("knot-") && line.contains(".workspace = true"))
+            .filter_map(|line| line.split('.').next().map(str::to_string))
+            .collect();
+        graph.insert(name, deps);
+    }
+    assert_eq!(graph.len(), 16);
+    let mut visiting = HashSet::new();
+    let mut visited = HashSet::new();
+    fn dfs(
+        node: &str,
+        graph: &HashMap<String, Vec<String>>,
+        visiting: &mut HashSet<String>,
+        visited: &mut HashSet<String>,
+    ) {
+        assert!(
+            visiting.insert(node.to_string()),
+            "dependency cycle at {node}"
+        );
+        for dep in graph.get(node).map(Vec::as_slice).unwrap_or(&[]) {
+            if !visited.contains(dep) {
+                dfs(dep, graph, visiting, visited);
+            }
+        }
+        visiting.remove(node);
+        visited.insert(node.to_string());
+    }
+    for node in graph.keys() {
+        if !visited.contains(node) {
+            dfs(node, &graph, &mut visiting, &mut visited);
+        }
+    }
+}
+
+#[test]
+fn diagnostic_catalog_is_stable() {
+    let expected = [
+        "K001", "K101", "K201", "K301", "K401", "K501", "K601", "K701", "K702", "K703", "K704",
+        "K801", "K901", "K1001",
+    ];
+    let actual: Vec<&str> = CATALOG.iter().map(|code| code.as_str()).collect();
+    assert_eq!(actual, expected);
+    assert_eq!(CATALOG.len(), 14);
+}
+
+#[test]
+fn T1_legal_three_source_program() {
+    let artifact = compile_ok(VALID_PROGRAM);
+    assert_eq!(artifact.status, knot_compiler::CompilationStatus::Success);
+    assert!(artifact.binary.starts_with(b"LBM0"));
+    let harmony = artifact
+        .evidence_metadata
+        .harmony
+        .as_ref()
+        .expect("harmony evidence");
+    assert!(harmony.passed);
+    assert!(
+        harmony
+            .statuses
+            .iter()
+            .all(|(_, status)| *status == HarmonyStatus::Valid)
+    );
+    let lowering = artifact
+        .evidence_metadata
+        .lowering
+        .as_ref()
+        .expect("lowering evidence");
+    assert!(!lowering.semantic_mapping.is_empty());
+    assert!(artifact.evidence_metadata.verification.is_some());
+
+    let canonical = artifact.canonical().expect("generated binary parses");
+    let verified =
+        lbm_verifier::verify(&canonical, &config().policy).expect("LBM 0.1 verifier accepts");
+    let mut host = DenyAllHost;
+    let outcome = Runtime::new(ExecutionConfig::default())
+        .bind_policy(&config().policy)
+        .run(&verified, &mut host)
+        .expect("runtime executes verified artifact");
+    assert_eq!(outcome.result.outputs, vec![Value::U64(2_097_152)]);
+}
+
+#[test]
+fn T2_material_symbol_mapping_error() {
+    let source = VALID_PROGRAM.replace("    mapping \"scalar projection\";\n", "");
+    let error = compile(&source, &config()).expect_err("missing mapping rejected");
+    assert!(codes(&error).contains("K701"), "diagnostics: {error}");
+}
+
+#[test]
+fn T3_symbol_meaning_assignment_error() {
+    let source = VALID_PROGRAM.replace(
+        "harmony symbol_meaning CountView -> Compute {\n    condition \"declared intent\";\n}",
+        "harmony symbol_meaning CountView -> Compute {\n}",
+    );
+    let error = compile(&source, &config()).expect_err("missing assignment condition rejected");
+    assert!(codes(&error).contains("K702"), "diagnostics: {error}");
+}
+
+#[test]
+fn T4_material_meaning_conflict() {
+    let source = VALID_PROGRAM.replace("    scope Counter;", "    scope CountView;");
+    let error = compile(&source, &config()).expect_err("scope conflict rejected");
+    let diagnostics = codes(&error);
+    assert!(
+        diagnostics.contains("K703") || diagnostics.contains("K702"),
+        "diagnostics: {error}"
+    );
+}
+
+#[test]
+fn T5_capability_missing() {
+    let source = VALID_PROGRAM
+        .replace("effect PURE;", "effect FS_READ;")
+        .replace(
+            "    let a: u64 = 1024;",
+            "    let data = cap(0, b\"request\");\n    let a: u64 = 1024;",
+        );
+    let error = compile(&source, &config()).expect_err("missing capability rejected");
+    assert!(
+        codes(&error).contains("K601") || codes(&error).contains("K801"),
+        "diagnostics: {error}"
+    );
+}
+
+#[test]
+fn T6_undetermined_semantics_are_never_promoted() {
+    let source = VALID_PROGRAM
+        .replace("effect PURE;\n\nmaterial", "effect FS_READ;\ncapability \"cap-read\" FILE_READ \"example.txt\" quota 1;\n\nmaterial")
+        .replace("    effect PURE;\n}\n\nsymbol", "    effect FS_READ;\n}\n\nsymbol")
+        .replace("    evidence PURE;", "    evidence FS_READ;");
+    let (ksir, harmony) = ksir_of(&source);
+    assert!(
+        harmony
+            .statuses
+            .iter()
+            .any(|(_, status)| *status == HarmonyStatus::Undetermined),
+        "external material effects must remain Undetermined"
+    );
+    assert!(!harmony.passed, "Undetermined must never become Valid");
+    let error = lower_ksir(&ksir, &harmony, &LoweringContext::default())
+        .expect_err("lowering must reject Undetermined harmony");
+    assert!(
+        error
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code.as_str() == "K801")
+    );
+}
+
+#[test]
+fn T7_lbm_01_compatibility() {
+    let artifact = compile_ok(VALID_PROGRAM);
+    assert_eq!(
+        artifact.binary_hash,
+        lbm_hash::module_hash(&artifact.binary)
+    );
+    let canonical = artifact.canonical().expect("canonical LBM 0.1 module");
+    assert_eq!(canonical.module().header.abi_version, 1);
+    assert_eq!(
+        canonical.module().header.schema_hash,
+        lbm_hash::schema_hash()
+    );
+    let report = lbm_verifier::verify(&canonical, &config().policy)
+        .expect("existing LBM 0.1 verifier accepts")
+        .report()
+        .clone();
+    assert!(report.accepted());
+    assert_eq!(report.checks_performed.len(), 6);
+}
+
+#[test]
+fn T8_deterministic_build() {
+    let first = compile_ok(VALID_PROGRAM);
+    let second = compile_ok(VALID_PROGRAM);
+    assert_eq!(first.binary, second.binary);
+    assert_eq!(first.binary_hash, second.binary_hash);
+    assert_eq!(first.ksir_hash, second.ksir_hash);
+    assert_eq!(first.source_hash, second.source_hash);
+}
+
+#[test]
+fn ksir_canonical_hash_is_deterministic() {
+    let (first, _) = ksir_of(VALID_PROGRAM);
+    let (second, _) = ksir_of(VALID_PROGRAM);
+    assert_eq!(ksir_hash(&first), ksir_hash(&second));
+}
+
+#[test]
+fn verified_authority_is_rejected_by_compiler() {
+    let source = VALID_PROGRAM.replace("authority Declared;", "authority Verified;");
+    let error = compile(&source, &config()).expect_err("Verified authority must be rejected");
+    assert!(codes(&error).contains("K601"), "diagnostics: {error}");
+    let (ksir, _) = ksir_of(&source);
+    assert_ne!(
+        ksir.meanings[0].authority,
+        knot_meaning::MeaningAuthority::Verified,
+        "compiler must never emit Verified authority into KSIR"
+    );
+}
+
+#[test]
+fn lowering_rejects_unsupported_types() {
+    let (mut ksir, harmony) = ksir_of(VALID_PROGRAM);
+    assert!(harmony.passed);
+    ksir.functions[0].returns = vec![knot_types::Type::Vector(Box::new(knot_types::Type::u64()))];
+    let error = lower_ksir(&ksir, &harmony, &LoweringContext::default())
+        .expect_err("non-executable return type must be rejected");
+    assert!(error.diagnostics.iter().any(|d| d.code.as_str() == "K801"));
+}
+
+#[test]
+fn architecture_spec_is_recorded() {
+    let spec = fs::read_to_string(root().join("docs/architecture/KNOT-LBM-ARCH-003.md"))
+        .expect("architecture baseline exists");
+    assert!(spec.contains("KNOT-LBM-ARCH-003"));
+    assert!(spec.contains("语义先于执行，约束先于授权，验证先于运行，证据先于信任"));
+    let lang_spec = fs::read_to_string(root().join("docs/specification/KNOTLANG-0.1.md"))
+        .expect("language specification exists");
+    assert!(lang_spec.contains("KNOT-LANG-0.1"));
+    let readme = fs::read_to_string(root().join("README.md")).expect("README exists");
+    assert!(readme.contains("KNOT-LBM-ARCH-003.md"));
+    assert!(readme.contains("KNOTLANG-0.1.md"));
+}
+
+#[test]
+fn ksir_canonical_round_trip_from_compiled_source() {
+    let (ksir, _) = ksir_of(VALID_PROGRAM);
+    let bytes = canonical_bytes(&ksir);
+    let decoded = from_canonical_bytes(&bytes).expect("canonical KSIR must decode");
+    assert_eq!(decoded, ksir);
+    assert_eq!(canonical_bytes(&decoded), bytes);
+    assert_eq!(ksir_hash(&decoded), ksir_hash(&ksir));
+    assert!(from_canonical_bytes(&bytes[..bytes.len() - 1]).is_err());
+}
+
+#[test]
+fn lowering_target_is_lbm_01() {
+    assert_eq!(TargetVersion::Lbm01.abi(), 1);
+}

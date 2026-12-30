@@ -1,0 +1,10 @@
+[package]
+name = "knot-source"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Source files, spans and source identifiers"
+
+[dependencies]
+

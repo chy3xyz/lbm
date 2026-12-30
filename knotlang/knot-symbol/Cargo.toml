@@ -1,0 +1,11 @@
+[package]
+name = "knot-symbol"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Symbol domain modeling"
+
+[dependencies]
+knot-types.workspace = true
+knot-diagnostics.workspace = true

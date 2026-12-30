@@ -1,0 +1,18 @@
+[package]
+name = "knot-sema"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "High-level semantic analysis dispatch"
+
+[dependencies]
+knot-ast.workspace = true
+knot-resolver.workspace = true
+knot-types.workspace = true
+knot-ksir.workspace = true
+knot-harmony.workspace = true
+knot-diagnostics.workspace = true
+knot-material.workspace = true
+knot-symbol.workspace = true
+knot-meaning.workspace = true
