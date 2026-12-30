@@ -14,11 +14,11 @@ use std::fmt;
 
 use knot_diagnostics::{Diagnostic, DiagnosticCode, Span};
 use knot_harmony::{HarmonyCheck, HarmonyResult, HarmonyStatus};
-use knot_ksir::{KsirExpr, KsirModule, KsirStmt, ksir_hash};
+use knot_ksir::{CapabilitySpec, KsirExpr, KsirModule, KsirStmt, ksir_hash};
 use knot_types::{PrimitiveType, Type};
-use lbm_capability::{is_supported_operation, operation_effect};
+use lbm_capability::{grant_covers, is_supported_operation, operation_effect};
 use lbm_core::{ABI_VERSION, EffectSet, Hash256, ModuleVersion};
-use lbm_hash::schema_hash;
+use lbm_hash::{schema_hash, sha256};
 use lbm_ir::{
     CapabilityGrant, CapabilityTable, EffectTable, IntentContract, Module, ModuleHeader, ModuleId,
     ResourceBudget,
@@ -46,11 +46,17 @@ pub struct TypeMap {
     pub entries: HashMap<String, u32>,
 }
 
-/// Capability operations accepted by the host policy.
+/// Capability policy imposed by the host (ARCH-003 §9.3).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CapabilityPolicy {
-    /// Allowed capability operation names.
+    /// Allowed capability operation names (legacy operation-name policy).
     pub allowed_operations: Vec<String>,
+    /// Host-side grants that must cover every declared module capability.
+    ///
+    /// When non-empty, delegation is checked with `lbm_capability::grant_covers`
+    /// and `allowed_operations` is not consulted. When empty, the legacy
+    /// `allowed_operations` check applies so existing callers keep working.
+    pub grants: Vec<CapabilityGrant>,
 }
 
 /// Ceilings imposed by the host on module resource budgets.
@@ -136,7 +142,8 @@ pub struct LoweringResult {
     pub metadata: LoweringMetadata,
 }
 
-/// Failure of a lowering pass, carrying every K801 diagnostic.
+/// Failure of a lowering pass, carrying every lowering diagnostic
+/// (`K801` for KSIR/BSIR mismatches, `K1001` for uncovered capabilities).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoweringError {
     /// Structured diagnostics explaining each refusal.
@@ -256,33 +263,44 @@ pub fn lower_ksir(
         &mut dropped_semantics,
     );
 
+    // §9.3 / §11.3.3–4: authorization_source is traceable evidence only; it is
+    // never executable and never widens the declared capability.
+    for capability in &ksir.capabilities {
+        if !capability.authorization_source.is_empty() {
+            semantic_mapping.push(SemanticMapping {
+                ksir_node: capability.id.clone(),
+                lbm_representation: format!(
+                    "authorization_source={}",
+                    capability.authorization_source
+                ),
+                executable: false,
+            });
+            dropped_semantics.push(format!(
+                "capability `{}`: authorization_source `{}` is evidence only and does not expand authority",
+                capability.id, capability.authorization_source
+            ));
+        }
+    }
+
     let capabilities = CapabilityTable {
-        entries: ksir
-            .capabilities
-            .iter()
-            .map(|capability| CapabilityGrant {
-                capability_id: capability.id.clone(),
-                resource_id: capability.resource.clone(),
-                operation: capability.operation.clone(),
-                scope: ksir.header.module_id.clone(),
-                quota: capability.quota,
-                expiry: 0,
-                delegation_policy: 0,
-                revocation_id: String::new(),
-            })
-            .collect(),
+        entries: ksir.capabilities.iter().map(module_grant).collect(),
     };
     let goals: Vec<String> = ksir
         .meanings
         .iter()
         .map(|meaning| meaning.intent.goal.description.clone())
         .collect();
+    let policy_hash = if context.capability_policy.grants.is_empty() {
+        None
+    } else {
+        Some(host_grants_hash(&context.capability_policy.grants))
+    };
     let intent = IntentContract {
         intent_id: ksir.header.module_id.clone(),
         goal: goals.join("; "),
         input_contract: "declared function parameters".into(),
         output_contract: "declared function return values".into(),
-        policy_hash: None,
+        policy_hash,
     };
 
     let mut functions = Vec::new();
@@ -507,19 +525,36 @@ fn validate_capabilities(
                 None,
             )),
         }
-        if !context.capability_policy.allowed_operations.is_empty()
-            && !context
-                .capability_policy
-                .allowed_operations
-                .contains(&capability.operation)
-        {
-            diagnostics.push(reject(
-                format!(
-                    "capability `{}` operation `{}` is not allowed by the host policy",
-                    capability.id, capability.operation
-                ),
-                None,
-            ));
+        // §9.3 / §11.3.3–4: with host grants, delegation can only narrow;
+        // authorization_source is evidence and never grants authority itself.
+        let host_grants = &context.capability_policy.grants;
+        if host_grants.is_empty() {
+            if !context.capability_policy.allowed_operations.is_empty()
+                && !context
+                    .capability_policy
+                    .allowed_operations
+                    .contains(&capability.operation)
+            {
+                diagnostics.push(reject(
+                    format!(
+                        "capability `{}` operation `{}` is not allowed by the host policy",
+                        capability.id, capability.operation
+                    ),
+                    None,
+                ));
+            }
+        } else {
+            let declared = module_grant(capability);
+            if !host_grants.iter().any(|host| grant_covers(host, &declared)) {
+                diagnostics.push(Diagnostic::error(
+                    DiagnosticCode::K1001,
+                    format!(
+                        "capability `{}` ({} on {}) is not covered by any host grant",
+                        capability.id, capability.operation, capability.resource
+                    ),
+                    None,
+                ));
+            }
         }
     }
     for meaning in &ksir.meanings {
@@ -558,6 +593,51 @@ fn validate_capabilities(
             ));
         }
     }
+}
+
+/// Build the BSIR capability grant from the KSIR declaration without widening
+/// scope, expiry, quota, delegation policy or revocation identity (§9.3).
+fn module_grant(capability: &CapabilitySpec) -> CapabilityGrant {
+    CapabilityGrant {
+        capability_id: capability.id.clone(),
+        resource_id: capability.resource.clone(),
+        operation: capability.operation.clone(),
+        scope: capability.scope.clone(),
+        quota: capability.quota,
+        expiry: capability.expiry,
+        delegation_policy: capability.delegation_policy,
+        revocation_id: capability.revocation_id.clone(),
+    }
+}
+
+/// Stable, order-independent SHA-256 of the host grants. Uses the same
+/// `cap=` canonical line format as `lbm_verifier::VerifyPolicy::hash`, with a
+/// KnotLang-specific domain prefix (§9.3 / §10.1).
+fn host_grants_hash(grants: &[CapabilityGrant]) -> Hash256 {
+    let mut lines: Vec<String> = grants
+        .iter()
+        .map(|grant| {
+            format!(
+                "{}|{}|{}|{}|{}|{}|{}|{}",
+                grant.capability_id,
+                grant.resource_id,
+                grant.operation,
+                grant.scope,
+                grant.quota,
+                grant.expiry,
+                grant.delegation_policy,
+                grant.revocation_id
+            )
+        })
+        .collect();
+    lines.sort();
+    let mut material = String::from("LBM-KNOT-CAPABILITY-POLICY-V0.1\n");
+    for line in lines {
+        material.push_str("cap=");
+        material.push_str(&line);
+        material.push('\n');
+    }
+    sha256(material.as_bytes())
 }
 
 /// §8.4 rule 6: a `require_runtime_check` evidence is only implemented when

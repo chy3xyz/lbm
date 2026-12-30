@@ -149,6 +149,12 @@ pub(super) mod table {
         ];
     }
 
+    /// Capability authorization-chain limits.
+    pub mod capability {
+        /// Highest legal delegation policy bitmask (4 bits).
+        pub const MAX_DELEGATION_POLICY: u8 = 0x0F;
+    }
+
     /// `PrimitiveType` labels.
     pub mod primitive {
         pub const UNIT: &str = "unit";
@@ -334,6 +340,10 @@ impl Writer {
         self.raw(&value.to_le_bytes());
     }
 
+    fn u8(&mut self, value: u8) {
+        self.raw(&[value]);
+    }
+
     fn str(&mut self, value: &str) {
         self.u64(value.len() as u64);
         self.raw(value.as_bytes());
@@ -399,6 +409,11 @@ fn write_capability(w: &mut Writer, capability: &CapabilitySpec) {
     w.str(&capability.operation);
     w.str(&capability.resource);
     w.u64(capability.quota);
+    w.str(&capability.scope);
+    w.u64(capability.expiry);
+    w.u8(capability.delegation_policy);
+    w.str(&capability.revocation_id);
+    w.str(&capability.authorization_source);
 }
 
 fn write_primitive(w: &mut Writer, primitive: PrimitiveType) {

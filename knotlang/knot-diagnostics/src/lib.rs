@@ -337,6 +337,8 @@ impl Diagnostic {
     }
 }
 
+/// Locations reuse `SourceFile::location` / `line_col`, which resolve via the
+/// precomputed line-start index in `O(log lines)` without rescanning the text.
 fn render_location(source: Option<&knot_source::SourceFile>, span: Option<Span>) -> String {
     match (source, span) {
         (Some(source), Some(span)) if span.source_id == source.id => source.location(span.start),

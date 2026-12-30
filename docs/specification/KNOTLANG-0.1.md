@@ -47,7 +47,7 @@ budget fuel 100000 memory 65536 timeout 1000 input 4096 output 4096 capcalls 4;
 |---|---|
 | `module "<name>";` | Mandatory logical module id |
 | `effect <NAME>;` | Repeats to declare effect bits (`PURE`, `FS_READ`, `FS_WRITE`, `NET_CONNECT`, `NET_SEND`, `CLOCK_READ`, `RANDOM_READ`, `PROCESS_SPAWN`, `CRYPTO_SIGN`, `STATE_MUTATE`) |
-| `capability "<id>" <OP> "<resource>" [quota N];` | Explicit capability grant declaration; never derived from natural language |
+| `capability "<id>" <OP> "<resource>" [quota N] [scope "<text>"] [expiry N] [delegation_policy N] [revocation_id "<text>"] [authorized_by "<text>"];` | Explicit capability grant declaration with optional traceable authorization fields; never derived from natural language |
 | `budget fuel N memory N timeout N input N output N capcalls N;` | Resource budget; all non-zero limits required by LBM 0.1 |
 
 ### 3.1 Imports and type declarations
@@ -209,7 +209,7 @@ Version constants are managed independently (ARCH-003 §14.1): `COMPILER_VERSION
 
 `knot explain` without a file prints the stable diagnostic catalog (code, category, meaning and description); with `<file>` it renders the file's diagnostics with code explanations plus KSIR three-source nodes/relations and Harmony statuses. `knot verify` accepts **only LBM Binary** with magic `LBM0` (`.knot` source and other non-LBM0 inputs are rejected explicitly; build source first with `knot build`).
 
-`--effect <NAME>` adds an effect bit to the host `VerifyPolicy` for `build`, `verify` and `run`; `--input <u64,..>` supplies at most 64 `u64` inputs to `run`. The default policy is deny-by-default (`PURE`, no capability grants). `run` always re-verifies before executing; unverified binaries never reach the interpreter.
+`--grant OPERATION[:REVOCATION_ID[:QUOTA]]` adds a host capability grant to `VerifyPolicy` (up to 64, repeatable/comma-separated); lowering and independent verification reject declarations not covered by the host grants. `--effect <NAME>` adds an effect bit to the host `VerifyPolicy` for `build`, `verify` and `run`; `--input <u64,..>` supplies at most 64 `u64` inputs to `run`. The default policy is deny-by-default (`PURE`, no capability grants). `run` always re-verifies before executing; unverified binaries never reach the interpreter.
 
 All commands share a uniform JSON envelope when `--json` is set: success prints `ok: true` with `command` and `compiler_version`; every failure prints a single `ok: false` envelope with `command`, `compiler_version`, `error`, `diagnostics` (and `explanations` for `explain`) and exits with code 1.
 
@@ -276,3 +276,10 @@ fn main() -> u64 {
 ```
 
 Expected result: `U64(2097152)`, `status: Returned`, Harmony Sema `Valid`, LBM 0.1 verification `accepted`.
+
+## 8. Untrusted input limits
+
+`knot-lexer` caps source size at `MAX_SOURCE_BYTES = 4 MiB`, token count at
+20 000 and literal length at 64 KiB (`K101`). `knot-parser` caps recursion at
+`MAX_DEPTH = 64` (`K001`) and `knot-compiler` rejects oversized sources before
+lexing. `knot-ksir` decoding enforces its own size, count and depth ceilings.

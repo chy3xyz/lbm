@@ -121,6 +121,10 @@ impl<'a> Reader<'a> {
         Ok(u32::from_le_bytes(bytes))
     }
 
+    fn u8(&mut self) -> Result<u8, KsirDecodeError> {
+        Ok(self.take(1)?[0])
+    }
+
     fn field_len(&mut self) -> Result<usize, KsirDecodeError> {
         let len = self.u64()?;
         usize::try_from(len)
@@ -340,11 +344,31 @@ fn read_budget(reader: &mut Reader<'_>) -> Result<BudgetSpec, KsirDecodeError> {
 
 fn read_capability(reader: &mut Reader<'_>) -> Result<CapabilitySpec, KsirDecodeError> {
     reader.tag(table::tag::CAPABILITY)?;
+    let id = reader.str()?;
+    let operation = reader.str()?;
+    let resource = reader.str()?;
+    let quota = reader.u64()?;
+    let scope = reader.str()?;
+    let expiry = reader.u64()?;
+    let delegation_policy = reader.u8()?;
+    if delegation_policy > table::capability::MAX_DELEGATION_POLICY {
+        return Err(reader.fail(format!(
+            "delegation_policy {delegation_policy} exceeds 0x{:02X}",
+            table::capability::MAX_DELEGATION_POLICY
+        )));
+    }
+    let revocation_id = reader.str()?;
+    let authorization_source = reader.str()?;
     Ok(CapabilitySpec {
-        id: reader.str()?,
-        operation: reader.str()?,
-        resource: reader.str()?,
-        quota: reader.u64()?,
+        id,
+        operation,
+        resource,
+        quota,
+        scope,
+        expiry,
+        delegation_policy,
+        revocation_id,
+        authorization_source,
     })
 }
 

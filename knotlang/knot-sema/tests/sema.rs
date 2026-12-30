@@ -329,6 +329,11 @@ fn provenance_reaches_material_node_and_satisfies_h1() {
         resource: word("fs:///tmp/data", span(120, 134)),
         resource_span: Some(span(120, 134)),
         quota: 1,
+        scope: None,
+        expiry: None,
+        delegation_policy: None,
+        revocation_id: None,
+        authorization_source: None,
         span: span(95, 136),
     }];
     let material = material_mut(&mut module);
@@ -381,6 +386,11 @@ fn external_module() -> Module {
         resource: word("fs:///tmp/data", span(122, 136)),
         resource_span: Some(span(122, 136)),
         quota: 1,
+        scope: None,
+        expiry: None,
+        delegation_policy: None,
+        revocation_id: None,
+        authorization_source: None,
         span: span(96, 138),
     }];
     let material = material_mut(&mut module);
@@ -636,6 +646,11 @@ fn new_span_fields_drive_module_capability_meaning_and_harmony_diagnostics() {
         resource: word("", span(120, 130)),
         resource_span: Some(span(120, 130)),
         quota: 0,
+        scope: None,
+        expiry: None,
+        delegation_policy: None,
+        revocation_id: None,
+        authorization_source: None,
         span: span(95, 132),
     }];
     let meaning = meaning_mut(&mut module);

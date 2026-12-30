@@ -14,6 +14,7 @@ use lbm_canonical::CodecLimits;
 use lbm_capability::DenyAllHost;
 use lbm_core::{SPEC_VERSION_MAJOR, SPEC_VERSION_MINOR};
 use lbm_interpreter::ExecutionConfig;
+use lbm_ir::CapabilityGrant;
 use lbm_parser::ParserConfig;
 use lbm_runtime::Runtime;
 use lbm_verifier::{VerifiedModule, VerifyPolicy, verify};
@@ -21,7 +22,9 @@ use serde_json::{Value as Json, json};
 
 /// Upper bound on `--input` options and comma-separated input values (§11.2).
 const MAX_INPUTS: usize = 64;
-const VALUE_FLAGS: &[&str] = &["--out", "--effect", "--input"];
+/// Upper bound on `--grant` options and comma-separated grants (§9.3, §11.2).
+const MAX_GRANTS: usize = 64;
+const VALUE_FLAGS: &[&str] = &["--out", "--effect", "--input", "--grant"];
 
 /// Uniform CLI failure, rendered into the §10.3 JSON envelope by `main`.
 struct CliError {
@@ -143,6 +146,9 @@ fn print_help() {
     println!("  --version, -V     print compiler and language versions");
     println!("  --out <path>      output path for `build`");
     println!("  --effect <NAME>   allow an LBM effect bit in the host policy");
+    println!(
+        "  --grant <OP[:REV[:QUOTA]]>  wildcard host capability grant (repeatable or comma-separated, max {MAX_GRANTS})"
+    );
     println!("  --input <u64,..>  u64 inputs for `run` (at most {MAX_INPUTS})");
 }
 
@@ -196,14 +202,15 @@ fn take_options(args: &[String], name: &str) -> Vec<String> {
     values
 }
 
-/// Reject unknown flags, missing flag values and excessive `--input` options.
+/// Reject unknown flags, missing flag values and excessive `--input`/`--grant` options.
 fn validate_options(args: &[String]) -> Result<(), String> {
     let mut iter = args.iter();
     let mut input_options = 0usize;
+    let mut grant_values = 0usize;
     while let Some(arg) = iter.next() {
         match arg.as_str() {
             "--json" | "--version" | "-V" => {}
-            "--out" | "--effect" | "--input" => {
+            "--out" | "--effect" | "--input" | "--grant" => {
                 let value = iter
                     .next()
                     .ok_or_else(|| format!("missing value for `{arg}`"))?;
@@ -214,6 +221,12 @@ fn validate_options(args: &[String]) -> Result<(), String> {
                     input_options += 1;
                     if input_options > MAX_INPUTS {
                         return Err(format!("too many `--input` options (max {MAX_INPUTS})"));
+                    }
+                }
+                if arg == "--grant" {
+                    grant_values += value.split(',').count();
+                    if grant_values > MAX_GRANTS {
+                        return Err(format!("too many `--grant` values (max {MAX_GRANTS})"));
                     }
                 }
             }
@@ -255,7 +268,64 @@ fn config_from(command: &str, args: &[String]) -> Result<CompilerConfig, CliErro
             .ok_or_else(|| CliError::new(command, format!("unknown effect `{effect}`")))?;
         config.policy.allowed_effects |= bits;
     }
+    // §9.3 / §10.3: host grants are explicit authorization supplied by the
+    // host and feed the same policy used for independent verification in
+    // `build`/`check`/`verify`/`run`. `cmd_run` still executes with DenyAllHost.
+    for raw in take_options(args, "--grant") {
+        for item in raw.split(',') {
+            let grant =
+                parse_capability_grant(item).map_err(|error| CliError::new(command, error))?;
+            config.policy.allowed_capabilities.push(grant);
+        }
+    }
+    if config.policy.allowed_capabilities.len() > MAX_GRANTS {
+        return Err(CliError::new(
+            command,
+            format!("too many `--grant` values (max {MAX_GRANTS})"),
+        ));
+    }
     Ok(config)
+}
+
+/// `OPERATION[:REVOCATION_ID[:QUOTA]]` -> wildcard host grant (§9.3).
+/// An empty revocation id covers capabilities with any revocation id; quota 0
+/// is unlimited. Mirrors `crates/lbm-cli/src/main.rs:518-540`.
+fn parse_capability_grant(text: &str) -> Result<CapabilityGrant, String> {
+    let mut parts = text.split(':');
+    let operation = parts.next().unwrap_or("").trim();
+    if operation.is_empty() {
+        return Err(format!(
+            "invalid capability grant '{text}' (expected OPERATION[:REVOCATION_ID[:QUOTA]])"
+        ));
+    }
+    let revocation_id = parts.next().unwrap_or("").trim().to_string();
+    let quota = match parts.next() {
+        Some(raw) => raw
+            .trim()
+            .parse::<u64>()
+            .map_err(|_| format!("invalid capability quota: {raw}"))?,
+        None => 0,
+    };
+    if parts.next().is_some() {
+        return Err(format!(
+            "invalid capability grant '{text}' (expected OPERATION[:REVOCATION_ID[:QUOTA]])"
+        ));
+    }
+    Ok(host_grant(operation, &revocation_id, quota))
+}
+
+/// Wildcard host grant equivalent to `lbm_sdk::host_grant` (§9.3).
+fn host_grant(operation: &str, revocation_id: &str, quota: u64) -> CapabilityGrant {
+    CapabilityGrant {
+        capability_id: "*".into(),
+        resource_id: "*".into(),
+        operation: operation.into(),
+        scope: "*".into(),
+        quota,
+        expiry: 0,
+        delegation_policy: 1,
+        revocation_id: revocation_id.into(),
+    }
 }
 
 fn knot_types_effect(name: &str) -> Option<lbm_core::EffectSet> {

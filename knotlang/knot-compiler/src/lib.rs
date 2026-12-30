@@ -213,6 +213,14 @@ pub fn compile(
     source: &str,
     config: &CompilerConfig,
 ) -> Result<CompilationArtifact, CompilationError> {
+    // §11.2 untrusted-input boundary: reject oversized sources before any
+    // lexer/parser work so a hostile input cannot exhaust compiler resources.
+    if source.len() > knot_parser::MAX_SOURCE_BYTES {
+        return Err(CompilationError::Diagnostics(vec![source_too_large(
+            source.len(),
+        )]));
+    }
+
     // §11.3.1/2/8: verification gates are mandatory configuration, never
     // bypassable switches. Keep the §10.1 config fields, but reject `false`.
     let mut disabled = Vec::new();
@@ -276,15 +284,20 @@ pub fn compile(
         return Err(CompilationError::Diagnostics(diagnostics));
     }
 
-    let lowered = lower_ksir(
-        &ksir,
-        &harmony,
-        &LoweringContext {
-            target: config.target,
-            ..LoweringContext::default()
+    // §9.3 / §10.1: the host policy used for independent verification must
+    // also be the policy lowering checks capabilities against. Resource
+    // ceilings stay at their defaults so the independent verifier remains the
+    // single authority for resource-limit diagnostics.
+    let lowering_context = LoweringContext {
+        target: config.target,
+        capability_policy: knot_lowering::CapabilityPolicy {
+            grants: config.policy.allowed_capabilities.clone(),
+            ..knot_lowering::CapabilityPolicy::default()
         },
-    )
-    .map_err(|error| CompilationError::Diagnostics(error.diagnostics))?;
+        ..LoweringContext::default()
+    };
+    let lowered = lower_ksir(&ksir, &harmony, &lowering_context)
+        .map_err(|error| CompilationError::Diagnostics(error.diagnostics))?;
 
     let canonical = encode_to_canonical(lowered.module.clone()).map_err(|error| {
         CompilationError::Encoding(Diagnostic::error(
@@ -346,6 +359,9 @@ pub fn analyze_source(
     source: &str,
     config: &CompilerConfig,
 ) -> (Option<KsirModule>, Option<HarmonyResult>, Vec<Diagnostic>) {
+    if source.len() > knot_parser::MAX_SOURCE_BYTES {
+        return (None, None, vec![source_too_large(source.len())]);
+    }
     let source_file = SourceFile::new(SourceId(0), "<input>", source);
     let parsed = parse(&source_file);
     let mut diagnostics = parsed.diagnostics;
@@ -361,6 +377,19 @@ pub fn analyze_source(
     );
     diagnostics.extend(sema.diagnostics);
     (sema.ksir, sema.harmony, diagnostics)
+}
+
+/// K001 boundary diagnostic for sources exceeding `MAX_SOURCE_BYTES` (§11.2).
+fn source_too_large(len: usize) -> Diagnostic {
+    Diagnostic::error(
+        DiagnosticCode::K001,
+        format!(
+            "source size {len} bytes exceeds the maximum of {} bytes",
+            knot_parser::MAX_SOURCE_BYTES
+        ),
+        None,
+    )
+    .with_help("split the input into smaller modules before compiling (ARCH-003 §11.2)")
 }
 
 fn has_errors(diagnostics: &[Diagnostic]) -> bool {

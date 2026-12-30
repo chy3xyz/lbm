@@ -1,6 +1,9 @@
 //! Lexer unit tests for numeric literals, keywords and punctuation (§4.1).
 
-use knot_lexer::{Keyword, Punct, TokenKind, tokenize};
+use knot_diagnostics::DiagnosticCode;
+use knot_lexer::{
+    Keyword, MAX_LITERAL_BYTES, MAX_SOURCE_BYTES, MAX_TOKENS, Punct, TokenKind, tokenize,
+};
 use knot_source::{SourceFile, SourceId};
 
 fn lex(text: &str) -> (SourceFile, knot_lexer::LexResult) {
@@ -87,4 +90,64 @@ fn structural_keywords_and_type_punctuation_are_recognized() {
         ]
     );
     assert_eq!(file.slice(result.tokens[0].span), Some("type"));
+}
+
+#[test]
+fn oversized_source_reports_k101_without_panic() {
+    let text = "a".repeat(MAX_SOURCE_BYTES + 1);
+    let (_, result) = lex(&text);
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == DiagnosticCode::K101),
+        "source size limit must emit K101"
+    );
+    assert_eq!(result.tokens.len(), 1);
+    assert_eq!(result.tokens[0].kind, TokenKind::Eof);
+}
+
+#[test]
+fn excessive_token_count_reports_k101_without_panic() {
+    let text = "a ".repeat(MAX_TOKENS + 16);
+    let (_, result) = lex(&text);
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == DiagnosticCode::K101),
+        "token count limit must emit K101"
+    );
+    assert!(result.tokens.len() <= MAX_TOKENS);
+}
+
+#[test]
+fn oversized_string_and_byte_literals_report_k101_without_panic() {
+    let payload = "x".repeat(MAX_LITERAL_BYTES + 1);
+    for text in [format!("\"{payload}\""), format!("b\"{payload}\"")] {
+        let (_, result) = lex(&text);
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.code == DiagnosticCode::K101),
+            "literal size limit must emit K101"
+        );
+        assert!(
+            !result
+                .tokens
+                .iter()
+                .any(|t| matches!(t.kind, TokenKind::Str(_) | TokenKind::Bytes(_))),
+            "oversized literal must not be emitted as a token"
+        );
+    }
+    let exact = format!("\"{}\"", "x".repeat(MAX_LITERAL_BYTES));
+    let (_, result) = lex(&exact);
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == DiagnosticCode::K101),
+        "literal at the limit must be accepted"
+    );
 }

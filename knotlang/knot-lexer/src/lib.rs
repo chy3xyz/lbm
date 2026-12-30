@@ -8,6 +8,13 @@
 use knot_diagnostics::{Diagnostic, DiagnosticCode};
 use knot_source::{SourceFile, SourceId, Span};
 
+/// Maximum accepted source size in bytes for untrusted input (§11.2).
+pub const MAX_SOURCE_BYTES: usize = 4 * 1024 * 1024;
+/// Maximum number of tokens produced by one `tokenize` call, including EOF.
+pub const MAX_TOKENS: usize = 20_000;
+/// Maximum decoded byte length of a single string, byte-string, number or word lexeme.
+pub const MAX_LITERAL_BYTES: usize = 64 * 1024;
+
 /// Structural keywords of KnotLang.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Keyword {
@@ -229,18 +236,67 @@ pub struct LexResult {
 }
 
 /// Tokenize `source`. An EOF token is always appended.
+///
+/// Untrusted sources exceeding [`MAX_SOURCE_BYTES`], [`MAX_TOKENS`] or
+/// [`MAX_LITERAL_BYTES`] produce a K101 diagnostic and terminate immediately
+/// without panicking or emitting a truncated token stream (§11.2).
 pub fn tokenize(source: &SourceFile) -> LexResult {
+    if source.text.len() > MAX_SOURCE_BYTES {
+        let span = Span::new(source.id, 0, 0);
+        return LexResult {
+            tokens: vec![Token {
+                kind: TokenKind::Eof,
+                span,
+            }],
+            diagnostics: vec![limit_diagnostic(
+                format!("source exceeds MAX_SOURCE_BYTES ({MAX_SOURCE_BYTES})"),
+                span,
+            )],
+        };
+    }
     let mut lexer = Lexer {
         source,
         bytes: source.text.as_bytes(),
         pos: 0,
         tokens: Vec::new(),
         diagnostics: Vec::new(),
+        aborted: false,
     };
     lexer.run();
     LexResult {
         tokens: lexer.tokens,
         diagnostics: lexer.diagnostics,
+    }
+}
+
+fn limit_diagnostic(message: impl Into<String>, span: Span) -> Diagnostic {
+    Diagnostic::error(DiagnosticCode::K101, message, Some(span))
+        .with_help("reduce source size or split into smaller units")
+}
+
+/// Check before casting a byte offset to `u32`, saturating at `u32::MAX`.
+fn checked_u32(offset: usize) -> u32 {
+    if offset <= u32::MAX as usize {
+        offset as u32
+    } else {
+        u32::MAX
+    }
+}
+
+/// Avoid copying an arbitrarily long lexeme into a diagnostic message.
+fn clipped(text: &str) -> String {
+    const MAX_SHOWN: usize = 64;
+    let mut end = text.len();
+    for (chars, (index, _)) in text.char_indices().enumerate() {
+        if chars == MAX_SHOWN {
+            end = index;
+            break;
+        }
+    }
+    if end < text.len() {
+        format!("{}...", &text[..end])
+    } else {
+        text.to_string()
     }
 }
 
@@ -250,11 +306,12 @@ struct Lexer<'a> {
     pos: usize,
     tokens: Vec<Token>,
     diagnostics: Vec<Diagnostic>,
+    aborted: bool,
 }
 
 impl Lexer<'_> {
     fn span(&self, start: usize) -> Span {
-        Span::new(self.source.id, start as u32, self.pos as u32)
+        Span::new(self.source.id, checked_u32(start), checked_u32(self.pos))
     }
 
     fn error(&mut self, start: usize, message: impl Into<String>) {
@@ -264,7 +321,17 @@ impl Lexer<'_> {
         );
     }
 
+    fn limit_error(&mut self, message: impl Into<String>) {
+        self.aborted = true;
+        let span = self.span(self.pos);
+        self.diagnostics.push(limit_diagnostic(message, span));
+    }
+
     fn push(&mut self, kind: TokenKind, start: usize) {
+        if self.tokens.len() >= MAX_TOKENS {
+            self.limit_error(format!("source exceeds MAX_TOKENS ({MAX_TOKENS})"));
+            return;
+        }
         self.tokens.push(Token {
             kind,
             span: self.span(start),
@@ -280,12 +347,17 @@ impl Lexer<'_> {
     }
 
     fn run(&mut self) {
-        loop {
+        while !self.aborted {
             self.skip_trivia();
             let start = self.pos;
             let Some(byte) = self.peek() else {
                 break;
             };
+            // Reserve one slot for the final EOF token.
+            if self.tokens.len() + 1 >= MAX_TOKENS {
+                self.limit_error(format!("source exceeds MAX_TOKENS ({MAX_TOKENS})"));
+                break;
+            }
             if byte.is_ascii_digit() {
                 self.scan_number(start);
             } else if byte == b'b' && self.peek_at(1) == Some(b'"') {
@@ -298,6 +370,13 @@ impl Lexer<'_> {
             } else {
                 self.scan_punct(start);
             }
+        }
+        if self.aborted {
+            // Keep the token stream well-formed for parser error recovery.
+            if self.tokens.len() < MAX_TOKENS {
+                self.push(TokenKind::Eof, self.pos);
+            }
+            return;
         }
         self.push(TokenKind::Eof, self.pos);
     }
@@ -361,12 +440,18 @@ impl Lexer<'_> {
                 }
             }
         }
+        if self.pos - start > MAX_LITERAL_BYTES {
+            self.limit_error(format!(
+                "literal exceeds MAX_LITERAL_BYTES ({MAX_LITERAL_BYTES})"
+            ));
+            return;
+        }
         let text = &self.source.text[start..self.pos];
         if is_float {
             match text.parse::<f64>() {
                 Ok(_) => self.push(TokenKind::Float(text.to_string()), start),
                 Err(_) => {
-                    self.error(start, format!("invalid float literal `{text}`"));
+                    self.error(start, format!("invalid float literal `{}`", clipped(text)));
                     self.push(TokenKind::Float("0.0".into()), start);
                 }
             }
@@ -374,7 +459,10 @@ impl Lexer<'_> {
             match text.parse::<u64>() {
                 Ok(value) => self.push(TokenKind::Int(value), start),
                 Err(_) => {
-                    self.error(start, format!("integer literal `{text}` out of u64 range"));
+                    self.error(
+                        start,
+                        format!("integer literal `{}` out of u64 range", clipped(text)),
+                    );
                     self.push(TokenKind::Int(0), start);
                 }
             }
@@ -389,6 +477,12 @@ impl Lexer<'_> {
                 break;
             }
         }
+        if self.pos - start > MAX_LITERAL_BYTES {
+            self.limit_error(format!(
+                "literal exceeds MAX_LITERAL_BYTES ({MAX_LITERAL_BYTES})"
+            ));
+            return;
+        }
         let word = &self.source.text[start..self.pos];
         let kind = match Keyword::from_word(word) {
             Some(keyword) => TokenKind::Keyword(keyword),
@@ -402,6 +496,12 @@ impl Lexer<'_> {
         let mut value: Vec<u8> = Vec::new();
         let mut closed = false;
         while let Some(b) = self.peek() {
+            if self.pos - start > MAX_LITERAL_BYTES.saturating_add(2) {
+                self.limit_error(format!(
+                    "literal exceeds MAX_LITERAL_BYTES ({MAX_LITERAL_BYTES})"
+                ));
+                return;
+            }
             self.pos += 1;
             if b == b'"' {
                 closed = true;
@@ -429,6 +529,15 @@ impl Lexer<'_> {
             } else {
                 value.push(b);
             }
+            if value.len() > MAX_LITERAL_BYTES {
+                self.limit_error(format!(
+                    "literal exceeds MAX_LITERAL_BYTES ({MAX_LITERAL_BYTES})"
+                ));
+                return;
+            }
+        }
+        if self.aborted {
+            return;
         }
         if !closed {
             self.error(start, "unterminated string literal");

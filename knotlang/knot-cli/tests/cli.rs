@@ -3,6 +3,9 @@
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 fn fixture() -> String {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -31,9 +34,19 @@ fn run(args: &[&str]) -> (bool, String, String) {
 }
 
 fn temp_file(tag: &str, contents: &[u8]) -> PathBuf {
-    let path = std::env::temp_dir().join(format!("knot-cli-{tag}-{}", std::process::id()));
+    let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    let path =
+        std::env::temp_dir().join(format!("knot-cli-{tag}-{}-{sequence}", std::process::id()));
     fs::write(&path, contents).expect("write temp fixture");
     path
+}
+
+fn fixture_source() -> String {
+    // Git may check out fixtures with CRLF on Windows; normalize to LF so
+    // exact-source negative tests are platform independent.
+    fs::read_to_string(fixture())
+        .expect("fixture source")
+        .replace("\r\n", "\n")
 }
 
 fn missing_file() -> String {
@@ -44,9 +57,7 @@ fn missing_file() -> String {
 }
 
 fn invalid_source() -> PathBuf {
-    let source = fs::read_to_string(fixture())
-        .expect("fixture source")
-        .replace("    mapping \"scalar projection\";\n", "");
+    let source = fixture_source().replace("    mapping \"scalar projection\";\n", "");
     temp_file("invalid-source.knot", source.as_bytes())
 }
 
@@ -202,6 +213,52 @@ fn verify_failure_returns_structured_json_envelope_and_exit_one() {
     assert_failure_envelope(&["verify", &invalid.to_string_lossy(), "--json"], "verify");
 }
 
+/// In `compile`, K901 is defense-in-depth only (tests/suite/tests/knotlang.rs:420-423),
+/// but on the CLI path it is reachable whenever an LBM0 binary fails parsing or
+/// canonicalization before independent verification (`knot-cli/src/main.rs:295-328`).
+#[test]
+fn verify_malformed_lbm0_reports_reachable_k901() {
+    let malformed = malformed_binary();
+    let json = assert_failure_envelope(
+        &["verify", &malformed.to_string_lossy(), "--json"],
+        "verify",
+    );
+    let diagnostics = json["diagnostics"].as_array().expect("diagnostics");
+    assert!(
+        diagnostics.iter().any(|d| d["code"] == "K901"),
+        "expected structured K901 for malformed LBM0 binary: {json}"
+    );
+    assert!(
+        diagnostics.iter().all(|d| {
+            d.is_object()
+                && d["severity"] == "error"
+                && d["category"] == "encoding"
+                && d["message"].as_str().is_some_and(|m| !m.is_empty())
+        }),
+        "K901 must be a structured diagnostic: {json}"
+    );
+
+    // Truncating a real binary's sections must also fail closed with either
+    // K901 (parse/canonicalization) or explicit independent verification failure.
+    let out = std::env::temp_dir().join(format!("knot-cli-truncated-{}.lbm", std::process::id()));
+    let bin = out.to_string_lossy().into_owned();
+    assert!(run(&["build", &fixture(), "--out", &bin, "--json"]).0);
+    let bytes = fs::read(&out).expect("built binary");
+    let truncated = temp_file("truncated-section.lbm", &bytes[..bytes.len() / 2]);
+    let json = assert_failure_envelope(
+        &["verify", &truncated.to_string_lossy(), "--json"],
+        "verify",
+    );
+    let diagnostics = json["diagnostics"].as_array().expect("diagnostics");
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d["code"] == "K901" || d["code"] == "K1001"),
+        "expected K901 or structured verification failure for truncated section: {json}"
+    );
+    let _ = fs::remove_file(&out);
+}
+
 #[test]
 fn run_failure_returns_json_envelope_and_exit_one() {
     let malformed = malformed_binary();
@@ -250,6 +307,44 @@ fn input_count_limit_is_enforced() {
 }
 
 #[test]
+fn host_grant_option_is_accepted_and_bounded() {
+    let src = fixture();
+    let out = std::env::temp_dir().join(format!("knot-cli-grant-{}.lbm", std::process::id()));
+    let bin = out.to_string_lossy().into_owned();
+    let (ok, stdout, stderr) = run(&[
+        "build",
+        &src,
+        "--grant",
+        "FILE_READ:rev-1:8,OUTPUT_EMIT",
+        "--grant",
+        "NET_CONNECT::0",
+        "--out",
+        &bin,
+        "--json",
+    ]);
+    assert!(ok, "build with host grants failed: {stderr}");
+    let json: serde_json::Value = serde_json::from_str(&stdout).expect("valid JSON");
+    assert_eq!(json["ok"], true);
+    assert_eq!(json["verified"], true);
+    assert!(run(&["check", &src, "--grant", "FILE_READ", "--json"]).0);
+    assert!(run(&["verify", &bin, "--grant", "FILE_READ", "--json"]).0);
+
+    for bad in [
+        ":bad",
+        "FILE_READ:rev:not-a-number",
+        "FILE_READ:rev:1:extra",
+    ] {
+        assert_failure_envelope(&["check", &src, "--grant", bad, "--json"], "check");
+    }
+    let too_many = (0..65)
+        .map(|i| format!("OP{i}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    assert_failure_envelope(&["check", &src, "--grant", &too_many, "--json"], "check");
+    let _ = fs::remove_file(&out);
+}
+
+#[test]
 fn inspect_reports_real_material_count() {
     let (ok, stdout, _) = run(&["inspect", &fixture(), "--json"]);
     assert!(ok);
@@ -259,9 +354,7 @@ fn inspect_reports_real_material_count() {
 
 #[test]
 fn diagnostic_json_includes_related_locations() {
-    let source = fs::read_to_string(fixture())
-        .expect("fixture source")
-        .replace(
+    let source = fixture_source().replace(
             "symbol CountView {",
             "material Counter {\n    property value: u64;\n    state Ready;\n    effect PURE;\n}\n\nsymbol CountView {",
         );

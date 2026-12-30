@@ -192,6 +192,7 @@ dependencies = [
  "lbm-evidence",
  "lbm-hash",
  "lbm-interpreter",
+ "lbm-ir",
  "lbm-parser",
  "lbm-runtime",
  "lbm-verifier",

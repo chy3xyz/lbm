@@ -64,6 +64,16 @@ pub struct CapabilityDecl {
     pub resource_span: Option<Span>,
     /// Declared usage quota (0 = unlimited).
     pub quota: u64,
+    /// Optional authorization scope (defaults to the module id in KSIR).
+    pub scope: Option<String>,
+    /// Optional logical expiry time (0 = never expires).
+    pub expiry: Option<u64>,
+    /// Optional delegation policy bits (0 = no delegation).
+    pub delegation_policy: Option<u8>,
+    /// Optional revocation identifier (empty = none).
+    pub revocation_id: Option<String>,
+    /// Optional traceable authorization source identifier (empty = unspecified).
+    pub authorization_source: Option<String>,
     /// Span of the whole declaration.
     pub span: Span,
 }

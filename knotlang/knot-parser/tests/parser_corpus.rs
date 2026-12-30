@@ -2,7 +2,8 @@
 
 use knot_ast::{Expr, Item, Module, Stmt, StructuredType, TypeExpr, TypeExpression, Word};
 use knot_diagnostics::{DiagnosticCode, Severity};
-use knot_parser::parse;
+use knot_lexer::{MAX_LITERAL_BYTES, MAX_TOKENS};
+use knot_parser::{MAX_DEPTH, MAX_SOURCE_BYTES, parse};
 use knot_source::{SourceFile, SourceId, Span};
 
 fn source(text: &str) -> SourceFile {
@@ -777,4 +778,91 @@ fn parser_never_emits_semantic_diagnostics() {
         result.diagnostics
     );
     assert!(result.module.is_some());
+}
+
+#[test]
+fn deep_nested_parentheses_report_k001_without_stack_overflow() {
+    let depth = MAX_DEPTH * 2;
+    let text = format!(
+        "module \"knot.adversarial.parens\";\nfn main() -> u64 {{ return {}1{}; }}\n",
+        "(".repeat(depth),
+        ")".repeat(depth),
+    );
+    let result = parse(&source(&text));
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == DiagnosticCode::K001),
+        "deep parentheses must report K001"
+    );
+}
+
+#[test]
+fn deep_nested_types_report_k001_without_quadratic_copy() {
+    let depth = MAX_DEPTH * 2;
+    let text = format!(
+        "module \"knot.adversarial.types\";\nfn main(x: {}u64{}) {{ return 0; }}\n",
+        "Option<".repeat(depth),
+        ">".repeat(depth),
+    );
+    let result = parse(&source(&text));
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == DiagnosticCode::K001),
+        "deep nested types must report K001"
+    );
+}
+
+#[test]
+fn deep_nested_if_reports_k001_without_stack_overflow() {
+    let depth = MAX_DEPTH * 2;
+    let text = format!(
+        "module \"knot.adversarial.if\";\nfn main() {{ {}return 1;{} }}\n",
+        "if true { ".repeat(depth),
+        " }".repeat(depth),
+    );
+    let result = parse(&source(&text));
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == DiagnosticCode::K001),
+        "deep nested if statements must report K001"
+    );
+}
+
+#[test]
+fn untrusted_size_limits_report_k101_through_parse_without_panic() {
+    let literal = "x".repeat(MAX_LITERAL_BYTES + 1);
+    let big_literal = source(&format!(
+        "module \"knot.adversarial.literal\";\nfn main() {{ return \"{literal}\"; }}\n"
+    ));
+    assert!(
+        parse(&big_literal)
+            .diagnostics
+            .iter()
+            .any(|d| d.code == DiagnosticCode::K101),
+        "oversized literal must report K101"
+    );
+
+    let many_tokens = source(&"a ".repeat(MAX_TOKENS + 16));
+    assert!(
+        parse(&many_tokens)
+            .diagnostics
+            .iter()
+            .any(|d| d.code == DiagnosticCode::K101),
+        "excessive tokens must report K101"
+    );
+
+    let huge = "a".repeat(MAX_SOURCE_BYTES + 1);
+    assert!(
+        parse(&source(&huge))
+            .diagnostics
+            .iter()
+            .any(|d| d.code == DiagnosticCode::K101),
+        "oversized source must report K101"
+    );
 }

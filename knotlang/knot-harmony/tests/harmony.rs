@@ -106,6 +106,11 @@ fn capability() -> CapabilitySpec {
         operation: "FILE_READ".into(),
         resource: "example.txt".into(),
         quota: 1,
+        scope: "knot.example".into(),
+        expiry: 0,
+        delegation_policy: 0,
+        revocation_id: String::new(),
+        authorization_source: String::new(),
     }
 }
 

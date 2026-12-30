@@ -125,11 +125,45 @@ pub fn analyze_with_imports(
                 Some(declaration.id_span),
             ));
         }
+        let scope = declaration
+            .scope
+            .clone()
+            .unwrap_or_else(|| module.header.name.clone());
+        if scope.trim().is_empty() {
+            diagnostics.push(Diagnostic::error(
+                DiagnosticCode::K601,
+                format!(
+                    "capability `{}` scope must not be empty",
+                    declaration.id.text
+                ),
+                Some(declaration.span),
+            ));
+        }
+        let expiry = declaration.expiry.unwrap_or(0);
+        let declared_policy = declaration.delegation_policy.unwrap_or(0);
+        let delegation_policy = if declared_policy > 0x0F {
+            diagnostics.push(Diagnostic::error(
+                DiagnosticCode::K601,
+                format!(
+                    "capability `{}` delegation_policy `{declared_policy}` exceeds 0x0F",
+                    declaration.id.text
+                ),
+                Some(declaration.span),
+            ));
+            0
+        } else {
+            declared_policy
+        };
         capabilities.push(CapabilitySpec {
             id: declaration.id.text.clone(),
             operation: declaration.operation.text.clone(),
             resource: declaration.resource.text.clone(),
             quota: declaration.quota,
+            scope,
+            expiry,
+            delegation_policy,
+            revocation_id: declaration.revocation_id.clone().unwrap_or_default(),
+            authorization_source: declaration.authorization_source.clone().unwrap_or_default(),
         });
     }
 

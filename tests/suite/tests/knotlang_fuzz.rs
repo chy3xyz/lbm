@@ -5,8 +5,11 @@
 #![allow(non_snake_case)]
 
 use std::collections::HashSet;
+use std::fs;
 
-use knot_compiler::{CompilationError, CompilationStatus, CompilerConfig, analyze_source, compile};
+use knot_compiler::{
+    CompilationError, CompilationStatus, CompilerConfig, analyze_source, compile, compile_file,
+};
 use knot_diagnostics::CATALOG;
 use knot_ksir::{canonical_bytes, from_canonical_bytes, ksir_hash};
 
@@ -121,6 +124,118 @@ fn compile_untrusted_source_mutations_is_fail_closed_and_deterministic() {
             _ => panic!("compile must be deterministic for identical input"),
         }
     }
+}
+
+/// Assert that one untrusted boundary input never panics, never yields an
+/// unverified artifact, and produces identical results across repeated calls.
+fn assert_boundary_compile(source: &str, config: &CompilerConfig) {
+    let first = compile(source, config);
+    let second = compile(source, config);
+    match (first, second) {
+        (Ok(first), Ok(second)) => {
+            assert_eq!(first.status, CompilationStatus::Success);
+            assert!(first.is_trusted());
+            assert!(first.binary.starts_with(b"LBM0"));
+            assert!(
+                first
+                    .evidence_metadata
+                    .harmony
+                    .as_ref()
+                    .is_some_and(|harmony| harmony.passed)
+            );
+            assert!(first.evidence_metadata.verification.is_some());
+            let canonical = first.canonical().expect("successful artifact is canonical");
+            assert!(lbm_verifier::verify(&canonical, &config.policy).is_ok());
+            assert_eq!(first.binary, second.binary);
+            assert_eq!(first.binary_hash, second.binary_hash);
+        }
+        (Err(first), Err(second)) => {
+            assert_eq!(first, second, "failure must be deterministic");
+            let diagnostics = error_diagnostics(&first);
+            assert!(!diagnostics.is_empty(), "failure must carry diagnostics");
+            assert!(diagnostics.iter().any(|d| d.is_error()));
+            assert!(diagnostics.iter().all(|d| CATALOG.contains(&d.code)));
+        }
+        _ => panic!("compile must be deterministic for identical input"),
+    }
+}
+
+/// Untrusted-source boundary cases (ARCH-003 §11.2): long literals/comments,
+/// deep parenthesis nesting, repeated tokens, invalid UTF-8 bytes and an
+/// oversized source rejected before the lexer/parser.
+#[test]
+fn compile_untrusted_boundary_inputs_is_fail_closed_and_deterministic() {
+    let config = CompilerConfig::default();
+    let cases = [
+        // Long string literal exceeding MAX_LITERAL_BYTES.
+        format!("{VALID_PROGRAM}\n\"{}\"", "a".repeat(70 * 1024)),
+        // Long comment below MAX_SOURCE_BYTES.
+        format!("{VALID_PROGRAM}\n// {}", "x".repeat(128 * 1024)),
+        // Deeply nested parentheses.
+        format!("{VALID_PROGRAM}\n{} {}", "(".repeat(128), ")".repeat(128)),
+        // Many repeated tokens (< MAX_TOKENS).
+        format!("{VALID_PROGRAM}\n{}", "0 + ".repeat(1200)),
+        // Invalid UTF-8 bytes surfaced through lossy decoding into `compile`.
+        String::from_utf8_lossy(
+            &[
+                VALID_PROGRAM.as_bytes(),
+                &[0xff, 0xfe, 0x80, 0xc3, 0x28][..],
+            ]
+            .concat(),
+        )
+        .into_owned(),
+    ];
+    for source in &cases {
+        assert_boundary_compile(source, &config);
+    }
+    // Repeated identical invalid UTF-8 bytes on the `compile_file` path.
+    let mut raw = VALID_PROGRAM.as_bytes().to_vec();
+    raw.extend_from_slice(&[0xff, 0xfe, 0x80, 0xc3, 0x28]);
+    let path = std::env::temp_dir().join(format!("knot-fuzz-non-utf8-{}.knot", std::process::id()));
+    fs::write(&path, &raw).expect("write non-UTF-8 fixture");
+    let path = path.to_string_lossy().into_owned();
+    let first = compile_file(&path, &config);
+    let second = compile_file(&path, &config);
+    assert_eq!(
+        first, second,
+        "non-UTF-8 file handling must be deterministic"
+    );
+    assert!(first.is_err(), "invalid UTF-8 source must be rejected");
+    assert!(
+        error_diagnostics(&first.expect_err("rejected"))
+            .iter()
+            .any(|d| d.is_error() && CATALOG.contains(&d.code))
+    );
+    let _ = fs::remove_file(&path);
+
+    // Oversized source: K001 before lexer/parser, for both entry points.
+    let oversized = format!(
+        "{VALID_PROGRAM}\n{}",
+        " ".repeat(knot_parser::MAX_SOURCE_BYTES)
+    );
+    assert!(oversized.len() > knot_parser::MAX_SOURCE_BYTES);
+    let first = compile(&oversized, &config);
+    let second = compile(&oversized, &config);
+    assert_eq!(first, second);
+    let err = first.expect_err("oversized source must fail");
+    let diagnostics = error_diagnostics(&err);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.code == knot_diagnostics::DiagnosticCode::K001
+                && d.message.contains("exceeds")),
+        "expected K001 size-limit diagnostic: {diagnostics:?}"
+    );
+    let (ksir, harmony, diagnostics) = analyze_source(&oversized, &config);
+    assert!(ksir.is_none());
+    assert!(harmony.is_none());
+    assert_eq!(
+        diagnostics
+            .iter()
+            .filter(|d| d.code == knot_diagnostics::DiagnosticCode::K001)
+            .count(),
+        1
+    );
 }
 
 /// 61 deterministic truncated/flipped/random byte inputs: KSIR decoding never

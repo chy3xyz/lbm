@@ -202,3 +202,97 @@ fn render_ignores_spans_from_a_different_source() {
     assert!(!rendered.contains("a.knot:"), "{rendered}");
     assert_eq!(diagnostic.severity, Severity::Error);
 }
+
+#[test]
+fn render_many_diagnostics_on_large_source_reports_correct_lines_quickly() {
+    use std::time::{Duration, Instant};
+
+    const LINES: usize = 1000;
+    const DIAGNOSTICS: usize = 20;
+    const STRIDE: usize = LINES / DIAGNOSTICS;
+    const LINE_LEN: usize = "statement_0000 constant_0000;\n".len();
+
+    let mut text = String::with_capacity(LINES * LINE_LEN);
+    for line in 0..LINES {
+        text.push_str(&format!("statement_{line:04} constant_{line:04};\n"));
+    }
+    let source = SourceFile::new(SourceId(9), "large.knot", text);
+    assert_eq!(source.text.len(), LINES * LINE_LEN);
+
+    let started = Instant::now();
+    for i in 0..DIAGNOSTICS {
+        let line = i * STRIDE + 1; // 1-based
+        let start = ((line - 1) * LINE_LEN) as u32;
+        let diagnostic = Diagnostic::error(
+            DiagnosticCode::K201,
+            format!("unresolved name on line {line}"),
+            Some(Span::new(SourceId(9), start, start + 9)),
+        )
+        .with_related(RelatedDiagnostic {
+            code: DiagnosticCode::K401,
+            message: "material declared here".to_string(),
+            span: Some(Span::new(SourceId(9), start + 10, start + 14)),
+        });
+
+        let rendered = diagnostic.render(Some(&source));
+        assert_eq!(source.line_col(start), (line, 1));
+        assert_eq!(source.line_col(start + 10), (line, 11));
+        assert!(
+            rendered.contains(&format!("large.knot:{line}:1")),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains(&format!("related [K401] at large.knot:{line}:11")),
+            "{rendered}"
+        );
+    }
+    assert_eq!(source.line_col(((LINES - 1) * LINE_LEN) as u32), (LINES, 1));
+    assert_eq!(
+        source.line_col((LINES * LINE_LEN) as u32),
+        (LINES + 1, 1),
+        "trailing newline starts a new empty line"
+    );
+
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "rendering {DIAGNOSTICS} diagnostics took {elapsed:?}"
+    );
+}
+
+#[test]
+fn render_diagnostics_on_very_large_source_has_no_quadratic_scan() {
+    use std::time::{Duration, Instant};
+
+    const LINES: usize = 100_000;
+    const DIAGNOSTICS: usize = 50;
+    const LINE_LEN: usize = "statement_00000 constant_00000;\n".len();
+
+    let mut text = String::with_capacity(LINES * LINE_LEN);
+    for line in 0..LINES {
+        text.push_str(&format!("statement_{line:05} constant_{line:05};\n"));
+    }
+    let source = SourceFile::new(SourceId(11), "stress.knot", text);
+    let stride = LINES / DIAGNOSTICS;
+
+    let started = Instant::now();
+    for i in 0..DIAGNOSTICS {
+        let line = i * stride + 1;
+        let start = ((line - 1) * LINE_LEN) as u32;
+        let diagnostic = Diagnostic::error(
+            DiagnosticCode::K101,
+            "stress diagnostic",
+            Some(Span::new(SourceId(11), start, start + 9)),
+        );
+        assert!(
+            diagnostic
+                .render(Some(&source))
+                .contains(&format!("stress.knot:{line}:1"))
+        );
+    }
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < Duration::from_secs(3),
+        "rendering {DIAGNOSTICS} diagnostics on {LINES} lines took {elapsed:?}"
+    );
+}

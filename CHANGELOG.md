@@ -10,6 +10,20 @@ with every entry.
 
 ### Added
 
+- **KnotLang Wave 3–4: semantic wiring, capability authorization chain and
+  untrusted-input hardening.** Frontend `import`/`type`/`provenance`/`authority`
+  declarations now reach KSIR, Harmony Sema checks three-source type
+  compatibility via `SemanticTypeRegistry`, and capability declarations carry
+  `scope`, `expiry`, `delegation_policy`, `revocation_id` and
+  `authorization_source` through canonical KSIR encoding/decoding into LBM
+  `CapabilityGrant`. `CapabilityPolicy` accepts host grants (`--grant`) and
+  requires `grant_covers` with a deterministic `IntentContract.policy_hash`;
+  `SourceFile::line_col` uses a precomputed line-offset table. `knot-lexer`
+  caps source size (4 MiB), tokens (20 000) and literals (64 KiB);
+  `knot-parser` caps recursion depth (64); `knot-compiler` rejects oversized
+  sources before lexing. CLI failure envelopes always exit 1 and are
+  CRLF/temp-file race safe on Windows.
+
 - **KnotLang Wave 2: frontend syntax, spans, type registry and CLI diagnostics.**
   Frontend tokens, AST nodes, type expressions and diagnostics now carry exact
   UTF-8 byte spans that slice the source lexeme; `knot-lexer` recognizes float

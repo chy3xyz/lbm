@@ -60,6 +60,16 @@ pub struct CapabilitySpec {
     pub resource: String,
     /// Usage quota (0 = unlimited).
     pub quota: u64,
+    /// Authorization scope (defaults to the module id).
+    pub scope: String,
+    /// Logical expiry time (0 = never expires).
+    pub expiry: u64,
+    /// Delegation policy bits (0 = no delegation, legal range 0x00..=0x0F).
+    pub delegation_policy: u8,
+    /// Revocation identifier (empty = none).
+    pub revocation_id: String,
+    /// Traceable authorization source identifier (empty = unspecified).
+    pub authorization_source: String,
 }
 
 /// Resource budget declaration of a KSIR module.

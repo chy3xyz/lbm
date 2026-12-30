@@ -7,7 +7,7 @@ use knot_ksir::{
     HarmonyRelationKind, KSIR_VERSION, KsirBinaryOp, KsirExpr, KsirFunction, KsirHeader,
     KsirModule, KsirParam, KsirStmt, MappingDefinition, RelationId, canonical_bytes,
 };
-use knot_lowering::{LoweringContext, LoweringError, lower_ksir};
+use knot_lowering::{CapabilityPolicy, LoweringContext, LoweringError, lower_ksir};
 use knot_material::{MaterialNode, MaterialProperty, MaterialState, Mutability};
 use knot_meaning::{
     EvidencePolicy, Goal, Intent, IntentScope, MeaningAuthority, MeaningCondition, MeaningNode,
@@ -396,6 +396,11 @@ fn rule5_rejects_unsupported_abi_capability_operation_and_effect_bits() {
         operation: "PROCESS_SPAWN".into(),
         resource: "process".into(),
         quota: 1,
+        scope: String::new(),
+        expiry: 0,
+        delegation_policy: 0,
+        revocation_id: String::new(),
+        authorization_source: String::new(),
     });
     let error = lower_with_fresh_harmony(&ksir).expect_err("unknown operation must be rejected");
     assert_k801_contains(&error, "outside the LBM 0.1 ABI vocabulary");
@@ -415,6 +420,11 @@ fn rule6_rejects_runtime_check_with_operation_effect_mismatch() {
         operation: "HASH_COMPUTE".into(),
         resource: "hash".into(),
         quota: 1,
+        scope: String::new(),
+        expiry: 0,
+        delegation_policy: 0,
+        revocation_id: String::new(),
+        authorization_source: String::new(),
     });
     let mut harmony = verify(&ksir);
     harmony.evidence.push(HarmonyEvidence {
@@ -575,4 +585,158 @@ fn semantic_tags_are_attached_to_three_source_types() {
         ]
     );
     assert!(!result.metadata.dropped_semantics.is_empty());
+}
+
+fn capability_module() -> KsirModule {
+    let mut ksir = base_module();
+    ksir.effects = FS_READ;
+    ksir.capabilities.push(CapabilitySpec {
+        id: "cap.read".into(),
+        operation: "FILE_READ".into(),
+        resource: "example.txt".into(),
+        quota: 4,
+        scope: "workspace/docs".into(),
+        expiry: 1000,
+        delegation_policy: 1,
+        revocation_id: "rev-1".into(),
+        authorization_source: "host:grant-1".into(),
+    });
+    ksir
+}
+
+fn host_grant(
+    operation: &str,
+    scope: &str,
+    quota: u64,
+    expiry: u64,
+    revocation_id: &str,
+) -> lbm_ir::CapabilityGrant {
+    lbm_ir::CapabilityGrant {
+        capability_id: "*".into(),
+        resource_id: "*".into(),
+        operation: operation.into(),
+        scope: scope.into(),
+        quota,
+        expiry,
+        delegation_policy: 1,
+        revocation_id: revocation_id.into(),
+    }
+}
+
+fn lower_with_host_grants(
+    ksir: &KsirModule,
+    grants: Vec<lbm_ir::CapabilityGrant>,
+) -> Result<knot_lowering::LoweringResult, LoweringError> {
+    let context = LoweringContext {
+        capability_policy: CapabilityPolicy {
+            grants,
+            ..CapabilityPolicy::default()
+        },
+        ..LoweringContext::default()
+    };
+    lower_ksir(ksir, &verify(ksir), &context)
+}
+
+#[test]
+fn host_grants_cover_capability_and_preserve_declared_fields() {
+    let ksir = capability_module();
+    let host = host_grant("FILE_READ", "workspace", 8, 2000, "rev-1");
+    let result = lower_with_host_grants(&ksir, vec![host.clone()])
+        .expect("a host grant covering the declared capability must lower");
+
+    assert_eq!(result.module.capabilities.entries.len(), 1);
+    let grant = &result.module.capabilities.entries[0];
+    assert_eq!(grant.capability_id, "cap.read");
+    assert_eq!(grant.resource_id, "example.txt");
+    assert_eq!(grant.operation, "FILE_READ");
+    assert_eq!(grant.scope, "workspace/docs");
+    assert_eq!(grant.quota, 4);
+    assert_eq!(grant.expiry, 1000);
+    assert_eq!(grant.delegation_policy, 1);
+    assert_eq!(grant.revocation_id, "rev-1");
+    assert!(result.module.intent.policy_hash.is_some());
+    assert!(
+        result.metadata.semantic_mapping.iter().any(|mapping| {
+            !mapping.executable && mapping.lbm_representation == "authorization_source=host:grant-1"
+        }),
+        "authorization_source must be recorded as non-executable evidence"
+    );
+
+    let canonical = lbm_encoder::encode_to_canonical(result.module.clone()).unwrap();
+    let policy = VerifyPolicy {
+        allowed_effects: lbm_core::EffectSet::FS_READ,
+        allowed_capabilities: vec![host],
+        ..VerifyPolicy::default()
+    };
+    lbm_verifier::verify(&canonical, &policy)
+        .expect("independent verifier must accept the host-granted module");
+}
+
+#[test]
+fn host_grants_reject_uncovered_or_conflicting_capabilities_with_k1001() {
+    let ksir = capability_module();
+    let cases = [
+        ("operation", host_grant("OUTPUT_EMIT", "*", 0, 0, "")),
+        ("scope", host_grant("FILE_READ", "other", 0, 0, "rev-1")),
+        (
+            "expiry",
+            host_grant("FILE_READ", "workspace", 0, 500, "rev-1"),
+        ),
+        ("quota", host_grant("FILE_READ", "workspace", 2, 0, "rev-1")),
+        (
+            "revocation",
+            host_grant("FILE_READ", "workspace", 0, 0, "rev-other"),
+        ),
+    ];
+    for (label, host) in cases {
+        let error = lower_with_host_grants(&ksir, vec![host])
+            .expect_err(&format!("{label} conflict must be rejected"));
+        assert!(
+            error.diagnostics.iter().any(|diagnostic| {
+                diagnostic.code == DiagnosticCode::K1001
+                    && diagnostic.message.contains("not covered by any host grant")
+            }),
+            "{label} conflict must emit K1001: {error}"
+        );
+    }
+}
+
+#[test]
+fn policy_hash_is_present_and_deterministic_with_host_grants() {
+    let ksir = capability_module();
+    let covering = host_grant("FILE_READ", "workspace", 8, 2000, "rev-1");
+    let other = host_grant("OUTPUT_EMIT", "*", 0, 0, "");
+    let first = lower_with_host_grants(&ksir, vec![covering.clone(), other.clone()])
+        .expect("first lowering");
+    let second =
+        lower_with_host_grants(&ksir, vec![other, covering.clone()]).expect("second lowering");
+    let hash = first
+        .module
+        .intent
+        .policy_hash
+        .expect("policy hash present");
+    assert_eq!(
+        hash,
+        second
+            .module
+            .intent
+            .policy_hash
+            .expect("policy hash present"),
+        "policy hash must not depend on host grant ordering"
+    );
+
+    let changed = host_grant("OUTPUT_EMIT", "*", 0, 0, "rev-2");
+    let third = lower_with_host_grants(&ksir, vec![covering, changed]).expect("third lowering");
+    assert_ne!(
+        hash,
+        third
+            .module
+            .intent
+            .policy_hash
+            .expect("policy hash present"),
+        "policy hash must bind to the host grant content"
+    );
+
+    let legacy = lower_with_fresh_harmony(&ksir).expect("legacy lowering");
+    assert_eq!(legacy.module.intent.policy_hash, None);
 }

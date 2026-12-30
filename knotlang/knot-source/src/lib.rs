@@ -67,6 +67,10 @@ impl fmt::Display for Span {
 }
 
 /// One immutable source file handed to the compiler.
+///
+/// Construct via [`SourceFile::new`]: the private line-start index is built
+/// from `text` at construction time, so external struct literals are not
+/// supported and `text` should be treated as immutable after construction.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SourceFile {
     /// Identifier used by spans.
@@ -75,15 +79,32 @@ pub struct SourceFile {
     pub name: String,
     /// UTF-8 source text.
     pub text: String,
+    /// Byte offset of the first byte of each line, starting with 0.
+    line_starts: Vec<u32>,
 }
 
 impl SourceFile {
     /// Construct a source file from a name and text.
+    ///
+    /// Performs a single O(n) pass to index line starts so subsequent
+    /// [`SourceFile::line_col`] calls are O(log lines) (ARCH-003 §11.2).
     pub fn new(id: SourceId, name: impl Into<String>, text: impl Into<String>) -> Self {
+        let text = text.into();
+        let mut line_starts = vec![0u32];
+        for (index, byte) in text.bytes().enumerate() {
+            if byte == b'\n' {
+                match u32::try_from(index + 1) {
+                    Ok(start) => line_starts.push(start),
+                    // Byte offsets beyond u32::MAX cannot be addressed by Span.
+                    Err(_) => break,
+                }
+            }
+        }
         Self {
             id,
             name: name.into(),
-            text: text.into(),
+            text,
+            line_starts,
         }
     }
 
@@ -98,11 +119,40 @@ impl SourceFile {
     }
 
     /// Convert a byte offset into a 1-based `(line, column)` pair.
+    ///
+    /// Runs in `O(log lines)` using the line-start index built by
+    /// [`SourceFile::new`]. Offsets beyond the end of the text are clamped to
+    /// the end; columns count bytes since the last `\n` (so `\r` in CRLF
+    /// contributes to the column), matching the original linear scan.
     pub fn line_col(&self, offset: u32) -> (usize, usize) {
+        let target = (offset as usize).min(self.text.len());
+        // `line_starts[0] == 0` and the table is sorted, so `index` is >= 1.
+        let index = self
+            .line_starts
+            .partition_point(|&start| (start as usize) <= target)
+            - 1;
+        let line = index + 1;
+        let column = target - self.line_starts[index] as usize + 1;
+        (line, column)
+    }
+
+    /// Human-readable `name:line:column` location for a byte offset.
+    pub fn location(&self, offset: u32) -> String {
+        let (line, col) = self.line_col(offset);
+        format!("{}:{line}:{col}", self.name)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Reference implementation matching the original linear scan.
+    fn naive_line_col(text: &str, offset: u32) -> (usize, usize) {
         let target = offset as usize;
         let mut line = 1usize;
         let mut column = 1usize;
-        for (index, byte) in self.text.bytes().enumerate() {
+        for (index, byte) in text.bytes().enumerate() {
             if index >= target {
                 break;
             }
@@ -116,9 +166,43 @@ impl SourceFile {
         (line, column)
     }
 
-    /// Human-readable `name:line:column` location for a byte offset.
-    pub fn location(&self, offset: u32) -> String {
-        let (line, col) = self.line_col(offset);
-        format!("{}:{line}:{col}", self.name)
+    #[test]
+    fn line_col_matches_linear_scan_for_edge_cases() {
+        let samples = [
+            "",
+            "a",
+            "a\n",
+            "\n\n",
+            "a\r\nb\r\n",
+            "module \"demo\";\n\n材料 {\n  λ: u64;\n}\n",
+            "no newline at all",
+        ];
+        for text in samples {
+            let file = SourceFile::new(SourceId(1), "edge.knot", text);
+            let max = text.len() as u32 + 4;
+            for offset in 0..=max {
+                assert_eq!(
+                    file.line_col(offset),
+                    naive_line_col(text, offset),
+                    "text={text:?}, offset={offset}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn line_col_preserves_crlf_trailing_newline_and_oob_semantics() {
+        let file = SourceFile::new(SourceId(1), "crlf.knot", "ab\r\ncd\n");
+        assert_eq!(file.line_col(0), (1, 1));
+        assert_eq!(file.line_col(2), (1, 3));
+        assert_eq!(file.line_col(3), (1, 4));
+        assert_eq!(file.line_col(4), (2, 1));
+        assert_eq!(file.line_col(6), (2, 3));
+        assert_eq!(file.line_col(7), (3, 1));
+        assert_eq!(file.line_col(999), (3, 1));
+
+        let empty = SourceFile::new(SourceId(1), "empty.knot", "");
+        assert_eq!(empty.line_col(0), (1, 1));
+        assert_eq!(empty.line_col(42), (1, 1));
     }
 }

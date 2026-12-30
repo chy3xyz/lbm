@@ -216,6 +216,11 @@ fn rich_module() -> KsirModule {
             operation: "FILE_READ".into(),
             resource: "example.txt".into(),
             quota: 3,
+            scope: "knot.example.codec".into(),
+            expiry: 0,
+            delegation_policy: 0,
+            revocation_id: String::new(),
+            authorization_source: String::new(),
         }],
         budget: BudgetSpec {
             fuel: 100_000,
@@ -289,6 +294,57 @@ fn rich_ksir_module_round_trips_exactly() {
     assert_eq!(canonical_bytes(&decoded), bytes);
     assert_eq!(ksir_hash(&decoded), ksir_hash(&module));
     assert_eq!(knot_ksir::ksir_hash_hex(&decoded), ksir_hash_hex(&module));
+}
+
+#[test]
+fn capability_authorization_chain_round_trips_exactly() {
+    let mut module = rich_module();
+    module.capabilities = vec![CapabilitySpec {
+        id: "read".into(),
+        operation: "FILE_READ".into(),
+        resource: "example.txt".into(),
+        quota: 3,
+        scope: "tenant:a/read".into(),
+        expiry: 1_700_000_000,
+        delegation_policy: 0x0F,
+        revocation_id: "rev-2026-12".into(),
+        authorization_source: "authz://root/grant/42".into(),
+    }];
+    let bytes = canonical_bytes(&module);
+    let decoded = from_canonical_bytes(&bytes).expect("authorized capability must decode");
+    assert_eq!(decoded, module);
+    assert_eq!(canonical_bytes(&decoded), bytes);
+    assert_eq!(ksir_hash(&decoded), ksir_hash(&module));
+
+    // Every authorization-chain field must contribute to the canonical hash.
+    let mut changed = module.clone();
+    changed.capabilities[0].delegation_policy = 0x0E;
+    assert_ne!(ksir_hash(&changed), ksir_hash(&module));
+
+    // Delegation policy bits outside 0x00..=0x0F must be rejected fail-closed.
+    let cap = &module.capabilities[0];
+    let policy_offset = find_subsequence(&bytes, b"capability\n")
+        + b"capability\n".len()
+        + 8
+        + cap.id.len()
+        + 8
+        + cap.operation.len()
+        + 8
+        + cap.resource.len()
+        + 8
+        + 8
+        + cap.scope.len()
+        + 8;
+    assert_eq!(bytes[policy_offset], 0x0F);
+    let mut bad_policy = bytes.clone();
+    bad_policy[policy_offset] = 0x10;
+    assert_rejected(&bad_policy, "delegation_policy 16 exceeds 0x0F");
+
+    // Invalid UTF-8 in an authorization-chain string must be rejected.
+    let source_offset = find_subsequence(&bytes, b"authz://root/grant/42");
+    let mut bad_utf8 = bytes.clone();
+    bad_utf8[source_offset] = 0xff;
+    assert_rejected(&bad_utf8, "invalid UTF-8 in string field");
 }
 
 #[test]

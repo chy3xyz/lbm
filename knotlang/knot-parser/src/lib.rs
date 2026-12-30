@@ -6,10 +6,22 @@
 //! The parser builds a stable AST with source spans, reports recoverable syntax
 //! errors, performs no semantic checks and emits no LBM instructions.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use knot_ast::*;
 use knot_diagnostics::{Diagnostic, DiagnosticCode};
 use knot_lexer::{Keyword, Punct, Token, TokenKind, tokenize};
 use knot_source::{SourceFile, Span};
+
+/// Re-export of the untrusted source size limit (§11.2).
+pub use knot_lexer::MAX_SOURCE_BYTES;
+
+/// Maximum recursion depth for type, expression and statement parsing (§11.2).
+pub const MAX_DEPTH: usize = 64;
+
+/// Bound on the legacy `TypeExpr::name` spelling produced by the parser.
+const MAX_TYPE_NAME_BYTES: usize = 4096;
 
 /// Result of parsing a source file.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -37,6 +49,8 @@ pub fn parse_tokens(source: &SourceFile, tokens: &[Token]) -> ParseResult {
         tokens,
         pos: 0,
         diagnostics: Vec::new(),
+        depth: Rc::new(Cell::new(0)),
+        depth_limit_reported: false,
     };
     let module = parser.parse_module();
     ParseResult {
@@ -50,9 +64,122 @@ struct Parser<'a> {
     tokens: &'a [Token],
     pos: usize,
     diagnostics: Vec<Diagnostic>,
+    depth: Rc<Cell<usize>>,
+    depth_limit_reported: bool,
+}
+
+/// Decrements the parser's recursion depth on every exit path, including `?`.
+struct DepthGuard(Rc<Cell<usize>>);
+
+impl Drop for DepthGuard {
+    fn drop(&mut self) {
+        self.0.set(self.0.get().saturating_sub(1));
+    }
+}
+
+enum TypeTask<'a> {
+    Node(&'a StructuredType),
+    Text(&'static str),
+    ArraySuffix(usize),
+}
+
+fn bounded_push(out: &mut String, text: &str) -> bool {
+    if out.len().saturating_add(text.len()) > MAX_TYPE_NAME_BYTES {
+        out.push_str("...");
+        return false;
+    }
+    out.push_str(text);
+    true
+}
+
+/// Canonical spelling of a type expression in one O(n) pass.
+///
+/// Avoids `StructuredType::display`, which recursively allocates a fresh
+/// `String` at every nesting level and is quadratic on nested types (§11.2).
+fn canonical_type_name(expr: &TypeExpression) -> String {
+    let mut out = String::new();
+    let mut stack = vec![TypeTask::Node(&expr.kind)];
+    while let Some(task) = stack.pop() {
+        let alive = match task {
+            TypeTask::Node(node) => match node {
+                StructuredType::Base(name) => bounded_push(&mut out, name),
+                StructuredType::Tuple(items) => {
+                    if !bounded_push(&mut out, "(") {
+                        break;
+                    }
+                    stack.push(TypeTask::Text(")"));
+                    for (index, item) in items.iter().enumerate().rev() {
+                        stack.push(TypeTask::Node(item));
+                        if index > 0 {
+                            stack.push(TypeTask::Text(", "));
+                        }
+                    }
+                    true
+                }
+                StructuredType::Array(inner, len) => {
+                    if !bounded_push(&mut out, "[") {
+                        break;
+                    }
+                    stack.push(TypeTask::ArraySuffix(*len));
+                    stack.push(TypeTask::Node(inner));
+                    true
+                }
+                StructuredType::Option(inner) => {
+                    if !bounded_push(&mut out, "Option<") {
+                        break;
+                    }
+                    stack.push(TypeTask::Text(">"));
+                    stack.push(TypeTask::Node(inner));
+                    true
+                }
+                StructuredType::Result(ok, err) => {
+                    if !bounded_push(&mut out, "Result<") {
+                        break;
+                    }
+                    stack.push(TypeTask::Text(">"));
+                    stack.push(TypeTask::Node(err));
+                    stack.push(TypeTask::Text(", "));
+                    stack.push(TypeTask::Node(ok));
+                    true
+                }
+                StructuredType::Reference(inner) => {
+                    if !bounded_push(&mut out, "&") {
+                        break;
+                    }
+                    stack.push(TypeTask::Node(inner));
+                    true
+                }
+            },
+            TypeTask::Text(text) => bounded_push(&mut out, text),
+            TypeTask::ArraySuffix(len) => {
+                let suffix = format!("; {len}]");
+                bounded_push(&mut out, &suffix)
+            }
+        };
+        if !alive {
+            break;
+        }
+    }
+    out
 }
 
 impl Parser<'_> {
+    fn enter_depth(&mut self, span: Span) -> Option<DepthGuard> {
+        if self.depth.get() >= MAX_DEPTH {
+            if !self.depth_limit_reported {
+                self.depth_limit_reported = true;
+                self.diagnostics.push(Diagnostic::error(
+                    DiagnosticCode::K001,
+                    format!("maximum parser recursion depth ({MAX_DEPTH}) exceeded"),
+                    Some(span),
+                ));
+            }
+            return None;
+        }
+        self.depth.set(self.depth.get() + 1);
+        Some(DepthGuard(Rc::clone(&self.depth)))
+    }
+
     fn token(&self) -> &Token {
         self.tokens.get(self.pos).unwrap_or_else(|| {
             self.tokens
@@ -88,10 +215,6 @@ impl Parser<'_> {
 
     fn at_punct(&self, punct: Punct) -> bool {
         matches!(self.kind(), TokenKind::Punct(p) if *p == punct)
-    }
-
-    fn at_ident(&self, word: &str) -> bool {
-        matches!(self.kind(), TokenKind::Ident(text) if text == word)
     }
 
     fn at_word(&self, word: &str) -> bool {
@@ -239,7 +362,7 @@ impl Parser<'_> {
         let start = self.pos;
         while !self.at_item_start() {
             self.bump();
-            if self.pos >= self.tokens.len() - 1 {
+            if self.pos >= self.tokens.len().saturating_sub(1) {
                 break;
             }
         }
@@ -400,16 +523,68 @@ impl Parser<'_> {
         })
     }
 
+    /// Soft keywords introducing optional capability clauses (§9.3).
+    fn at_capability_clause(&self) -> bool {
+        self.at_word("quota")
+            || self.at_word("scope")
+            || self.at_word("expiry")
+            || self.at_word("delegation_policy")
+            || self.at_word("revocation_id")
+            || self.at_word("authorized_by")
+    }
+
     fn parse_capability(&mut self) -> Option<CapabilityDecl> {
         let start = self.span();
         self.bump(); // capability
         let (id, id_span) = self.expect_str("capability id string")?;
         let operation = self.expect_ident("capability operation")?;
         let (resource, resource_span) = self.expect_str("resource string")?;
-        let mut quota = 0;
-        if self.at_ident("quota") {
-            self.bump();
-            quota = self.expect_int("quota number")?;
+        let mut quota = 0u64;
+        let mut scope = None;
+        let mut expiry = None;
+        let mut delegation_policy = None;
+        let mut revocation_id = None;
+        let mut authorization_source = None;
+        while self.at_capability_clause() {
+            if self.at_word("quota") {
+                self.bump();
+                quota = self.expect_int("quota number")?;
+            } else if self.at_word("scope") {
+                self.bump();
+                scope = Some(self.expect_str("scope string")?.0);
+            } else if self.at_word("expiry") {
+                self.bump();
+                expiry = Some(self.expect_int("expiry number")?);
+            } else if self.at_word("delegation_policy") {
+                self.bump();
+                let value_span = self.span();
+                let value = self.expect_int("delegation_policy number")?;
+                match u8::try_from(value) {
+                    Ok(policy) => delegation_policy = Some(policy),
+                    Err(_) => self.error(
+                        format!("delegation_policy value `{value}` exceeds u8 range"),
+                        value_span,
+                    ),
+                }
+            } else if self.at_word("revocation_id") {
+                self.bump();
+                revocation_id = Some(self.expect_str("revocation id string")?.0);
+            } else {
+                self.bump(); // authorized_by
+                authorization_source = Some(self.expect_str("authorizing identity string")?.0);
+            }
+        }
+        let unexpected = !self.at_punct(Punct::Semi) && !matches!(self.kind(), TokenKind::Eof);
+        if unexpected {
+            self.error("expected `;` or capability clause", self.span());
+        }
+        let end = if self.at_punct(Punct::Semi) {
+            self.span().end
+        } else {
+            self.tokens[self.pos.saturating_sub(1)].span.end
+        };
+        if unexpected {
+            return None;
         }
         Some(CapabilityDecl {
             id: Word {
@@ -424,7 +599,12 @@ impl Parser<'_> {
             },
             resource_span: Some(resource_span),
             quota,
-            span: Span::new(self.source.id, start.start, self.span().end),
+            scope,
+            expiry,
+            delegation_policy,
+            revocation_id,
+            authorization_source,
+            span: Span::new(self.source.id, start.start, end),
         })
     }
 
@@ -488,13 +668,15 @@ impl Parser<'_> {
     fn parse_type_pair(&mut self) -> Option<(TypeExpr, TypeExpression)> {
         let expr = self.parse_type_expression()?;
         let legacy = TypeExpr {
-            name: expr.kind.display(),
+            name: canonical_type_name(&expr),
             span: expr.span,
         };
         Some((legacy, expr))
     }
 
     fn parse_type_expression(&mut self) -> Option<TypeExpression> {
+        let span = self.span();
+        let _guard = self.enter_depth(span)?;
         let start = self.span();
         if self.eat_punct(Punct::Amp) {
             let inner = self.parse_type_expression()?;
@@ -538,6 +720,8 @@ impl Parser<'_> {
     }
 
     fn parse_type_atom(&mut self) -> Option<TypeExpression> {
+        let span = self.span();
+        let _guard = self.enter_depth(span)?;
         let start = self.span();
         match self.kind() {
             TokenKind::Ident(_)
@@ -1023,6 +1207,10 @@ impl Parser<'_> {
     }
 
     fn parse_block_body(&mut self) -> Vec<Stmt> {
+        let span = self.span();
+        let Some(_guard) = self.enter_depth(span) else {
+            return Vec::new();
+        };
         let mut body = Vec::new();
         while !self.at_punct(Punct::RBrace) && !matches!(self.kind(), TokenKind::Eof) {
             let before = self.pos;
@@ -1037,6 +1225,8 @@ impl Parser<'_> {
     }
 
     fn parse_stmt(&mut self) -> Option<Stmt> {
+        let span = self.span();
+        let _guard = self.enter_depth(span)?;
         let start = self.span();
         match self.kind() {
             TokenKind::Keyword(Keyword::Let) => {
@@ -1100,6 +1290,8 @@ impl Parser<'_> {
     }
 
     fn parse_expr(&mut self) -> Option<Expr> {
+        let span = self.span();
+        let _guard = self.enter_depth(span)?;
         self.parse_equality()
     }
 
@@ -1173,6 +1365,8 @@ impl Parser<'_> {
     }
 
     fn parse_primary(&mut self) -> Option<Expr> {
+        let span = self.span();
+        let _guard = self.enter_depth(span)?;
         let token = self.token().clone();
         let span = token.span;
         match token.kind {
