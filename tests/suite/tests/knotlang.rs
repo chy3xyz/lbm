@@ -18,6 +18,13 @@ use lbm_runtime::Runtime;
 
 const VALID_PROGRAM: &str = include_str!("../../fixtures/knot/hello.knot");
 
+/// Fixture with normalized LF line endings so exact string replacements in
+/// negative tests work on Windows CRLF checkouts as well as Unix checkouts.
+fn valid_program() -> &'static str {
+    static NORMALIZED: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    NORMALIZED.get_or_init(|| VALID_PROGRAM.replace("\r\n", "\n"))
+}
+
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")
@@ -170,7 +177,7 @@ fn diagnostic_catalog_is_stable() {
 
 #[test]
 fn T1_legal_three_source_program() {
-    let artifact = compile_ok(VALID_PROGRAM);
+    let artifact = compile_ok(valid_program());
     assert_eq!(artifact.status, knot_compiler::CompilationStatus::Success);
     assert!(artifact.binary.starts_with(b"LBM0"));
     let harmony = artifact
@@ -206,14 +213,14 @@ fn T1_legal_three_source_program() {
 
 #[test]
 fn T2_material_symbol_mapping_error() {
-    let source = VALID_PROGRAM.replace("    mapping \"scalar projection\";\n", "");
+    let source = valid_program().replace("    mapping \"scalar projection\";\n", "");
     let error = compile(&source, &config()).expect_err("missing mapping rejected");
     assert!(codes(&error).contains("K701"), "diagnostics: {error}");
 }
 
 #[test]
 fn T3_symbol_meaning_assignment_error() {
-    let source = VALID_PROGRAM.replace(
+    let source = valid_program().replace(
         "harmony symbol_meaning CountView -> Compute {\n    condition \"declared intent\";\n}",
         "harmony symbol_meaning CountView -> Compute {\n}",
     );
@@ -223,7 +230,7 @@ fn T3_symbol_meaning_assignment_error() {
 
 #[test]
 fn T4_material_meaning_conflict() {
-    let source = VALID_PROGRAM.replace("    scope Counter;", "    scope CountView;");
+    let source = valid_program().replace("    scope Counter;", "    scope CountView;");
     let error = compile(&source, &config()).expect_err("scope conflict rejected");
     let diagnostics = codes(&error);
     assert!(
@@ -234,7 +241,7 @@ fn T4_material_meaning_conflict() {
 
 #[test]
 fn T5_capability_missing() {
-    let source = VALID_PROGRAM
+    let source = valid_program()
         .replace("effect PURE;", "effect FS_READ;")
         .replace(
             "    let a: u64 = 1024;",
@@ -249,7 +256,7 @@ fn T5_capability_missing() {
 
 #[test]
 fn T6_undetermined_semantics_are_never_promoted() {
-    let source = VALID_PROGRAM
+    let source = valid_program()
         .replace("effect PURE;\n\nmaterial", "effect FS_READ;\ncapability \"cap-read\" FILE_READ \"example.txt\" quota 1;\n\nmaterial")
         .replace("    effect PURE;\n}\n\nsymbol", "    effect FS_READ;\n}\n\nsymbol")
         .replace("    evidence PURE;", "    evidence FS_READ;");
@@ -274,7 +281,7 @@ fn T6_undetermined_semantics_are_never_promoted() {
 
 #[test]
 fn T7_lbm_01_compatibility() {
-    let artifact = compile_ok(VALID_PROGRAM);
+    let artifact = compile_ok(valid_program());
     assert_eq!(
         artifact.binary_hash,
         lbm_hash::module_hash(&artifact.binary)
@@ -295,8 +302,8 @@ fn T7_lbm_01_compatibility() {
 
 #[test]
 fn T8_deterministic_build() {
-    let first = compile_ok(VALID_PROGRAM);
-    let second = compile_ok(VALID_PROGRAM);
+    let first = compile_ok(valid_program());
+    let second = compile_ok(valid_program());
     assert_eq!(first.binary, second.binary);
     assert_eq!(first.binary_hash, second.binary_hash);
     assert_eq!(first.ksir_hash, second.ksir_hash);
@@ -305,14 +312,14 @@ fn T8_deterministic_build() {
 
 #[test]
 fn ksir_canonical_hash_is_deterministic() {
-    let (first, _) = ksir_of(VALID_PROGRAM);
-    let (second, _) = ksir_of(VALID_PROGRAM);
+    let (first, _) = ksir_of(valid_program());
+    let (second, _) = ksir_of(valid_program());
     assert_eq!(ksir_hash(&first), ksir_hash(&second));
 }
 
 #[test]
 fn verified_authority_is_rejected_by_compiler() {
-    let source = VALID_PROGRAM.replace("authority Declared;", "authority Verified;");
+    let source = valid_program().replace("authority Declared;", "authority Verified;");
     let error = compile(&source, &config()).expect_err("Verified authority must be rejected");
     assert!(codes(&error).contains("K601"), "diagnostics: {error}");
     let (ksir, _) = ksir_of(&source);
@@ -325,7 +332,7 @@ fn verified_authority_is_rejected_by_compiler() {
 
 #[test]
 fn lowering_rejects_unsupported_types() {
-    let (mut ksir, harmony) = ksir_of(VALID_PROGRAM);
+    let (mut ksir, harmony) = ksir_of(valid_program());
     assert!(harmony.passed);
     ksir.functions[0].returns = vec![knot_types::Type::Vector(Box::new(knot_types::Type::u64()))];
     let error = lower_ksir(&ksir, &harmony, &LoweringContext::default())
@@ -349,7 +356,7 @@ fn architecture_spec_is_recorded() {
 
 #[test]
 fn ksir_canonical_round_trip_from_compiled_source() {
-    let (ksir, _) = ksir_of(VALID_PROGRAM);
+    let (ksir, _) = ksir_of(valid_program());
     let bytes = canonical_bytes(&ksir);
     let decoded = from_canonical_bytes(&bytes).expect("canonical KSIR must decode");
     assert_eq!(decoded, ksir);
