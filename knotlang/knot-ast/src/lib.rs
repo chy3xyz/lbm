@@ -17,6 +17,10 @@ pub struct Module {
     pub items: Vec<Item>,
     /// Span of the entire module.
     pub span: Span,
+    /// Module import declarations (ARCH-003 §4.3).
+    pub imports: Vec<ImportDecl>,
+    /// Top-level type declarations (ARCH-003 §4.3).
+    pub type_decls: Vec<TypeDecl>,
 }
 
 /// Module-level declarations (`module`, `effect`, `capability`, `budget`).
@@ -24,6 +28,8 @@ pub struct Module {
 pub struct ModuleHeader {
     /// Logical module name.
     pub name: String,
+    /// Span of the module name string literal.
+    pub name_span: Span,
     /// Declared effect names.
     pub effects: Vec<Word>,
     /// Declared capability grants.
@@ -48,10 +54,14 @@ pub struct Word {
 pub struct CapabilityDecl {
     /// Capability identifier.
     pub id: Word,
+    /// Span of the capability id string literal.
+    pub id_span: Span,
     /// Operation name, e.g. `FILE_READ`.
     pub operation: Word,
     /// Resource identifier.
     pub resource: Word,
+    /// Span of the resource string literal, when present.
+    pub resource_span: Option<Span>,
     /// Declared usage quota (0 = unlimited).
     pub quota: u64,
     /// Span of the whole declaration.
@@ -92,6 +102,21 @@ pub enum Item {
     Function(FunctionDecl),
 }
 
+/// Provenance of an external material resource (ARCH-003 §6.4).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProvenanceDecl {
+    /// External source identifier.
+    pub source: String,
+    /// Span of the source string literal.
+    pub source_span: Span,
+    /// Human-readable provenance description.
+    pub description: String,
+    /// Span of the description string literal.
+    pub description_span: Span,
+    /// Span of the whole declaration.
+    pub span: Span,
+}
+
 /// Material domain declaration.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MaterialDecl {
@@ -105,6 +130,10 @@ pub struct MaterialDecl {
     pub effects: Vec<Word>,
     /// Span of the declaration.
     pub span: Span,
+    /// Optional external resource provenance.
+    pub provenance: Option<ProvenanceDecl>,
+    /// Optional structured type expression written in the declaration.
+    pub type_expr: Option<TypeExpression>,
 }
 
 /// Typed property of a material or symbol node.
@@ -118,6 +147,8 @@ pub struct PropertyDecl {
     pub mutable: bool,
     /// Span of the declaration.
     pub span: Span,
+    /// Structured form of the property type expression, when available.
+    pub type_expr: Option<TypeExpression>,
 }
 
 /// Symbol domain declaration.
@@ -133,6 +164,8 @@ pub struct SymbolDecl {
     pub properties: Vec<PropertyDecl>,
     /// Span of the declaration.
     pub span: Span,
+    /// Optional structured type expression written in the declaration.
+    pub type_expr: Option<TypeExpression>,
 }
 
 /// Meaning domain declaration.
@@ -142,8 +175,12 @@ pub struct MeaningDecl {
     pub name: Word,
     /// Declared intent text.
     pub intent: String,
+    /// Span of the intent string literal.
+    pub intent_span: Span,
     /// Scope node name.
     pub scope: Word,
+    /// Span of the scope identifier, when present.
+    pub scope_span: Option<Span>,
     /// Declared priority.
     pub priority: u32,
     /// Authority name (`Declared`, `Derived`, `Authorized`, `Verified`).
@@ -152,8 +189,22 @@ pub struct MeaningDecl {
     pub evidence: Vec<Word>,
     /// Explicit conditions for this meaning.
     pub conditions: Vec<Word>,
+    /// Span covering the condition string literals, when present.
+    pub conditions_span: Option<Span>,
     /// Span of the declaration.
     pub span: Span,
+    /// Structured authority kind (`Declared`, `Derived`, `Authorized`).
+    ///
+    /// `Verified` is deliberately not represented here (ARCH-003 §6.6).
+    pub authority_kind: Option<String>,
+    /// Explicit authorizing identity from `authorized_by "<id>";`.
+    pub authorized_by: Option<String>,
+    /// Span of the `authorized_by` string literal, when present.
+    pub authorized_by_span: Option<Span>,
+    /// Whether an explicit runtime check is required by the declaration.
+    pub require_runtime_check: bool,
+    /// Span of the `require_runtime_check` declaration, when present.
+    pub require_runtime_check_span: Option<Span>,
 }
 
 /// Harmony relation kind between semantic nodes.
@@ -192,8 +243,12 @@ pub struct HarmonyDecl {
     pub target: Word,
     /// Optional mapping rule text.
     pub mapping: Option<String>,
+    /// Span of the mapping string literal, when present.
+    pub mapping_span: Option<Span>,
     /// Optional assignment/consistency condition text.
     pub condition: Option<String>,
+    /// Span of the condition string literal, when present.
+    pub condition_span: Option<Span>,
     /// Span of the declaration.
     pub span: Span,
 }
@@ -207,6 +262,99 @@ pub struct TypeExpr {
     pub span: Span,
 }
 
+/// Structured type expression (ARCH-003 §5.2–§5.3).
+///
+/// `Base` covers all 14 primitive names (`unit`, `bool`, `i8`, `i16`, `i32`,
+/// `i64`, `u8`, `u16`, `u32`, `u64`, `f32`, `f64`, `string`, `bytes`), `hash256`
+/// and user-defined type names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StructuredType {
+    /// Named base type, e.g. `u64`, `hash256` or a user-defined type.
+    Base(String),
+    /// Tuple type, e.g. `(u64, bool)`.
+    Tuple(Vec<StructuredType>),
+    /// Fixed-size array type, e.g. `[u64; 4]`.
+    Array(Box<StructuredType>, usize),
+    /// Optional value type, e.g. `Option<u64>`.
+    Option(Box<StructuredType>),
+    /// Fallible result type, e.g. `Result<u64, bytes>`.
+    Result(Box<StructuredType>, Box<StructuredType>),
+    /// Reference type, e.g. `&u64`.
+    Reference(Box<StructuredType>),
+}
+
+impl StructuredType {
+    /// Canonical spelling of this type expression.
+    pub fn display(&self) -> String {
+        match self {
+            Self::Base(name) => name.clone(),
+            Self::Tuple(items) => {
+                let parts: Vec<String> = items.iter().map(Self::display).collect();
+                format!("({})", parts.join(", "))
+            }
+            Self::Array(inner, len) => format!("[{}; {len}]", inner.display()),
+            Self::Option(inner) => format!("Option<{}>", inner.display()),
+            Self::Result(ok, err) => format!("Result<{}, {}>", ok.display(), err.display()),
+            Self::Reference(inner) => format!("&{}", inner.display()),
+        }
+    }
+}
+
+/// A structured type expression together with its exact source span.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TypeExpression {
+    /// Structured type shape.
+    pub kind: StructuredType,
+    /// Span of the entire type expression.
+    pub span: Span,
+}
+
+/// Named field of a struct-like type declaration.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TypeFieldDecl {
+    /// Field name.
+    pub name: Word,
+    /// Field type expression.
+    pub ty: TypeExpression,
+    /// Span of the field declaration.
+    pub span: Span,
+}
+
+/// Variant of an enum-like type declaration.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TypeVariantDecl {
+    /// Variant name.
+    pub name: Word,
+    /// Optional payload type expression.
+    pub payload: Option<TypeExpression>,
+    /// Span of the variant declaration.
+    pub span: Span,
+}
+
+/// Type declaration (ARCH-003 §4.3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TypeDecl {
+    /// Declared type name.
+    pub name: Word,
+    /// Fields of a struct-like `type Name { field: Type; ... }` declaration.
+    pub fields: Vec<TypeFieldDecl>,
+    /// Variants of an enum-like `type Name = A | B;` declaration.
+    pub variants: Vec<TypeVariantDecl>,
+    /// Span of the whole declaration.
+    pub span: Span,
+}
+
+/// Module import declaration (ARCH-003 §4.3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImportDecl {
+    /// Imported module path.
+    pub path: String,
+    /// Span of the module path string literal.
+    pub path_span: Span,
+    /// Span of the whole declaration.
+    pub span: Span,
+}
+
 /// Function parameter.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ParamDecl {
@@ -216,6 +364,8 @@ pub struct ParamDecl {
     pub ty: TypeExpr,
     /// Span of the declaration.
     pub span: Span,
+    /// Structured form of the parameter type expression, when available.
+    pub type_expr: Option<TypeExpression>,
 }
 
 /// Function declaration.
@@ -231,6 +381,12 @@ pub struct FunctionDecl {
     pub body: Vec<Stmt>,
     /// Span of the declaration.
     pub span: Span,
+    /// Span of the explicit return type, or of the `fn` keyword when omitted.
+    pub return_type_span: Span,
+    /// True when an explicit return type was written.
+    pub return_type_explicit: bool,
+    /// Structured form of the explicit return type expression.
+    pub type_expr: Option<TypeExpression>,
 }
 
 /// Statement in a function body.

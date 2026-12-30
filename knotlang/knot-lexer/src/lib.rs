@@ -81,6 +81,16 @@ pub enum Keyword {
     True,
     /// `false`
     False,
+    /// `type`
+    Type,
+    /// `import`
+    Import,
+    /// `provenance`
+    Provenance,
+    /// `authorized_by`
+    AuthorizedBy,
+    /// `require_runtime_check`
+    RequireRuntimeCheck,
 }
 
 impl Keyword {
@@ -122,6 +132,11 @@ impl Keyword {
             "hash" => Self::Hash,
             "true" => Self::True,
             "false" => Self::False,
+            "type" => Self::Type,
+            "import" => Self::Import,
+            "provenance" => Self::Provenance,
+            "authorized_by" => Self::AuthorizedBy,
+            "require_runtime_check" => Self::RequireRuntimeCheck,
             _ => return None,
         })
     }
@@ -138,6 +153,12 @@ pub enum Punct {
     LParen,
     /// `)`
     RParen,
+    /// `[`
+    LBracket,
+    /// `]`
+    RBracket,
+    /// `|`
+    Pipe,
     /// `:`
     Colon,
     /// `;`
@@ -152,6 +173,10 @@ pub enum Punct {
     EqEq,
     /// `<`
     Lt,
+    /// `>`
+    Gt,
+    /// `&`
+    Amp,
     /// `+`
     Plus,
     /// `-`
@@ -173,6 +198,8 @@ pub enum TokenKind {
     Keyword(Keyword),
     /// Unsigned 64-bit integer literal.
     Int(u64),
+    /// Floating-point literal (exact spelling, e.g. `1.5` or `2e-3`).
+    Float(String),
     /// UTF-8 string literal.
     Str(String),
     /// Byte-string literal (`b"..."`).
@@ -310,19 +337,46 @@ impl Lexer<'_> {
     }
 
     fn scan_number(&mut self, start: usize) {
-        while let Some(b) = self.peek() {
-            if b.is_ascii_digit() {
+        while matches!(self.peek(), Some(b) if b.is_ascii_digit()) {
+            self.pos += 1;
+        }
+        let mut is_float = false;
+        if self.peek() == Some(b'.') && matches!(self.peek_at(1), Some(b) if b.is_ascii_digit()) {
+            is_float = true;
+            self.pos += 1;
+            while matches!(self.peek(), Some(b) if b.is_ascii_digit()) {
                 self.pos += 1;
-            } else {
-                break;
+            }
+        }
+        if matches!(self.peek(), Some(b'e' | b'E')) {
+            let mut offset = 1;
+            if matches!(self.peek_at(offset), Some(b'+' | b'-')) {
+                offset += 1;
+            }
+            if matches!(self.peek_at(offset), Some(b) if b.is_ascii_digit()) {
+                is_float = true;
+                self.pos += offset;
+                while matches!(self.peek(), Some(b) if b.is_ascii_digit()) {
+                    self.pos += 1;
+                }
             }
         }
         let text = &self.source.text[start..self.pos];
-        match text.parse::<u64>() {
-            Ok(value) => self.push(TokenKind::Int(value), start),
-            Err(_) => {
-                self.error(start, format!("integer literal `{text}` out of u64 range"));
-                self.push(TokenKind::Int(0), start);
+        if is_float {
+            match text.parse::<f64>() {
+                Ok(_) => self.push(TokenKind::Float(text.to_string()), start),
+                Err(_) => {
+                    self.error(start, format!("invalid float literal `{text}`"));
+                    self.push(TokenKind::Float("0.0".into()), start);
+                }
+            }
+        } else {
+            match text.parse::<u64>() {
+                Ok(value) => self.push(TokenKind::Int(value), start),
+                Err(_) => {
+                    self.error(start, format!("integer literal `{text}` out of u64 range"));
+                    self.push(TokenKind::Int(0), start);
+                }
             }
         }
     }
@@ -395,6 +449,9 @@ impl Lexer<'_> {
             (Some(b'}'), _) => Some(Punct::RBrace),
             (Some(b'('), _) => Some(Punct::LParen),
             (Some(b')'), _) => Some(Punct::RParen),
+            (Some(b'['), _) => Some(Punct::LBracket),
+            (Some(b']'), _) => Some(Punct::RBracket),
+            (Some(b'|'), _) => Some(Punct::Pipe),
             (Some(b':'), Some(b':')) => {
                 self.pos += 1;
                 Some(Punct::ColonColon)
@@ -412,6 +469,8 @@ impl Lexer<'_> {
             }
             (Some(b'='), _) => Some(Punct::Eq),
             (Some(b'<'), _) => Some(Punct::Lt),
+            (Some(b'>'), _) => Some(Punct::Gt),
+            (Some(b'&'), _) => Some(Punct::Amp),
             (Some(b'+'), _) => Some(Punct::Plus),
             (Some(b'-'), _) => Some(Punct::Minus),
             (Some(b'*'), _) => Some(Punct::Star),

@@ -1,6 +1,6 @@
 //! Parser test corpus: syntax validity, source spans and recoverable errors (§15 Phase 1).
 
-use knot_ast::{Expr, Item, Module, Stmt, TypeExpr, Word};
+use knot_ast::{Expr, Item, Module, Stmt, StructuredType, TypeExpr, TypeExpression, Word};
 use knot_diagnostics::{DiagnosticCode, Severity};
 use knot_parser::parse;
 use knot_source::{SourceFile, SourceId, Span};
@@ -17,16 +17,44 @@ fn type_span(spans: &mut Vec<Span>, ty: &TypeExpr) {
     spans.push(ty.span);
 }
 
+fn type_expression_span(spans: &mut Vec<Span>, ty: &TypeExpression) {
+    spans.push(ty.span);
+}
+
 fn assert_all_spans_valid(file: &SourceFile, module: &Module) {
-    let mut spans = vec![module.span, module.header.span];
+    let mut spans = vec![module.span, module.header.span, module.header.name_span];
+    for import in &module.imports {
+        spans.push(import.span);
+        spans.push(import.path_span);
+    }
+    for decl in &module.type_decls {
+        spans.push(decl.span);
+        word_span(&mut spans, &decl.name);
+        for field in &decl.fields {
+            spans.push(field.span);
+            word_span(&mut spans, &field.name);
+            type_expression_span(&mut spans, &field.ty);
+        }
+        for variant in &decl.variants {
+            spans.push(variant.span);
+            word_span(&mut spans, &variant.name);
+            if let Some(payload) = &variant.payload {
+                type_expression_span(&mut spans, payload);
+            }
+        }
+    }
     for effect in &module.header.effects {
         word_span(&mut spans, effect);
     }
     for capability in &module.header.capabilities {
         spans.push(capability.span);
+        spans.push(capability.id_span);
         word_span(&mut spans, &capability.id);
         word_span(&mut spans, &capability.operation);
         word_span(&mut spans, &capability.resource);
+        if let Some(resource_span) = capability.resource_span {
+            spans.push(resource_span);
+        }
     }
     if let Some(budget) = &module.header.budget {
         spans.push(budget.span);
@@ -46,6 +74,17 @@ fn assert_all_spans_valid(file: &SourceFile, module: &Module) {
                     spans.push(property.span);
                     word_span(&mut spans, &property.name);
                     type_span(&mut spans, &property.ty);
+                    if let Some(expr) = &property.type_expr {
+                        type_expression_span(&mut spans, expr);
+                    }
+                }
+                if let Some(provenance) = &decl.provenance {
+                    spans.push(provenance.span);
+                    spans.push(provenance.source_span);
+                    spans.push(provenance.description_span);
+                }
+                if let Some(expr) = &decl.type_expr {
+                    type_expression_span(&mut spans, expr);
                 }
             }
             Item::Symbol(decl) => {
@@ -59,11 +98,21 @@ fn assert_all_spans_valid(file: &SourceFile, module: &Module) {
                     spans.push(property.span);
                     word_span(&mut spans, &property.name);
                     type_span(&mut spans, &property.ty);
+                    if let Some(expr) = &property.type_expr {
+                        type_expression_span(&mut spans, expr);
+                    }
+                }
+                if let Some(expr) = &decl.type_expr {
+                    type_expression_span(&mut spans, expr);
                 }
             }
             Item::Meaning(decl) => {
                 spans.push(decl.span);
+                spans.push(decl.intent_span);
                 word_span(&mut spans, &decl.name);
+                if let Some(scope_span) = decl.scope_span {
+                    spans.push(scope_span);
+                }
                 word_span(&mut spans, &decl.scope);
                 word_span(&mut spans, &decl.authority);
                 for effect in &decl.evidence {
@@ -72,20 +121,42 @@ fn assert_all_spans_valid(file: &SourceFile, module: &Module) {
                 for condition in &decl.conditions {
                     word_span(&mut spans, condition);
                 }
+                if let Some(conditions_span) = decl.conditions_span {
+                    spans.push(conditions_span);
+                }
+                if let Some(authorized_by_span) = decl.authorized_by_span {
+                    spans.push(authorized_by_span);
+                }
+                if let Some(require_runtime_check_span) = decl.require_runtime_check_span {
+                    spans.push(require_runtime_check_span);
+                }
             }
             Item::Harmony(decl) => {
                 spans.push(decl.span);
                 word_span(&mut spans, &decl.source);
                 word_span(&mut spans, &decl.target);
+                if let Some(mapping_span) = decl.mapping_span {
+                    spans.push(mapping_span);
+                }
+                if let Some(condition_span) = decl.condition_span {
+                    spans.push(condition_span);
+                }
             }
             Item::Function(decl) => {
                 spans.push(decl.span);
+                spans.push(decl.return_type_span);
                 word_span(&mut spans, &decl.name);
                 type_span(&mut spans, &decl.returns);
+                if let Some(expr) = &decl.type_expr {
+                    type_expression_span(&mut spans, expr);
+                }
                 for param in &decl.params {
                     spans.push(param.span);
                     word_span(&mut spans, &param.name);
                     type_span(&mut spans, &param.ty);
+                    if let Some(expr) = &param.type_expr {
+                        type_expression_span(&mut spans, expr);
+                    }
                 }
                 for stmt in &decl.body {
                     push_stmt_spans(&mut spans, stmt);
@@ -167,8 +238,10 @@ fn push_expr_spans(spans: &mut Vec<Span>, expr: &Expr) {
     }
 }
 
+const HELLO_KNOT: &str = include_str!("../../../tests/fixtures/knot/hello.knot");
+
 const CORPUS_CASES: &[&str] = &[
-    include_str!("../../../tests/fixtures/knot/hello.knot"),
+    HELLO_KNOT,
     r#"module "knot.corpus.extended";
 effect PURE;
 capability "reader" FILE_READ "example.txt" quota 2;
@@ -231,6 +304,417 @@ fn valid_corpus_parses_without_diagnostics_and_exact_spans() {
         assert_all_spans_valid(&file, module);
         assert_eq!(parse(&file), result, "parsing must be deterministic");
     }
+}
+
+#[test]
+fn p0_source_spans_slice_exact_literals_and_identifiers() {
+    let file = source(HELLO_KNOT);
+    let result = parse(&file);
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    let module = result.module.as_ref().expect("module declaration required");
+
+    assert_eq!(
+        file.slice(module.header.name_span),
+        Some("\"knot.example.hello\"")
+    );
+
+    let meaning = module
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Meaning(decl) if decl.name.text == "Compute" => Some(decl),
+            _ => None,
+        })
+        .expect("Compute meaning");
+    assert_eq!(
+        file.slice(meaning.intent_span),
+        Some("\"compute deterministic result\"")
+    );
+    assert_eq!(file.slice(meaning.scope_span.unwrap()), Some("Counter"));
+    assert_eq!(
+        file.slice(meaning.conditions_span.unwrap()),
+        Some("\"pure state\"")
+    );
+
+    let harmonies: Vec<_> = module
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Harmony(decl) => Some(decl),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        file.slice(harmonies[0].mapping_span.unwrap()),
+        Some("\"scalar projection\"")
+    );
+    assert_eq!(harmonies[0].condition_span, None);
+    assert_eq!(
+        file.slice(harmonies[1].condition_span.unwrap()),
+        Some("\"declared intent\"")
+    );
+    assert_eq!(
+        file.slice(harmonies[2].condition_span.unwrap()),
+        Some("\"pure state\"")
+    );
+
+    let main_fn = module
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Function(decl) if decl.name.text == "main" => Some(decl),
+            _ => None,
+        })
+        .expect("main function");
+    assert!(main_fn.return_type_explicit);
+    assert_eq!(file.slice(main_fn.return_type_span), Some("u64"));
+
+    let extended = source(CORPUS_CASES[1]);
+    let extended_result = parse(&extended);
+    assert!(
+        extended_result.diagnostics.is_empty(),
+        "{:?}",
+        extended_result.diagnostics
+    );
+    let extended_module = extended_result
+        .module
+        .as_ref()
+        .expect("module declaration required");
+    assert_eq!(
+        extended.slice(extended_module.header.name_span),
+        Some("\"knot.corpus.extended\"")
+    );
+    let cap = &extended_module.header.capabilities[0];
+    assert_eq!(extended.slice(cap.id_span), Some("\"reader\""));
+    assert_eq!(extended.slice(cap.id.span), Some("\"reader\""));
+    assert_eq!(
+        extended.slice(cap.resource_span.unwrap()),
+        Some("\"example.txt\"")
+    );
+    assert_eq!(extended.slice(cap.resource.span), Some("\"example.txt\""));
+
+    let implicit_source =
+        source("module \"knot.corpus.implicit\";\nfn implicit(x: u64) { return; }\n");
+    let implicit_result = parse(&implicit_source);
+    assert!(
+        implicit_result.diagnostics.is_empty(),
+        "{:?}",
+        implicit_result.diagnostics
+    );
+    let implicit = &implicit_result.module.as_ref().expect("module").items[0];
+    let Item::Function(implicit) = implicit else {
+        panic!("expected function");
+    };
+    assert!(!implicit.return_type_explicit);
+    assert_eq!(implicit.returns.name, "unit");
+    assert_eq!(implicit_source.slice(implicit.return_type_span), Some("fn"));
+    assert_eq!(implicit_source.slice(implicit.returns.span), Some("fn"));
+    assert_eq!(implicit.type_expr, None);
+}
+
+#[test]
+fn structured_type_expressions_parse_with_exact_spans() {
+    let text = r#"module "knot.corpus.types";
+import "knot.base";
+type Pair {
+    first: u64;
+    second: (u64, bool);
+}
+type Choice = A | B(u64);
+material Store {
+    property p_unit: unit;
+    property p_bool: bool;
+    property p_i8: i8;
+    property p_i16: i16;
+    property p_i32: i32;
+    property p_i64: i64;
+    property p_u8: u8;
+    property p_u16: u16;
+    property p_u32: u32;
+    property p_u64: u64;
+    property p_f32: f32;
+    property p_f64: f64;
+    property p_string: string;
+    property p_bytes: bytes;
+    property p_hash256: hash256;
+    property p_tuple: (u64, bool);
+    property p_array: [u64; 4];
+    property p_option: Option<u64>;
+    property p_result: Result<u64, bytes>;
+    property p_ref: &u64;
+    state Ready;
+}
+fn transform(x: Option<u64>) -> Result<[u64; 2], bytes> {
+    return x;
+}
+"#;
+    let file = source(text);
+    let result = parse(&file);
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    let module = result.module.as_ref().expect("module declaration required");
+    assert_all_spans_valid(&file, module);
+
+    let store = module
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Material(decl) if decl.name.text == "Store" => Some(decl),
+            _ => None,
+        })
+        .expect("Store material");
+    let names = [
+        "unit", "bool", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f32", "f64",
+        "string", "bytes", "hash256",
+    ];
+    for (property, name) in store.properties.iter().zip(names) {
+        assert_eq!(property.ty.name, name);
+        assert_eq!(
+            property.type_expr.as_ref().unwrap().kind,
+            StructuredType::Base(name.to_string())
+        );
+        assert_eq!(
+            file.slice(property.type_expr.as_ref().unwrap().span),
+            Some(name)
+        );
+    }
+    let composites = &store.properties[names.len()..];
+    let expected = [
+        ("(u64, bool)", "(u64, bool)"),
+        ("[u64; 4]", "[u64; 4]"),
+        ("Option<u64>", "Option<u64>"),
+        ("Result<u64, bytes>", "Result<u64, bytes>"),
+        ("&u64", "&u64"),
+    ];
+    for (property, (spelling, legacy_name)) in composites.iter().zip(expected) {
+        let expr = property
+            .type_expr
+            .as_ref()
+            .expect("structured type expression");
+        assert_eq!(file.slice(expr.span), Some(spelling));
+        assert_eq!(property.ty.name, legacy_name);
+    }
+    assert!(matches!(
+        composites[0].type_expr.as_ref().unwrap().kind,
+        StructuredType::Tuple(_)
+    ));
+    assert!(matches!(
+        composites[1].type_expr.as_ref().unwrap().kind,
+        StructuredType::Array(_, 4)
+    ));
+    assert!(matches!(
+        composites[2].type_expr.as_ref().unwrap().kind,
+        StructuredType::Option(_)
+    ));
+    assert!(matches!(
+        composites[3].type_expr.as_ref().unwrap().kind,
+        StructuredType::Result(_, _)
+    ));
+    assert!(matches!(
+        composites[4].type_expr.as_ref().unwrap().kind,
+        StructuredType::Reference(_)
+    ));
+
+    let function = module
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Function(decl) => Some(decl),
+            _ => None,
+        })
+        .expect("transform function");
+    assert_eq!(
+        file.slice(function.type_expr.as_ref().unwrap().span),
+        Some("Result<[u64; 2], bytes>")
+    );
+    assert_eq!(
+        file.slice(function.params[0].type_expr.as_ref().unwrap().span),
+        Some("Option<u64>")
+    );
+    assert_eq!(
+        file.slice(function.return_type_span),
+        Some("Result<[u64; 2], bytes>")
+    );
+}
+
+#[test]
+fn import_and_type_declarations_parse_with_exact_spans() {
+    let text = r#"module "knot.corpus.decls";
+import "knot.core.types";
+type Point {
+    x: u64;
+    y: [u8; 2];
+}
+type Status = Ok | Err(u64);
+"#;
+    let file = source(text);
+    let result = parse(&file);
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    let module = result.module.as_ref().expect("module declaration required");
+    assert_all_spans_valid(&file, module);
+
+    assert_eq!(module.imports.len(), 1);
+    assert_eq!(module.imports[0].path, "knot.core.types");
+    assert_eq!(
+        file.slice(module.imports[0].path_span),
+        Some("\"knot.core.types\"")
+    );
+    assert_eq!(
+        file.slice(module.imports[0].span),
+        Some("import \"knot.core.types\";")
+    );
+
+    assert_eq!(module.type_decls.len(), 2);
+    assert_eq!(file.slice(module.type_decls[0].name.span), Some("Point"));
+    assert_eq!(module.type_decls[0].fields.len(), 2);
+    assert_eq!(
+        file.slice(module.type_decls[0].fields[0].name.span),
+        Some("x")
+    );
+    assert_eq!(
+        file.slice(module.type_decls[0].fields[1].ty.span),
+        Some("[u8; 2]")
+    );
+    assert_eq!(module.type_decls[1].variants.len(), 2);
+    assert_eq!(
+        file.slice(module.type_decls[1].variants[0].name.span),
+        Some("Ok")
+    );
+    assert_eq!(
+        file.slice(module.type_decls[1].variants[1].name.span),
+        Some("Err")
+    );
+    assert_eq!(
+        file.slice(
+            module.type_decls[1].variants[1]
+                .payload
+                .as_ref()
+                .unwrap()
+                .span
+        ),
+        Some("u64")
+    );
+}
+
+#[test]
+fn provenance_and_meaning_authority_parse_with_exact_spans() {
+    let text = r#"module "knot.corpus.authority";
+effect PURE;
+material File {
+    type FileType;
+    property size: u64;
+    state Ready;
+    effect PURE;
+    provenance "fs:///tmp/data" "external input file";
+}
+symbol View {
+    representation Scalar;
+    source File;
+}
+meaning Goal {
+    intent "bounded computation";
+    scope File;
+    priority 1;
+    authority Authorized;
+    evidence PURE;
+    condition "explicit grant";
+    authorized_by "operator-1";
+    require_runtime_check;
+}
+"#;
+    let file = source(text);
+    let result = parse(&file);
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    let module = result.module.as_ref().expect("module declaration required");
+    assert_all_spans_valid(&file, module);
+
+    let material = module
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Material(decl) if decl.name.text == "File" => Some(decl),
+            _ => None,
+        })
+        .expect("File material");
+    assert_eq!(
+        file.slice(material.type_expr.as_ref().unwrap().span),
+        Some("FileType")
+    );
+    let provenance = material
+        .provenance
+        .as_ref()
+        .expect("provenance declaration");
+    assert_eq!(provenance.source, "fs:///tmp/data");
+    assert_eq!(
+        file.slice(provenance.source_span),
+        Some("\"fs:///tmp/data\"")
+    );
+    assert_eq!(
+        file.slice(provenance.description_span),
+        Some("\"external input file\"")
+    );
+    assert_eq!(
+        file.slice(provenance.span),
+        Some("provenance \"fs:///tmp/data\" \"external input file\";")
+    );
+
+    let meaning = module
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Meaning(decl) => Some(decl),
+            _ => None,
+        })
+        .expect("Goal meaning");
+    assert_eq!(meaning.authority.text, "Authorized");
+    assert_eq!(meaning.authority_kind.as_deref(), Some("Authorized"));
+    assert_eq!(meaning.authorized_by.as_deref(), Some("operator-1"));
+    assert_eq!(
+        file.slice(meaning.authorized_by_span.unwrap()),
+        Some("\"operator-1\"")
+    );
+    assert!(meaning.require_runtime_check);
+    assert_eq!(
+        file.slice(meaning.require_runtime_check_span.unwrap()),
+        Some("require_runtime_check;")
+    );
+
+    let verified = source(
+        r#"module "knot.corpus.verified";
+effect PURE;
+material M { property v: u64; state S; effect PURE; }
+meaning G {
+    intent "i";
+    scope M;
+    priority 1;
+    authority Verified;
+    evidence PURE;
+    condition "c";
+}
+"#,
+    );
+    let verified_result = parse(&verified);
+    assert!(
+        verified_result.diagnostics.is_empty(),
+        "{:?}",
+        verified_result.diagnostics
+    );
+    let verified_meaning = verified_result
+        .module
+        .as_ref()
+        .expect("module")
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Meaning(decl) => Some(decl),
+            _ => None,
+        })
+        .expect("meaning");
+    assert_eq!(verified_meaning.authority.text, "Verified");
+    assert_eq!(
+        verified_meaning.authority_kind, None,
+        "Verified must not be represented as a supported authority_kind"
+    );
+    assert!(!verified_meaning.require_runtime_check);
 }
 
 #[test]

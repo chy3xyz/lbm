@@ -138,18 +138,52 @@ impl Parser<'_> {
         }
     }
 
+    fn expect_punct_span(&mut self, punct: Punct, label: &str) -> Option<Span> {
+        if self.at_punct(punct) {
+            Some(self.bump().span)
+        } else {
+            self.error(format!("expected `{label}`"), self.span());
+            None
+        }
+    }
+
+    /// Soft keywords may still be used as identifiers in existing declarations.
+    fn at_soft_ident(&self) -> bool {
+        matches!(
+            self.kind(),
+            TokenKind::Ident(_)
+                | TokenKind::Keyword(
+                    Keyword::Type
+                        | Keyword::Provenance
+                        | Keyword::AuthorizedBy
+                        | Keyword::RequireRuntimeCheck
+                )
+        )
+    }
+
     fn expect_ident(&mut self, label: &str) -> Option<Word> {
+        if self.at_soft_ident() {
+            let text = self.soft_word_text();
+            let span = self.span();
+            self.bump();
+            Some(Word { text, span })
+        } else {
+            self.error(format!("expected {label}"), self.span());
+            None
+        }
+    }
+
+    fn soft_word_text(&self) -> String {
         match self.kind() {
-            TokenKind::Ident(text) => {
-                let text = text.clone();
-                let span = self.span();
-                self.bump();
-                Some(Word { text, span })
-            }
-            _ => {
-                self.error(format!("expected {label}"), self.span());
-                None
-            }
+            TokenKind::Ident(text) => text.clone(),
+            TokenKind::Keyword(keyword) => match keyword {
+                Keyword::Type => "type".to_string(),
+                Keyword::Provenance => "provenance".to_string(),
+                Keyword::AuthorizedBy => "authorized_by".to_string(),
+                Keyword::RequireRuntimeCheck => "require_runtime_check".to_string(),
+                _ => unreachable!("soft keyword expected"),
+            },
+            _ => unreachable!("soft keyword expected"),
         }
     }
 
@@ -195,6 +229,8 @@ impl Parser<'_> {
                     | Keyword::Capability
                     | Keyword::Budget
                     | Keyword::Module
+                    | Keyword::Type
+                    | Keyword::Import
             )
         ) || matches!(self.kind(), TokenKind::Eof)
     }
@@ -238,16 +274,24 @@ impl Parser<'_> {
             self.skip_to_item();
             return None;
         }
-        let (name, _) = self.expect_str("module name string")?;
+        let (name, name_span) = self.expect_str("module name string")?;
         self.expect_punct(Punct::Semi, ";");
         let header_span = Span::new(self.source.id, start.start, self.span().end);
 
         let mut effects = Vec::new();
         let mut capabilities = Vec::new();
         let mut budget = None;
+        let mut imports = Vec::new();
+        let mut type_decls = Vec::new();
         while matches!(
             self.kind(),
-            TokenKind::Keyword(Keyword::Effect | Keyword::Capability | Keyword::Budget)
+            TokenKind::Keyword(
+                Keyword::Effect
+                    | Keyword::Capability
+                    | Keyword::Budget
+                    | Keyword::Import
+                    | Keyword::Type
+            )
         ) {
             let before = self.pos;
             match self.kind() {
@@ -269,6 +313,20 @@ impl Parser<'_> {
                         budget = Some(decl);
                     }
                     self.skip_to_stmt_boundary();
+                }
+                TokenKind::Keyword(Keyword::Import) => {
+                    if let Some(decl) = self.parse_import() {
+                        imports.push(decl);
+                    } else {
+                        self.skip_to_stmt_boundary();
+                    }
+                }
+                TokenKind::Keyword(Keyword::Type) => {
+                    if let Some(decl) = self.parse_type_decl() {
+                        type_decls.push(decl);
+                    } else {
+                        self.skip_to_stmt_boundary();
+                    }
                 }
                 _ => unreachable!(),
             }
@@ -306,6 +364,16 @@ impl Parser<'_> {
                         items.push(Item::Function(item));
                     }
                 }
+                TokenKind::Keyword(Keyword::Import) => {
+                    if let Some(decl) = self.parse_import() {
+                        imports.push(decl);
+                    }
+                }
+                TokenKind::Keyword(Keyword::Type) => {
+                    if let Some(decl) = self.parse_type_decl() {
+                        type_decls.push(decl);
+                    }
+                }
                 _ => {
                     self.error("expected a top-level declaration", self.span());
                     self.skip_to_item();
@@ -319,6 +387,7 @@ impl Parser<'_> {
         Some(Module {
             header: ModuleHeader {
                 name,
+                name_span,
                 effects,
                 capabilities,
                 budget,
@@ -326,15 +395,17 @@ impl Parser<'_> {
             },
             items,
             span: Span::new(self.source.id, start.start, self.span().end),
+            imports,
+            type_decls,
         })
     }
 
     fn parse_capability(&mut self) -> Option<CapabilityDecl> {
         let start = self.span();
         self.bump(); // capability
-        let (id, _) = self.expect_str("capability id string")?;
+        let (id, id_span) = self.expect_str("capability id string")?;
         let operation = self.expect_ident("capability operation")?;
-        let (resource, _) = self.expect_str("resource string")?;
+        let (resource, resource_span) = self.expect_str("resource string")?;
         let mut quota = 0;
         if self.at_ident("quota") {
             self.bump();
@@ -343,13 +414,15 @@ impl Parser<'_> {
         Some(CapabilityDecl {
             id: Word {
                 text: id,
-                span: start,
+                span: id_span,
             },
+            id_span,
             operation,
             resource: Word {
                 text: resource,
-                span: start,
+                span: resource_span,
             },
+            resource_span: Some(resource_span),
             quota,
             span: Span::new(self.source.id, start.start, self.span().end),
         })
@@ -386,7 +459,7 @@ impl Parser<'_> {
             let before = self.pos;
             if let Some(name) = self.expect_ident("property name") {
                 self.expect_punct(Punct::Colon, ":");
-                if let Some(ty) = self.parse_type() {
+                if let Some((ty, type_expr)) = self.parse_type_pair() {
                     let mutable = self.eat_keyword(Keyword::Mutable);
                     let span = Span::new(self.source.id, name.span.start, self.span().end);
                     properties.push(PropertyDecl {
@@ -394,6 +467,7 @@ impl Parser<'_> {
                         ty,
                         mutable,
                         span,
+                        type_expr: Some(type_expr),
                     });
                 }
             }
@@ -408,18 +482,218 @@ impl Parser<'_> {
     }
 
     fn parse_type(&mut self) -> Option<TypeExpr> {
+        self.parse_type_pair().map(|(ty, _)| ty)
+    }
+
+    fn parse_type_pair(&mut self) -> Option<(TypeExpr, TypeExpression)> {
+        let expr = self.parse_type_expression()?;
+        let legacy = TypeExpr {
+            name: expr.kind.display(),
+            span: expr.span,
+        };
+        Some((legacy, expr))
+    }
+
+    fn parse_type_expression(&mut self) -> Option<TypeExpression> {
+        let start = self.span();
+        if self.eat_punct(Punct::Amp) {
+            let inner = self.parse_type_expression()?;
+            let span = Span::new(self.source.id, start.start, inner.span.end);
+            return Some(TypeExpression {
+                kind: StructuredType::Reference(Box::new(inner.kind)),
+                span,
+            });
+        }
+        let atom = self.parse_type_atom()?;
+        if self.at_punct(Punct::Lt) {
+            self.bump(); // <
+            match &atom.kind {
+                StructuredType::Base(name) if name == "Option" => {
+                    let value = self.parse_type_expression()?;
+                    let close = self.expect_punct_span(Punct::Gt, ">")?;
+                    return Some(TypeExpression {
+                        kind: StructuredType::Option(Box::new(value.kind)),
+                        span: Span::new(self.source.id, start.start, close.end),
+                    });
+                }
+                StructuredType::Base(name) if name == "Result" => {
+                    let ok = self.parse_type_expression()?;
+                    if !self.expect_punct(Punct::Comma, ",") {
+                        return None;
+                    }
+                    let err = self.parse_type_expression()?;
+                    let close = self.expect_punct_span(Punct::Gt, ">")?;
+                    return Some(TypeExpression {
+                        kind: StructuredType::Result(Box::new(ok.kind), Box::new(err.kind)),
+                        span: Span::new(self.source.id, start.start, close.end),
+                    });
+                }
+                _ => {
+                    self.error("expected `Option` or `Result` before `<`", atom.span);
+                    return None;
+                }
+            }
+        }
+        Some(atom)
+    }
+
+    fn parse_type_atom(&mut self) -> Option<TypeExpression> {
+        let start = self.span();
         match self.kind() {
-            TokenKind::Ident(text) => {
-                let name = text.clone();
-                let span = self.span();
+            TokenKind::Ident(_)
+            | TokenKind::Keyword(
+                Keyword::Type
+                | Keyword::Provenance
+                | Keyword::AuthorizedBy
+                | Keyword::RequireRuntimeCheck,
+            ) => {
+                let name = self.soft_word_text();
+                let span = self.bump().span;
+                Some(TypeExpression {
+                    kind: StructuredType::Base(name),
+                    span,
+                })
+            }
+            TokenKind::Punct(Punct::LParen) => {
                 self.bump();
-                Some(TypeExpr { name, span })
+                let mut items = Vec::new();
+                let mut trailing_comma = false;
+                while !self.at_punct(Punct::RParen) && !matches!(self.kind(), TokenKind::Eof) {
+                    items.push(self.parse_type_expression()?);
+                    if self.eat_punct(Punct::Comma) {
+                        trailing_comma = true;
+                    } else {
+                        trailing_comma = false;
+                        break;
+                    }
+                }
+                let close = self.expect_punct_span(Punct::RParen, ")")?;
+                let span = Span::new(self.source.id, start.start, close.end);
+                if items.len() == 1 && !trailing_comma {
+                    let inner = items.pop().expect("single tuple item");
+                    return Some(TypeExpression {
+                        kind: inner.kind,
+                        span,
+                    });
+                }
+                Some(TypeExpression {
+                    kind: StructuredType::Tuple(items.into_iter().map(|item| item.kind).collect()),
+                    span,
+                })
+            }
+            TokenKind::Punct(Punct::LBracket) => {
+                self.bump();
+                let inner = self.parse_type_expression()?;
+                if !self.expect_punct(Punct::Semi, ";") {
+                    return None;
+                }
+                let len = self.expect_int("array length")?;
+                let close = self.expect_punct_span(Punct::RBracket, "]")?;
+                Some(TypeExpression {
+                    kind: StructuredType::Array(Box::new(inner.kind), len as usize),
+                    span: Span::new(self.source.id, start.start, close.end),
+                })
             }
             _ => {
                 self.error("expected a type name", self.span());
                 None
             }
         }
+    }
+
+    fn parse_import(&mut self) -> Option<ImportDecl> {
+        let start = self.span();
+        self.bump(); // import
+        let (path, path_span) = self.expect_str("import module path")?;
+        let semi = self.expect_punct_span(Punct::Semi, ";")?;
+        Some(ImportDecl {
+            path,
+            path_span,
+            span: Span::new(self.source.id, start.start, semi.end),
+        })
+    }
+
+    fn parse_type_decl(&mut self) -> Option<TypeDecl> {
+        let start = self.span();
+        self.bump(); // type
+        let name = self.expect_ident("type name")?;
+        if self.eat_punct(Punct::Eq) {
+            let mut variants = Vec::new();
+            loop {
+                let variant_start = self.span();
+                let variant_name = self.expect_ident("type variant name")?;
+                let payload = if self.eat_punct(Punct::LParen) {
+                    let ty = self.parse_type_expression()?;
+                    self.expect_punct_span(Punct::RParen, ")")?;
+                    Some(ty)
+                } else {
+                    None
+                };
+                let variant_end = self.tokens[self.pos.saturating_sub(1)].span.end;
+                variants.push(TypeVariantDecl {
+                    name: variant_name,
+                    payload,
+                    span: Span::new(self.source.id, variant_start.start, variant_end),
+                });
+                if !self.eat_punct(Punct::Pipe) {
+                    break;
+                }
+            }
+            let semi = self.expect_punct_span(Punct::Semi, ";")?;
+            return Some(TypeDecl {
+                name,
+                fields: Vec::new(),
+                variants,
+                span: Span::new(self.source.id, start.start, semi.end),
+            });
+        }
+        if !self.expect_punct(Punct::LBrace, "{") {
+            return None;
+        }
+        let mut fields = Vec::new();
+        while !self.at_punct(Punct::RBrace) && !matches!(self.kind(), TokenKind::Eof) {
+            let field_start = self.span();
+            let Some(field_name) = self.expect_ident("type field name") else {
+                break;
+            };
+            if !self.expect_punct(Punct::Colon, ":") {
+                break;
+            }
+            let Some(ty) = self.parse_type_expression() else {
+                break;
+            };
+            if !self.expect_punct(Punct::Semi, ";") {
+                self.skip_to_stmt_boundary();
+            }
+            let field_end = self.tokens[self.pos.saturating_sub(1)].span.end;
+            fields.push(TypeFieldDecl {
+                name: field_name,
+                ty,
+                span: Span::new(self.source.id, field_start.start, field_end),
+            });
+        }
+        let close = self.expect_punct_span(Punct::RBrace, "}")?;
+        Some(TypeDecl {
+            name,
+            fields,
+            variants: Vec::new(),
+            span: Span::new(self.source.id, start.start, close.end),
+        })
+    }
+
+    fn parse_provenance(&mut self) -> Option<ProvenanceDecl> {
+        let start = self.span();
+        self.bump(); // provenance
+        let (source, source_span) = self.expect_str("provenance source")?;
+        let (description, description_span) = self.expect_str("provenance description")?;
+        let semi = self.expect_punct_span(Punct::Semi, ";")?;
+        Some(ProvenanceDecl {
+            source,
+            source_span,
+            description,
+            description_span,
+            span: Span::new(self.source.id, start.start, semi.end),
+        })
     }
 
     fn parse_effect_names(&mut self) -> Vec<Word> {
@@ -441,6 +715,8 @@ impl Parser<'_> {
         let mut state = None;
         let mut effects = Vec::new();
         let mut properties = Vec::new();
+        let mut provenance = None;
+        let mut type_expr = None;
         while !self.at_punct(Punct::RBrace) && !matches!(self.kind(), TokenKind::Eof) {
             let before = self.pos;
             if self.at_keyword(Keyword::Property) {
@@ -450,8 +726,16 @@ impl Parser<'_> {
                 self.expect_punct(Punct::Semi, ";");
             } else if self.at_keyword(Keyword::Effect) {
                 effects.extend(self.parse_effect_names());
+            } else if self.at_keyword(Keyword::Provenance) {
+                provenance = self.parse_provenance();
+            } else if self.eat_keyword(Keyword::Type) {
+                type_expr = self.parse_type_expression();
+                self.expect_punct(Punct::Semi, ";");
             } else {
-                self.error("expected `property`, `state` or `effect`", self.span());
+                self.error(
+                    "expected `property`, `state`, `effect`, `provenance` or `type`",
+                    self.span(),
+                );
                 self.skip_to_stmt_boundary();
             }
             if self.pos == before {
@@ -465,6 +749,8 @@ impl Parser<'_> {
             state,
             effects,
             span: Span::new(self.source.id, start.start, self.span().end),
+            provenance,
+            type_expr,
         })
     }
 
@@ -476,6 +762,7 @@ impl Parser<'_> {
         let mut representation = None;
         let mut source = None;
         let mut properties = Vec::new();
+        let mut type_expr = None;
         while !self.at_punct(Punct::RBrace) && !matches!(self.kind(), TokenKind::Eof) {
             let before = self.pos;
             if self.eat_keyword(Keyword::Representation) {
@@ -486,9 +773,12 @@ impl Parser<'_> {
                 self.expect_punct(Punct::Semi, ";");
             } else if self.at_keyword(Keyword::Property) {
                 properties.extend(self.parse_properties());
+            } else if self.eat_keyword(Keyword::Type) {
+                type_expr = self.parse_type_expression();
+                self.expect_punct(Punct::Semi, ";");
             } else {
                 self.error(
-                    "expected `representation`, `source` or `property`",
+                    "expected `representation`, `source`, `property` or `type`",
                     self.span(),
                 );
                 self.skip_to_stmt_boundary();
@@ -504,6 +794,7 @@ impl Parser<'_> {
             source,
             properties,
             span: Span::new(self.source.id, start.start, self.span().end),
+            type_expr,
         })
     }
 
@@ -513,15 +804,25 @@ impl Parser<'_> {
         let name = self.expect_ident("meaning name")?;
         self.expect_punct(Punct::LBrace, "{");
         let mut intent = None;
+        let mut intent_span = None;
         let mut scope = None;
         let mut priority = 1;
         let mut authority = None;
+        let mut authority_kind = None;
+        let mut authorized_by = None;
+        let mut authorized_by_span = None;
+        let mut require_runtime_check = false;
+        let mut require_runtime_check_span = None;
         let mut evidence = Vec::new();
         let mut conditions = Vec::new();
+        let mut conditions_span: Option<Span> = None;
         while !self.at_punct(Punct::RBrace) && !matches!(self.kind(), TokenKind::Eof) {
             let before = self.pos;
             if self.eat_keyword(Keyword::Intent) {
-                intent = self.expect_str("intent description").map(|(text, _)| text);
+                if let Some((text, span)) = self.expect_str("intent description") {
+                    intent = Some(text);
+                    intent_span = Some(span);
+                }
                 self.expect_punct(Punct::Semi, ";");
             } else if self.eat_keyword(Keyword::Scope) {
                 scope = self.expect_ident("scope node name");
@@ -530,7 +831,15 @@ impl Parser<'_> {
                 priority = u32::try_from(self.expect_int("priority value")?).unwrap_or(u32::MAX);
                 self.expect_punct(Punct::Semi, ";");
             } else if self.eat_keyword(Keyword::Authority) {
-                authority = self.expect_ident("authority kind");
+                let word = self.expect_ident("authority kind");
+                if let Some(word) = word {
+                    authority_kind = match word.text.as_str() {
+                        "Declared" | "Derived" | "Authorized" => Some(word.text.clone()),
+                        // `Verified` is deliberately not supported here (ARCH-003 §6.6).
+                        _ => None,
+                    };
+                    authority = Some(word);
+                }
                 self.expect_punct(Punct::Semi, ";");
             } else if self.eat_keyword(Keyword::Evidence) {
                 if let Some(word) = self.expect_ident("evidence effect") {
@@ -540,11 +849,35 @@ impl Parser<'_> {
             } else if self.eat_keyword(Keyword::Condition) {
                 if let Some((text, span)) = self.expect_str("condition description") {
                     conditions.push(Word { text, span });
+                    conditions_span = Some(match conditions_span {
+                        Some(previous) => previous.merge(span),
+                        None => span,
+                    });
                 }
                 self.expect_punct(Punct::Semi, ";");
+            } else if self.eat_keyword(Keyword::AuthorizedBy) {
+                if let Some((id, span)) = self.expect_str("authorizing identity") {
+                    authorized_by = Some(id);
+                    authorized_by_span = Some(span);
+                }
+                self.expect_punct(Punct::Semi, ";");
+            } else if self.at_keyword(Keyword::RequireRuntimeCheck) {
+                let kw_span = self.bump().span;
+                let enabled = if self.eat_keyword(Keyword::False) {
+                    false
+                } else {
+                    self.eat_keyword(Keyword::True);
+                    true
+                };
+                let semi = self.expect_punct_span(Punct::Semi, ";");
+                require_runtime_check = enabled;
+                if let Some(semi) = semi {
+                    require_runtime_check_span =
+                        Some(Span::new(self.source.id, kw_span.start, semi.end));
+                }
             } else {
                 self.error(
-                    "expected `intent`, `scope`, `priority`, `authority`, `evidence` or `condition`",
+                    "expected `intent`, `scope`, `priority`, `authority`, `evidence`, `condition`, `authorized_by` or `require_runtime_check`",
                     self.span(),
                 );
                 self.skip_to_stmt_boundary();
@@ -554,15 +887,24 @@ impl Parser<'_> {
             }
         }
         self.expect_punct(Punct::RBrace, "}");
+        let scope = scope?;
         Some(MeaningDecl {
             name,
             intent: intent?,
-            scope: scope?,
+            intent_span: intent_span.unwrap_or(Span::new(self.source.id, start.start, start.end)),
+            scope_span: Some(scope.span),
+            scope,
             priority,
             authority: authority?,
             evidence,
             conditions,
+            conditions_span,
             span: Span::new(self.source.id, start.start, self.span().end),
+            authority_kind,
+            authorized_by,
+            authorized_by_span,
+            require_runtime_check,
+            require_runtime_check_span,
         })
     }
 
@@ -584,16 +926,22 @@ impl Parser<'_> {
         let target = self.expect_ident("relation target")?;
         self.expect_punct(Punct::LBrace, "{");
         let mut mapping = None;
+        let mut mapping_span = None;
         let mut condition = None;
+        let mut condition_span = None;
         while !self.at_punct(Punct::RBrace) && !matches!(self.kind(), TokenKind::Eof) {
             let before = self.pos;
             if self.eat_keyword(Keyword::Mapping) {
-                mapping = self.expect_str("mapping description").map(|(text, _)| text);
+                if let Some((text, span)) = self.expect_str("mapping description") {
+                    mapping = Some(text);
+                    mapping_span = Some(span);
+                }
                 self.expect_punct(Punct::Semi, ";");
             } else if self.eat_keyword(Keyword::Condition) {
-                condition = self
-                    .expect_str("condition description")
-                    .map(|(text, _)| text);
+                if let Some((text, span)) = self.expect_str("condition description") {
+                    condition = Some(text);
+                    condition_span = Some(span);
+                }
                 self.expect_punct(Punct::Semi, ";");
             } else {
                 self.error("expected `mapping` or `condition`", self.span());
@@ -609,7 +957,9 @@ impl Parser<'_> {
             source,
             target,
             mapping,
+            mapping_span,
             condition,
+            condition_span,
             span: Span::new(self.source.id, start.start, self.span().end),
         })
     }
@@ -626,27 +976,37 @@ impl Parser<'_> {
                 break;
             };
             self.expect_punct(Punct::Colon, ":");
-            let Some(ty) = self.parse_type() else {
+            let Some((ty, type_expr)) = self.parse_type_pair() else {
                 break;
             };
             params.push(ParamDecl {
                 name: param_name,
                 ty,
                 span: Span::new(self.source.id, param_start.start, self.span().end),
+                type_expr: Some(type_expr),
             });
             if !self.eat_punct(Punct::Comma) {
                 break;
             }
         }
         self.expect_punct(Punct::RParen, ")");
-        let returns = if self.eat_punct(Punct::Arrow) {
-            self.parse_type()?
-        } else {
-            TypeExpr {
-                name: "unit".into(),
-                span: Span::new(self.source.id, start.start, start.end),
-            }
-        };
+        let fn_span = Span::new(self.source.id, start.start, start.end);
+        let (returns, type_expr, return_type_span, return_type_explicit) =
+            if self.eat_punct(Punct::Arrow) {
+                let (ty, expr) = self.parse_type_pair()?;
+                let span = expr.span;
+                (ty, Some(expr), span, true)
+            } else {
+                (
+                    TypeExpr {
+                        name: "unit".into(),
+                        span: fn_span,
+                    },
+                    None,
+                    fn_span,
+                    false,
+                )
+            };
         self.expect_punct(Punct::LBrace, "{");
         let body = self.parse_block_body();
         self.expect_punct(Punct::RBrace, "}");
@@ -656,6 +1016,9 @@ impl Parser<'_> {
             returns,
             body,
             span: Span::new(self.source.id, start.start, self.span().end),
+            return_type_span,
+            return_type_explicit,
+            type_expr,
         })
     }
 

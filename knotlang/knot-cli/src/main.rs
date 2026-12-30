@@ -4,12 +4,15 @@
 
 use std::process::ExitCode;
 
-use knot_compiler::{CompilationError, CompilerConfig, analyze_source, compile};
+use knot_compiler::{
+    COMPILER_VERSION, CompilationError, CompilerConfig, LANGUAGE_VERSION, analyze_source, compile,
+};
 use knot_diagnostics::{CATALOG, Diagnostic, DiagnosticCode};
 use knot_harmony::HarmonyStatus;
-use knot_ksir::ksir_hash_hex;
+use knot_ksir::{KSIR_VERSION, ksir_hash_hex};
 use lbm_canonical::CodecLimits;
 use lbm_capability::DenyAllHost;
+use lbm_core::{SPEC_VERSION_MAJOR, SPEC_VERSION_MINOR};
 use lbm_interpreter::ExecutionConfig;
 use lbm_parser::ParserConfig;
 use lbm_runtime::Runtime;
@@ -25,6 +28,7 @@ struct CliError {
     command: String,
     message: String,
     diagnostics: Vec<Json>,
+    explanations: Vec<Json>,
 }
 
 impl CliError {
@@ -33,6 +37,7 @@ impl CliError {
             command: command.into(),
             message: message.into(),
             diagnostics: Vec::new(),
+            explanations: Vec::new(),
         }
     }
 
@@ -57,16 +62,22 @@ impl CliError {
             command: command.into(),
             message: message.into(),
             diagnostics,
+            explanations: Vec::new(),
         }
     }
 
     fn envelope(&self) -> Json {
-        json!({
+        let mut body = json!({
             "command": self.command,
             "ok": false,
+            "compiler_version": COMPILER_VERSION,
             "error": self.message,
             "diagnostics": self.diagnostics,
-        })
+        });
+        if !self.explanations.is_empty() {
+            body["explanations"] = Json::Array(self.explanations.clone());
+        }
+        body
     }
 }
 
@@ -75,6 +86,10 @@ type CliResult = Result<(), CliError>;
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let json = has_flag(&args, "--json");
+    if has_flag(&args, "--version") || has_flag(&args, "-V") {
+        emit_version(json);
+        return ExitCode::SUCCESS;
+    }
     let Some(command) = args.first().cloned() else {
         if json {
             emit(CliError::new("", "missing command").envelope());
@@ -120,14 +135,38 @@ fn print_help() {
     println!("  build <file>    compile and emit canonical LBM binary (--out <path>)");
     println!("  explain [file]  explain diagnostic codes and semantic relations");
     println!("  inspect <file>  inspect KSIR / BSIR / binary structure");
-    println!("  verify <file>   independently verify the LBM binary");
+    println!("  verify <file>   independently verify the LBM0 binary (LBM Binary only)");
     println!("  run <file>      execute only after LBM verification succeeds");
     println!();
     println!("Options:");
     println!("  --json            structured JSON output");
+    println!("  --version, -V     print compiler and language versions");
     println!("  --out <path>      output path for `build`");
     println!("  --effect <NAME>   allow an LBM effect bit in the host policy");
     println!("  --input <u64,..>  u64 inputs for `run` (at most {MAX_INPUTS})");
+}
+
+fn version_string() -> String {
+    format!(
+        "knot {} (KnotLang {}, KSIR {}, LBM {}.{})",
+        COMPILER_VERSION, LANGUAGE_VERSION, KSIR_VERSION, SPEC_VERSION_MAJOR, SPEC_VERSION_MINOR
+    )
+}
+
+fn emit_version(json: bool) {
+    if json {
+        emit(json!({
+            "command": "version",
+            "ok": true,
+            "compiler_version": COMPILER_VERSION,
+            "language_version": LANGUAGE_VERSION,
+            "ksir_version": KSIR_VERSION,
+            "lbm_version": format!("{SPEC_VERSION_MAJOR}.{SPEC_VERSION_MINOR}"),
+            "version": version_string(),
+        }));
+    } else {
+        println!("{}", version_string());
+    }
 }
 
 fn has_flag(args: &[String], flag: &str) -> bool {
@@ -163,7 +202,7 @@ fn validate_options(args: &[String]) -> Result<(), String> {
     let mut input_options = 0usize;
     while let Some(arg) = iter.next() {
         match arg.as_str() {
-            "--json" => {}
+            "--json" | "--version" | "-V" => {}
             "--out" | "--effect" | "--input" => {
                 let value = iter
                     .next()
@@ -191,7 +230,7 @@ fn positional(args: &[String], max: usize) -> Result<Vec<String>, String> {
     let mut result = Vec::new();
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
-        if arg == "--json" {
+        if matches!(arg.as_str(), "--json" | "--version" | "-V") {
             continue;
         }
         if VALUE_FLAGS.contains(&arg.as_str()) {
@@ -294,6 +333,7 @@ fn diagnostic_json(diagnostic: &Diagnostic) -> Json {
         "code": diagnostic.code.as_str(),
         "category": diagnostic.category.as_str(),
         "severity": diagnostic.severity.as_str(),
+        "description": diagnostic.code.description(),
         "message": diagnostic.message,
         "span": diagnostic.span.map(|span| span.to_string()),
         "related": diagnostic.related.iter().map(|related| json!({
@@ -303,6 +343,24 @@ fn diagnostic_json(diagnostic: &Diagnostic) -> Json {
         })).collect::<Vec<_>>(),
         "help": diagnostic.help,
     })
+}
+
+/// Stable explanations for the diagnostic codes observed in a file.
+fn explain_codes(diagnostics: &[Diagnostic]) -> Vec<Json> {
+    let mut codes: Vec<DiagnosticCode> = diagnostics.iter().map(|d| d.code).collect();
+    codes.sort();
+    codes.dedup();
+    codes
+        .iter()
+        .map(|code| {
+            json!({
+                "code": code.as_str(),
+                "category": code.category().as_str(),
+                "meaning": code.meaning(),
+                "description": code.description(),
+            })
+        })
+        .collect()
 }
 
 /// Structured JSON view of an LBM verifier diagnostic (never a bare string).
@@ -383,6 +441,7 @@ fn cmd_check(args: &[String], json: bool) -> CliResult {
         emit(json!({
             "command": "check",
             "ok": true,
+            "compiler_version": COMPILER_VERSION,
             "file": path,
             "diagnostics": diagnostics.iter().map(diagnostic_json).collect::<Vec<_>>(),
             "harmony": statuses,
@@ -411,6 +470,7 @@ fn cmd_build(args: &[String], json: bool) -> CliResult {
         emit(json!({
             "command": "build",
             "ok": true,
+            "compiler_version": COMPILER_VERSION,
             "input": path,
             "output": out_path,
             "source_hash": hex(&artifact.source_hash),
@@ -441,10 +501,12 @@ fn cmd_explain(args: &[String], json: bool) -> CliResult {
             emit(json!({
                 "command": "explain",
                 "ok": true,
+                "compiler_version": COMPILER_VERSION,
                 "catalog": CATALOG.iter().map(|code| json!({
                     "code": code.as_str(),
                     "category": code.category().as_str(),
                     "meaning": code.meaning(),
+                    "description": code.description(),
                 })).collect::<Vec<_>>(),
             }));
         } else {
@@ -454,7 +516,7 @@ fn cmd_explain(args: &[String], json: bool) -> CliResult {
                     "  {} [{:12}] {}",
                     code.as_str(),
                     code.category().as_str(),
-                    code.meaning()
+                    code.description()
                 );
             }
         }
@@ -470,6 +532,7 @@ fn cmd_explain(args: &[String], json: bool) -> CliResult {
         println!("explain: {path}");
         for diagnostic in &diagnostics {
             println!("  {diagnostic}");
+            println!("    explanation: {}", diagnostic.code.description());
             if let Some(help) = &diagnostic.help {
                 println!("    help: {help}");
             }
@@ -521,13 +584,17 @@ fn cmd_explain(args: &[String], json: bool) -> CliResult {
         } else {
             format!("explain failed with {} error(s)", errors.len())
         };
-        return Err(CliError::with_diagnostics("explain", message, &diagnostics));
+        let mut error = CliError::with_diagnostics("explain", message, &diagnostics);
+        error.explanations = explain_codes(&diagnostics);
+        return Err(error);
     }
     if json {
         emit(json!({
             "command": "explain",
             "ok": true,
+            "compiler_version": COMPILER_VERSION,
             "file": path,
+            "explanations": explain_codes(&diagnostics),
             "diagnostics": diagnostics.iter().map(diagnostic_json).collect::<Vec<_>>(),
             "materials": ksir.as_ref().map(|k| k.materials.iter().map(|m| m.id.0.clone()).collect::<Vec<_>>()),
             "symbols": ksir.as_ref().map(|k| k.symbols.iter().map(|s| s.id.0.clone()).collect::<Vec<_>>()),
@@ -582,7 +649,8 @@ fn cmd_inspect(args: &[String], json: bool) -> CliResult {
             .collect();
         if json {
             emit(json!({
-                "command": "inspect", "ok": true, "kind": "lbm_binary", "file": path,
+                "command": "inspect", "ok": true, "compiler_version": COMPILER_VERSION,
+                "kind": "lbm_binary", "file": path,
                 "magic": "LBM0", "abi": module.header.abi_version,
                 "module_id": module.header.module_id.0,
                 "module_hash": hex(&canonical.module_hash()),
@@ -628,7 +696,8 @@ fn cmd_inspect(args: &[String], json: bool) -> CliResult {
         .unwrap_or(0);
     if json {
         emit(json!({
-            "command": "inspect", "ok": true, "kind": "knot_source", "file": path,
+            "command": "inspect", "ok": true, "compiler_version": COMPILER_VERSION,
+            "kind": "knot_source", "file": path,
             "ksir_hash": hex(&artifact.ksir_hash),
             "binary_hash": hex(&artifact.binary_hash),
             "materials": materials,
@@ -677,17 +746,25 @@ fn cmd_verify(args: &[String], json: bool) -> CliResult {
         ));
     };
     let config = config_from("verify", args)?;
+    if path.ends_with(".knot") {
+        return Err(CliError::new(
+            "verify",
+            format!(
+                "`{path}` is KnotLang source, not an LBM0 binary; compile with `knot build` first"
+            ),
+        ));
+    }
     let bytes = std::fs::read(path)
         .map_err(|error| CliError::new("verify", format!("cannot read `{path}`: {error}")))?;
-    let verified = if is_lbm_binary(&bytes) {
-        verified_from_bytes("verify", &bytes, &config.policy)?
-    } else {
-        let source = String::from_utf8(bytes)
-            .map_err(|_| CliError::new("verify", "invalid UTF-8 source"))?;
-        let artifact =
-            compile(&source, &config).map_err(|error| compilation_failure("verify", error))?;
-        verified_from_bytes("verify", &artifact.binary, &config.policy)?
-    };
+    if !is_lbm_binary(&bytes) {
+        return Err(CliError::new(
+            "verify",
+            format!(
+                "`{path}` is not an LBM0 binary; `verify` accepts only LBM Binary (compile source with `knot build` first)"
+            ),
+        ));
+    }
+    let verified = verified_from_bytes("verify", &bytes, &config.policy)?;
     let report = verified.report();
     if !report.accepted() {
         return Err(CliError::with_json_diagnostics(
@@ -702,7 +779,7 @@ fn cmd_verify(args: &[String], json: bool) -> CliResult {
     }
     if json {
         emit(json!({
-            "command": "verify", "ok": true, "file": path,
+            "command": "verify", "ok": true, "compiler_version": COMPILER_VERSION, "file": path,
             "module_hash": hex(&report.module_hash), "policy_hash": hex(&report.policy_hash),
             "checks_performed": report.checks_performed,
             "syntax_valid": report.syntax_valid,
@@ -755,7 +832,7 @@ fn cmd_run(args: &[String], json: bool) -> CliResult {
         .collect();
     if json {
         emit(json!({
-            "command": "run", "ok": true, "file": path,
+            "command": "run", "ok": true, "compiler_version": COMPILER_VERSION, "file": path,
             "status": format!("{:?}", outcome.result.status),
             "outputs": outputs,
             "fuel_consumed": outcome.result.fuel_consumed,

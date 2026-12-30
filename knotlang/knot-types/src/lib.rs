@@ -6,6 +6,8 @@
 //!
 //! Semantic domains are distinct types, never three plain string labels.
 
+use std::collections::{HashMap, HashSet};
+
 use knot_diagnostics::{Diagnostic, DiagnosticCode};
 
 /// Primitive data types supported by the language (§5.2).
@@ -114,6 +116,362 @@ pub struct SemanticType {
     pub domain: SemanticDomain,
     /// Stable type identity within that domain.
     pub type_id: SemanticTypeId,
+}
+
+/// Kind of a typed three-source relation (§6.7, §7.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SemanticRelationKind {
+    /// Material-to-symbol mapping (H4).
+    MaterialSymbol,
+    /// Symbol-to-meaning assignment (H5).
+    SymbolMeaning,
+    /// Material-to-meaning intent (H6).
+    MaterialMeaning,
+    /// Relation across multiple distinct semantic domains (H7).
+    CrossSource,
+}
+
+impl SemanticRelationKind {
+    /// Stable spelling of the relation kind.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::MaterialSymbol => "material_symbol",
+            Self::SymbolMeaning => "symbol_meaning",
+            Self::MaterialMeaning => "material_meaning",
+            Self::CrossSource => "cross_source",
+        }
+    }
+
+    /// Expected `(source, target)` domains for directed relations.
+    pub const fn expected_domains(self) -> Option<(SemanticDomain, SemanticDomain)> {
+        match self {
+            Self::MaterialSymbol => Some((SemanticDomain::Material, SemanticDomain::Symbol)),
+            Self::SymbolMeaning => Some((SemanticDomain::Symbol, SemanticDomain::Meaning)),
+            Self::MaterialMeaning => Some((SemanticDomain::Material, SemanticDomain::Meaning)),
+            Self::CrossSource => None,
+        }
+    }
+}
+
+/// Registry of typed semantic identities and relation rules (§5.4, §5.5).
+///
+/// A [`SemanticTypeId`] is scoped by its [`SemanticDomain`]: the same identifier
+/// can denote distinct semantic types in different domains.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SemanticTypeRegistry {
+    /// Semantic type assigned to each declared node.
+    node_types: HashMap<NodeId, SemanticType>,
+    /// Declared semantic types.
+    types: HashSet<SemanticType>,
+    /// Explicitly allowed `(left, right, relation)` type pairs.
+    relations: HashSet<(SemanticType, SemanticType, SemanticRelationKind)>,
+    /// Typed derivation links `derived -> base`.
+    derivations: HashMap<SemanticType, SemanticType>,
+}
+
+impl SemanticTypeRegistry {
+    /// Construct an empty registry.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Register a semantic type definition.
+    pub fn register_type(&mut self, ty: SemanticType) -> Result<(), String> {
+        if ty.type_id.0.trim().is_empty() {
+            return Err("semantic type id must not be empty".into());
+        }
+        self.types.insert(ty);
+        Ok(())
+    }
+
+    /// Register the semantic type of a declared node.
+    pub fn register_node(&mut self, node: NodeId, ty: SemanticType) -> Result<(), String> {
+        if node.0.trim().is_empty() {
+            return Err("semantic node id must not be empty".into());
+        }
+        self.register_type(ty.clone())?;
+        if let Some(previous) = self.node_types.get(&node) {
+            if previous != &ty {
+                return Err(format!(
+                    "node `{}` already has type `semantic::{}::{}`",
+                    node.0,
+                    previous.domain.as_str(),
+                    previous.type_id.0
+                ));
+            }
+        }
+        self.node_types.insert(node, ty);
+        Ok(())
+    }
+
+    /// Declare that `left` and `right` are type-compatible under `relation`.
+    pub fn register_relation(
+        &mut self,
+        left: SemanticType,
+        right: SemanticType,
+        relation: SemanticRelationKind,
+    ) -> Result<(), String> {
+        self.check_relation_domains(&left, &right, relation)?;
+        if !self.types.contains(&left) || !self.types.contains(&right) {
+            return Err("relation refers to an unregistered semantic type".into());
+        }
+        self.relations.insert((left, right, relation));
+        Ok(())
+    }
+
+    /// Declare that `derived` is a typed derivation of `base` in another domain.
+    pub fn register_derivation(
+        &mut self,
+        derived: SemanticType,
+        base: SemanticType,
+    ) -> Result<(), String> {
+        if derived.domain == base.domain {
+            return Err("derived semantic type must belong to a different domain".into());
+        }
+        if !self.types.contains(&derived) || !self.types.contains(&base) {
+            return Err("derivation refers to an unregistered semantic type".into());
+        }
+        self.derivations.insert(derived, base);
+        Ok(())
+    }
+
+    /// Look up the semantic type registered for `node`.
+    pub fn node_type(&self, node: &NodeId) -> Option<&SemanticType> {
+        self.node_types.get(node)
+    }
+
+    /// Alias of [`Self::node_type`].
+    pub fn get_node(&self, node: &NodeId) -> Option<&SemanticType> {
+        self.node_type(node)
+    }
+
+    /// Look up a semantic type by domain and identifier.
+    pub fn type_by_domain(
+        &self,
+        domain: SemanticDomain,
+        id: &SemanticTypeId,
+    ) -> Option<&SemanticType> {
+        let candidate = SemanticType {
+            domain,
+            type_id: id.clone(),
+        };
+        self.types.get(&candidate)
+    }
+
+    /// Look up a semantic type by identifier when unambiguous across domains.
+    pub fn get_type(&self, id: &SemanticTypeId) -> Option<&SemanticType> {
+        let mut found: Option<&SemanticType> = None;
+        for domain in [
+            SemanticDomain::Material,
+            SemanticDomain::Symbol,
+            SemanticDomain::Meaning,
+        ] {
+            if let Some(ty) = self.type_by_domain(domain, id) {
+                if found.is_some() {
+                    return None;
+                }
+                found = Some(ty);
+            }
+        }
+        found
+    }
+
+    /// Alias of [`Self::get_type`].
+    pub fn resolve_type(&self, id: &SemanticTypeId) -> Option<&SemanticType> {
+        self.get_type(id)
+    }
+
+    /// True when `ty` is registered in this registry.
+    pub fn contains_type(&self, ty: &SemanticType) -> bool {
+        self.types.contains(ty)
+    }
+
+    /// Check domain combination and type compatibility under `relation` (§5.5, §7.3).
+    ///
+    /// Both type identifiers must be registered in the domains required by the
+    /// relation. Compatibility holds when the identifiers match across domains,
+    /// an explicit relation link was registered, or a derivation chain connects
+    /// the target type to the source type. No implicit conversion is applied.
+    pub fn semantic_relation_compatible(
+        &self,
+        left: &SemanticTypeId,
+        right: &SemanticTypeId,
+        relation: SemanticRelationKind,
+    ) -> bool {
+        let Some((left_domain, right_domain)) = self.relation_domains(left, right, relation) else {
+            return false;
+        };
+        let left_ty = SemanticType {
+            domain: left_domain,
+            type_id: left.clone(),
+        };
+        let right_ty = SemanticType {
+            domain: right_domain,
+            type_id: right.clone(),
+        };
+        if !self.types.contains(&left_ty) || !self.types.contains(&right_ty) {
+            return false;
+        }
+        // A cross-source relation never discharges on matching type ids alone;
+        // it needs an explicit relation or a declared derivation chain.
+        (relation != SemanticRelationKind::CrossSource && left_ty.type_id == right_ty.type_id)
+            || self
+                .relations
+                .contains(&(left_ty.clone(), right_ty.clone(), relation))
+            || self.derives_from(&right_ty, &left_ty)
+            || (relation == SemanticRelationKind::CrossSource
+                && self.derives_from(&left_ty, &right_ty))
+    }
+
+    fn relation_domains(
+        &self,
+        left: &SemanticTypeId,
+        right: &SemanticTypeId,
+        relation: SemanticRelationKind,
+    ) -> Option<(SemanticDomain, SemanticDomain)> {
+        if let Some(pair) = relation.expected_domains() {
+            return Some(pair);
+        }
+        let domains_of = |id: &SemanticTypeId| -> Vec<SemanticDomain> {
+            [
+                SemanticDomain::Material,
+                SemanticDomain::Symbol,
+                SemanticDomain::Meaning,
+            ]
+            .into_iter()
+            .filter(|domain| self.type_by_domain(*domain, id).is_some())
+            .collect()
+        };
+        let left_domains = domains_of(left);
+        let right_domains = domains_of(right);
+        for left_domain in left_domains {
+            for right_domain in &right_domains {
+                if left_domain != *right_domain {
+                    return Some((left_domain, *right_domain));
+                }
+            }
+        }
+        None
+    }
+
+    fn check_relation_domains(
+        &self,
+        left: &SemanticType,
+        right: &SemanticType,
+        relation: SemanticRelationKind,
+    ) -> Result<(), String> {
+        match relation.expected_domains() {
+            Some((expected_left, expected_right))
+                if left.domain == expected_left && right.domain == expected_right =>
+            {
+                Ok(())
+            }
+            Some((expected_left, expected_right)) => Err(format!(
+                "`{}` expects ({}, {}), got ({}, {})",
+                relation.as_str(),
+                expected_left.as_str(),
+                expected_right.as_str(),
+                left.domain.as_str(),
+                right.domain.as_str()
+            )),
+            None if left.domain != right.domain => Ok(()),
+            None => Err("cross_source requires endpoints from distinct domains".into()),
+        }
+    }
+
+    fn derives_from(&self, derived: &SemanticType, base: &SemanticType) -> bool {
+        let mut current = derived;
+        let mut visited = HashSet::new();
+        while let Some(parent) = self.derivations.get(current) {
+            if parent == base {
+                return true;
+            }
+            if !visited.insert(parent) {
+                return false;
+            }
+            current = parent;
+        }
+        false
+    }
+}
+
+/// Built-in semantic type registry with core domain types and relation rules.
+pub fn builtin_registry() -> SemanticTypeRegistry {
+    let mut registry = SemanticTypeRegistry::new();
+    let resource = SemanticType {
+        domain: SemanticDomain::Material,
+        type_id: SemanticTypeId::new("Resource"),
+    };
+    let state = SemanticType {
+        domain: SemanticDomain::Material,
+        type_id: SemanticTypeId::new("State"),
+    };
+    let representation = SemanticType {
+        domain: SemanticDomain::Symbol,
+        type_id: SemanticTypeId::new("Representation"),
+    };
+    let hash = SemanticType {
+        domain: SemanticDomain::Symbol,
+        type_id: SemanticTypeId::new("Hash"),
+    };
+    let intent = SemanticType {
+        domain: SemanticDomain::Meaning,
+        type_id: SemanticTypeId::new("Intent"),
+    };
+    let constraint = SemanticType {
+        domain: SemanticDomain::Meaning,
+        type_id: SemanticTypeId::new("Constraint"),
+    };
+    for ty in [
+        resource.clone(),
+        state.clone(),
+        representation.clone(),
+        hash.clone(),
+        intent.clone(),
+        constraint.clone(),
+    ] {
+        registry
+            .register_type(ty)
+            .expect("builtin type id is valid");
+    }
+    registry
+        .register_node(NodeId::new("material::resource"), resource.clone())
+        .expect("builtin node id is valid");
+    registry
+        .register_node(NodeId::new("material::state"), state)
+        .expect("builtin node id is valid");
+    registry
+        .register_node(
+            NodeId::new("symbol::representation"),
+            representation.clone(),
+        )
+        .expect("builtin node id is valid");
+    registry
+        .register_node(NodeId::new("symbol::hash"), hash.clone())
+        .expect("builtin node id is valid");
+    registry
+        .register_node(NodeId::new("meaning::intent"), intent.clone())
+        .expect("builtin node id is valid");
+    registry
+        .register_node(NodeId::new("meaning::constraint"), constraint.clone())
+        .expect("builtin node id is valid");
+    registry
+        .register_relation(
+            resource.clone(),
+            representation.clone(),
+            SemanticRelationKind::MaterialSymbol,
+        )
+        .expect("builtin material_symbol rule is valid");
+    registry
+        .register_derivation(hash, resource.clone())
+        .expect("builtin hash derivation is valid");
+    registry
+        .register_relation(representation, intent, SemanticRelationKind::SymbolMeaning)
+        .expect("builtin symbol_meaning rule is valid");
+    registry
+        .register_relation(resource, constraint, SemanticRelationKind::MaterialMeaning)
+        .expect("builtin material_meaning rule is valid");
+    registry
 }
 
 /// Named struct type.
@@ -235,6 +593,44 @@ impl Type {
             }
         };
         Some(Self::Primitive(primitive))
+    }
+
+    /// Parse a qualified primitive or `Hash256` spelling (§5.2).
+    ///
+    /// Accepts canonical lowercase spellings (`u64`, `hash256`), PascalCase
+    /// spellings (`U64`, `Hash256`) and common type path prefixes such as
+    /// `PrimitiveType::U64` or `knot_types::Type::Bool`.
+    pub fn parse_qualified(name: &str) -> Option<Self> {
+        let mut rest = name.trim();
+        loop {
+            let prefix = [
+                "knot_types::",
+                "types::",
+                "Type::",
+                "PrimitiveType::",
+                "primitive::",
+            ]
+            .into_iter()
+            .find(|prefix| rest.starts_with(*prefix));
+            match prefix {
+                Some(prefix) => rest = rest[prefix.len()..].trim_start(),
+                None => break,
+            }
+        }
+        Self::parse_name(&rest.to_ascii_lowercase())
+    }
+
+    /// Parse a simple composite type expression (§5.3).
+    ///
+    /// Supports primitives and `Hash256`, tuples `(u64, bool)`, arrays
+    /// `[u64; 4]`, vectors `vec<u64>` / `[u64]`, `Option<T>`, `Result<T, E>`,
+    /// references `&T`, capabilities `cap<OP:resource>` and semantic type names
+    /// `semantic::material::Resource`.
+    pub fn parse_expr(text: &str) -> Option<Self> {
+        let mut parser = TypeExprParser::new(text);
+        let ty = parser.parse_type()?;
+        parser.skip_ws();
+        (parser.pos == parser.chars.len()).then_some(ty)
     }
 
     /// True when this type has a safe, exact mapping to LBM 0.1 BSIR (§8.3).
@@ -430,4 +826,184 @@ pub fn effect_compatible(declared: u64, required: u64) -> bool {
 /// Type-check failure as a stable K301 diagnostic.
 pub fn type_error(message: impl Into<String>, span: Option<knot_diagnostics::Span>) -> Diagnostic {
     Diagnostic::error(DiagnosticCode::K301, message, span)
+}
+
+/// Recursive-descent parser for simple type expressions (`Type::parse_expr`).
+struct TypeExprParser {
+    chars: Vec<char>,
+    pos: usize,
+}
+
+impl TypeExprParser {
+    fn new(text: &str) -> Self {
+        Self {
+            chars: text.chars().collect(),
+            pos: 0,
+        }
+    }
+
+    fn peek(&self) -> Option<char> {
+        self.chars.get(self.pos).copied()
+    }
+
+    fn skip_ws(&mut self) {
+        while self.peek().is_some_and(char::is_whitespace) {
+            self.pos += 1;
+        }
+    }
+
+    fn eat(&mut self, expected: char) -> bool {
+        self.skip_ws();
+        if self.peek() == Some(expected) {
+            self.pos += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn parse_ident(&mut self) -> Option<String> {
+        self.skip_ws();
+        let start = self.pos;
+        while let Some(c) = self.peek() {
+            if c.is_ascii_alphanumeric() || c == '_' {
+                self.pos += 1;
+            } else if c == ':' && self.chars.get(self.pos + 1) == Some(&':') {
+                self.pos += 2;
+            } else {
+                break;
+            }
+        }
+        (start < self.pos).then(|| self.chars[start..self.pos].iter().collect())
+    }
+
+    fn parse_domain(&mut self) -> Option<SemanticDomain> {
+        match self.parse_ident()?.to_ascii_lowercase().as_str() {
+            "material" => Some(SemanticDomain::Material),
+            "symbol" => Some(SemanticDomain::Symbol),
+            "meaning" => Some(SemanticDomain::Meaning),
+            _ => None,
+        }
+    }
+
+    fn parse_type(&mut self) -> Option<Type> {
+        self.skip_ws();
+        match self.peek()? {
+            '&' => {
+                self.pos += 1;
+                Some(Type::Reference(Box::new(self.parse_type()?)))
+            }
+            '(' => {
+                self.pos += 1;
+                if self.eat(')') {
+                    return Some(Type::unit());
+                }
+                let first = self.parse_type()?;
+                let mut items = vec![first];
+                let mut trailing_comma = false;
+                while self.eat(',') {
+                    trailing_comma = true;
+                    self.skip_ws();
+                    if self.peek() == Some(')') {
+                        break;
+                    }
+                    items.push(self.parse_type()?);
+                    trailing_comma = false;
+                }
+                if !self.eat(')') {
+                    return None;
+                }
+                if items.len() == 1 && !trailing_comma {
+                    Some(items.pop()?)
+                } else {
+                    Some(Type::Tuple(items))
+                }
+            }
+            '[' => {
+                self.pos += 1;
+                let inner = self.parse_type()?;
+                if self.eat(';') {
+                    self.skip_ws();
+                    let start = self.pos;
+                    while self.peek().is_some_and(|c| c.is_ascii_digit()) {
+                        self.pos += 1;
+                    }
+                    if start == self.pos {
+                        return None;
+                    }
+                    let digits: String = self.chars[start..self.pos].iter().collect();
+                    let len = digits.parse().ok()?;
+                    if !self.eat(']') {
+                        return None;
+                    }
+                    Some(Type::Array(Box::new(inner), len))
+                } else {
+                    if !self.eat(']') {
+                        return None;
+                    }
+                    Some(Type::Vector(Box::new(inner)))
+                }
+            }
+            c if c.is_ascii_alphabetic() || c == '_' => self.parse_named(),
+            _ => None,
+        }
+    }
+
+    fn parse_named(&mut self) -> Option<Type> {
+        let name = self.parse_ident()?;
+        let segments: Vec<&str> = name.split("::").collect();
+        if segments.len() >= 3 && segments[0].eq_ignore_ascii_case("semantic") {
+            let domain = match segments[1].to_ascii_lowercase().as_str() {
+                "material" => SemanticDomain::Material,
+                "symbol" => SemanticDomain::Symbol,
+                "meaning" => SemanticDomain::Meaning,
+                _ => return None,
+            };
+            let id = segments[2..].join("::");
+            return (!id.is_empty()).then(|| Type::semantic(domain, id));
+        }
+        if !self.eat('<') {
+            return Type::parse_qualified(&name);
+        }
+        match name.to_ascii_lowercase().as_str() {
+            "option" => {
+                let inner = self.parse_type()?;
+                self.eat('>').then_some(Type::Option(Box::new(inner)))
+            }
+            "result" => {
+                let ok = self.parse_type()?;
+                if !self.eat(',') {
+                    return None;
+                }
+                let err = self.parse_type()?;
+                self.eat('>')
+                    .then_some(Type::Result(Box::new(ok), Box::new(err)))
+            }
+            "vec" | "vector" => {
+                let inner = self.parse_type()?;
+                self.eat('>').then_some(Type::Vector(Box::new(inner)))
+            }
+            "cap" | "capability" => {
+                let operation = self.parse_ident()?;
+                if !self.eat(':') {
+                    return None;
+                }
+                let resource = self.parse_ident()?;
+                self.eat('>').then_some(Type::Capability(CapabilityType {
+                    operation,
+                    resource,
+                }))
+            }
+            "semantic" => {
+                let domain = self.parse_domain()?;
+                let id = if self.eat(',') {
+                    self.parse_ident()?
+                } else {
+                    String::new()
+                };
+                self.eat('>').then(|| Type::semantic(domain, id))
+            }
+            _ => None,
+        }
+    }
 }

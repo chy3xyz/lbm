@@ -22,6 +22,12 @@ use lbm_encoder::{encode_canonical, encode_to_canonical};
 use lbm_hash::{module_hash, sha256};
 use lbm_verifier::{VerificationReport, VerifiedModule, VerifyPolicy, verify};
 
+/// Compiler version, managed independently from the language version (§14.1).
+pub const COMPILER_VERSION: &str = "0.3.0";
+
+/// KnotLang language version (§14.1).
+pub const LANGUAGE_VERSION: &str = "0.1";
+
 /// Optimization level of the compiler.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum OptimizationLevel {

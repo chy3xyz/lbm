@@ -276,3 +276,135 @@ fn diagnostic_json_includes_related_locations() {
         "expected a K201 diagnostic with related locations: {json}"
     );
 }
+
+#[test]
+fn version_flags_print_stable_version_and_json() {
+    let expected = "knot 0.3.0 (KnotLang 0.1, KSIR 0.1, LBM 0.1)";
+    for flag in ["--version", "-V"] {
+        let (ok, stdout, stderr) = run(&[flag]);
+        assert!(ok, "knot {flag} failed: {stderr}");
+        assert_eq!(stdout.trim(), expected);
+    }
+
+    let (ok, stdout, _) = run(&["--version", "--json"]);
+    assert!(ok);
+    let json: serde_json::Value = serde_json::from_str(&stdout).expect("valid JSON");
+    assert_eq!(json["ok"], true);
+    assert_eq!(json["compiler_version"], "0.3.0");
+    assert_eq!(json["language_version"], "0.1");
+    assert_eq!(json["ksir_version"], "0.1");
+    assert_eq!(json["lbm_version"], "0.1");
+    assert_eq!(json["version"], expected);
+}
+
+#[test]
+fn explain_catalog_includes_descriptions() {
+    let (ok, stdout, _) = run(&["explain", "--json"]);
+    assert!(ok);
+    let json: serde_json::Value = serde_json::from_str(&stdout).expect("valid JSON");
+    assert_eq!(json["compiler_version"], "0.3.0");
+    let catalog = json["catalog"].as_array().expect("catalog array");
+    assert_eq!(catalog.len(), 14);
+    for entry in catalog {
+        assert!(entry["code"].is_string(), "missing code: {entry}");
+        assert!(
+            entry["description"]
+                .as_str()
+                .is_some_and(|s| !s.trim().is_empty()),
+            "missing description: {entry}"
+        );
+    }
+    assert_eq!(catalog[0]["code"], "K001");
+    assert_eq!(catalog[13]["code"], "K1001");
+
+    let (ok, stdout, _) = run(&["explain"]);
+    assert!(ok);
+    assert!(stdout.contains("K001"));
+    assert!(stdout.contains("K1001"));
+    assert!(stdout.contains("lexer"));
+}
+
+#[test]
+fn explain_with_file_reports_code_explanations() {
+    let (ok, stdout, _) = run(&["explain", &fixture(), "--json"]);
+    assert!(ok);
+    let json: serde_json::Value = serde_json::from_str(&stdout).expect("valid JSON");
+    assert_eq!(json["compiler_version"], "0.3.0");
+    assert!(
+        json["explanations"].is_array(),
+        "missing explanations: {json}"
+    );
+
+    let invalid = invalid_source();
+    let json = assert_failure_envelope(
+        &["explain", &invalid.to_string_lossy(), "--json"],
+        "explain",
+    );
+    let explanations = json["explanations"].as_array().expect("explanations");
+    assert!(!explanations.is_empty(), "missing explanations: {json}");
+    assert!(
+        explanations.iter().all(|e| e["description"]
+            .as_str()
+            .is_some_and(|s| !s.trim().is_empty())),
+        "empty explanation: {json}"
+    );
+    assert!(
+        json["diagnostics"]
+            .as_array()
+            .expect("diagnostics")
+            .iter()
+            .all(|d| d["description"].is_string()),
+        "diagnostics must carry code descriptions: {json}"
+    );
+}
+
+#[test]
+fn verify_rejects_source_input() {
+    let source = fixture();
+    let json = assert_failure_envelope(&["verify", &source, "--json"], "verify");
+    assert!(
+        json["error"]
+            .as_str()
+            .is_some_and(|s| s.contains("not") && s.contains("LBM0")),
+        "expected explicit LBM Binary requirement: {json}"
+    );
+    let (code, _, stderr) = run_with_code(&["verify", &source]);
+    assert_eq!(code, 1, "expected exit code 1, stderr: {stderr}");
+
+    let non_binary = temp_file("not-lbm.bin", b"KNOT source text\n");
+    let json = assert_failure_envelope(
+        &["verify", &non_binary.to_string_lossy(), "--json"],
+        "verify",
+    );
+    assert!(
+        json["error"].as_str().is_some_and(|s| s.contains("LBM0")),
+        "expected explicit LBM0 requirement: {json}"
+    );
+}
+
+#[test]
+fn successful_json_responses_include_compiler_version() {
+    let src = fixture();
+    let out = std::env::temp_dir().join(format!("knot-cli-version-{}.lbm", std::process::id()));
+    let bin = out.to_string_lossy().into_owned();
+    for args in [
+        vec!["check", &src, "--json"],
+        vec!["build", &src, "--out", &bin, "--json"],
+        vec!["explain", &src, "--json"],
+        vec!["inspect", &src, "--json"],
+        vec!["inspect", &bin, "--json"],
+        vec!["verify", &bin, "--json"],
+        vec!["run", &bin, "--json"],
+    ] {
+        let (ok, stdout, stderr) = run(&args);
+        assert!(ok, "knot {} failed: {stderr}", args.join(" "));
+        let json: serde_json::Value = serde_json::from_str(&stdout).expect("valid JSON");
+        assert_eq!(
+            json["compiler_version"],
+            "0.3.0",
+            "missing compiler_version in `{}`: {json}",
+            args.join(" ")
+        );
+    }
+    let _ = fs::remove_file(&out);
+}

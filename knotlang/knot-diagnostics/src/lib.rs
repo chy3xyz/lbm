@@ -106,6 +106,40 @@ impl DiagnosticCode {
             Self::K1001 => "LBM verification failed",
         }
     }
+
+    /// Stable explanation of the code for `knot explain` (ARCH-003 §12.2).
+    pub const fn description(&self) -> &'static str {
+        match *self {
+            Self::K001 => {
+                "The source contains a character or token that the lexer cannot recognize."
+            }
+            Self::K101 => "The source does not conform to the KnotLang grammar.",
+            Self::K201 => {
+                "A referenced name cannot be resolved, or an identifier is declared more than once."
+            }
+            Self::K301 => "An expression or declaration violates the KnotLang type rules.",
+            Self::K401 => {
+                "The material domain declaration is missing required properties, states or effects (H1)."
+            }
+            Self::K501 => "The symbol domain mapping is missing or invalid (H2).",
+            Self::K601 => {
+                "A meaning declaration lacks the required authorization or capability (H3)."
+            }
+            Self::K701 => {
+                "A material-symbol relation does not satisfy its declared mapping rule (H4)."
+            }
+            Self::K702 => {
+                "A symbol-meaning relation does not satisfy its declared mapping rule (H5)."
+            }
+            Self::K703 => {
+                "A material-meaning relation does not satisfy its declared mapping rule (H6)."
+            }
+            Self::K704 => "The three-source harmony relations are not globally consistent (H7).",
+            Self::K801 => "KSIR cannot be lowered to BSIR for the target LBM version.",
+            Self::K901 => "The lowered module cannot be encoded into a canonical LBM 0.1 binary.",
+            Self::K1001 => "The independent LBM verifier rejected the binary.",
+        }
+    }
 }
 
 impl fmt::Display for DiagnosticCode {
@@ -270,6 +304,44 @@ impl Diagnostic {
     /// True when this diagnostic blocks compilation.
     pub fn is_error(&self) -> bool {
         self.severity == Severity::Error
+    }
+
+    /// Render a human-readable diagnostic including `code`, `severity`,
+    /// `category`, `line:column` location, `message`, `help` and `related`
+    /// locations (ARCH-003 §12.2).
+    ///
+    /// When `source` is supplied and its `knot_source::SourceFile::id`
+    /// matches the span, locations are formatted as `name:line:column`.
+    /// Without a matching source, the raw [`Span`] is shown instead.
+    pub fn render(&self, source: Option<&knot_source::SourceFile>) -> String {
+        let mut text = format!(
+            "{}[{}] {} at {}: {}",
+            self.severity.as_str(),
+            self.code,
+            self.category.as_str(),
+            render_location(source, self.span),
+            self.message
+        );
+        if let Some(help) = &self.help {
+            text.push_str(&format!("\n  help: {help}"));
+        }
+        for related in &self.related {
+            text.push_str(&format!(
+                "\n  related [{}] at {}: {}",
+                related.code,
+                render_location(source, related.span),
+                related.message
+            ));
+        }
+        text
+    }
+}
+
+fn render_location(source: Option<&knot_source::SourceFile>, span: Option<Span>) -> String {
+    match (source, span) {
+        (Some(source), Some(span)) if span.source_id == source.id => source.location(span.start),
+        (_, Some(span)) => span.to_string(),
+        (_, None) => "<unknown>".to_string(),
     }
 }
 
