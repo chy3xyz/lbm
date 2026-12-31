@@ -1,0 +1,175 @@
+// Scenario: deterministic Snake step kernel on LBM 0.2 Semantic Contract Stage A
+// Target: --target lbm02-sc (ABI 2), typed JSON entry inputs
+// Run: scripts/examples.sh --example snake-kernel
+// Interactive / replay host: python3 examples/knotlang/06-snake-kernel/play.py
+//
+// KnotLang owns one pure, verifiable transition step. Frame loop, keyboard and
+// rendering live in the host (see play.py): Stage A has no loops, mutable
+// locals, I/O or branching helper inlining by design (V8, ARCH-003 §5, §9).
+
+module "knot.examples.snake_kernel";
+effect PURE;
+budget fuel 1000000 memory 1048576 timeout 1000 input 4096 output 4096 capcalls 0;
+
+material BoardCell {
+    property x: u64;
+    property y: u64;
+    state Ready;
+    effect PURE;
+}
+
+symbol BoardView {
+    representation Matrix;
+    source BoardCell;
+}
+
+meaning StepRule {
+    intent "pure deterministic snake step transition";
+    scope BoardCell;
+    priority 1;
+    authority Declared;
+    evidence PURE;
+    condition "state = Ready";
+}
+
+harmony material_symbol BoardCell -> BoardView { mapping "grid projection"; }
+harmony symbol_meaning BoardView -> StepRule { condition "declared intent"; }
+harmony material_meaning BoardCell -> StepRule { condition "state = Ready"; }
+
+type Point { property x: u64; property y: u64; }
+type GameEvent { Running; Ate; Crashed; }
+type StepResult {
+    property event: GameEvent;
+    property code: u64;
+    property body: [Point; 16];
+    property len: u64;
+    property food: Point;
+    property dir: u64;
+    property score: u64;
+}
+
+// Stage A helper inlining allows let-bindings and a single return expression,
+// not branching statements; all branches therefore live in `main`.
+fn turn_dir(dir: u64, turn: u64) -> u64 {
+    let table: [u64; 12] = [0, 1, 2, 3, 3, 0, 1, 2, 1, 2, 3, 0];
+    return table[turn * 4 + dir];
+}
+
+fn next_head(body: [Point; 16], nd: u64) -> Point {
+    let h: Point = body[0];
+    let c: [Point; 4] = [
+        Point { x: h.x, y: h.y - 1 },
+        Point { x: h.x + 1, y: h.y },
+        Point { x: h.x, y: h.y + 1 },
+        Point { x: h.x - 1, y: h.y },
+    ];
+    return c[nd];
+}
+
+fn wall_hit(head: Point, nd: u64, width: u64, height: u64) -> bool {
+    let up: bool = nd == 0 && head.y == 0;
+    let right: bool = nd == 1 && head.x + 1 >= width;
+    let down: bool = nd == 2 && head.y + 1 >= height;
+    let left: bool = nd == 3 && head.x == 0;
+    return up || right || down || left;
+}
+
+// Functional body shift: new_body = [head, old[0], ..., old[14]].
+// Unrolled to 16 constant slots because Stage A rejects unbounded loops.
+fn shift_body(body: [Point; 16], head: Point) -> [Point; 16] {
+    let b1: [Point; 16] = array_set(body, 15, body[14]);
+    let b2: [Point; 16] = array_set(b1, 14, body[13]);
+    let b3: [Point; 16] = array_set(b2, 13, body[12]);
+    let b4: [Point; 16] = array_set(b3, 12, body[11]);
+    let b5: [Point; 16] = array_set(b4, 11, body[10]);
+    let b6: [Point; 16] = array_set(b5, 10, body[9]);
+    let b7: [Point; 16] = array_set(b6, 9, body[8]);
+    let b8: [Point; 16] = array_set(b7, 8, body[7]);
+    let b9: [Point; 16] = array_set(b8, 7, body[6]);
+    let b10: [Point; 16] = array_set(b9, 6, body[5]);
+    let b11: [Point; 16] = array_set(b10, 5, body[4]);
+    let b12: [Point; 16] = array_set(b11, 4, body[3]);
+    let b13: [Point; 16] = array_set(b12, 3, body[2]);
+    let b14: [Point; 16] = array_set(b13, 2, body[1]);
+    let b15: [Point; 16] = array_set(b14, 1, body[0]);
+    return array_set(b15, 0, head);
+}
+
+// Pure boolean expression over body[0..limit).
+fn hits_body(body: [Point; 16], limit: u64, head: Point) -> bool {
+    let h0: bool = limit > 0 && body[0] == head;
+    let h1: bool = limit > 1 && body[1] == head;
+    let h2: bool = limit > 2 && body[2] == head;
+    let h3: bool = limit > 3 && body[3] == head;
+    let h4: bool = limit > 4 && body[4] == head;
+    let h5: bool = limit > 5 && body[5] == head;
+    let h6: bool = limit > 6 && body[6] == head;
+    let h7: bool = limit > 7 && body[7] == head;
+    let h8: bool = limit > 8 && body[8] == head;
+    let h9: bool = limit > 9 && body[9] == head;
+    let h10: bool = limit > 10 && body[10] == head;
+    let h11: bool = limit > 11 && body[11] == head;
+    let h12: bool = limit > 12 && body[12] == head;
+    let h13: bool = limit > 13 && body[13] == head;
+    let h14: bool = limit > 14 && body[14] == head;
+    let h15: bool = limit > 15 && body[15] == head;
+    return h0 || h1 || h2 || h3 || h4 || h5 || h6 || h7 || h8 || h9 || h10 || h11 || h12 || h13 || h14 || h15;
+}
+
+fn body_blocked(body: [Point; 16], len: u64, new_head: Point, ate: bool) -> bool {
+    let tail: Point = body[len - 1];
+    let hit_all: bool = hits_body(body, len, new_head);
+    return hit_all && (ate || !(tail == new_head));
+}
+
+fn food_candidate(width: u64, height: u64, salt: u64) -> Point {
+    return Point { x: (salt * 13 + 7) % width, y: (salt * 29 + 11) % height };
+}
+
+fn crashed_result(body: [Point; 16], len: u64, food: Point, dir: u64) -> StepResult {
+    return StepResult { event: GameEvent::Crashed, code: 2, body: body, len: len, food: food, dir: dir, score: 0 };
+}
+
+fn running_result(body: [Point; 16], len: u64, food: Point, dir: u64) -> StepResult {
+    return StepResult { event: GameEvent::Running, code: 0, body: body, len: len, food: food, dir: dir, score: 0 };
+}
+
+fn ate_result(body: [Point; 16], len: u64, food: Point, dir: u64) -> StepResult {
+    return StepResult { event: GameEvent::Ate, code: 1, body: body, len: len, food: food, dir: dir, score: 10 };
+}
+
+// turn: 0 = keep, 1 = left 90 degrees, 2 = right 90 degrees.
+// Direct 180-degree reversal is never generated by the host.
+fn main(body: [Point; 16], len: u64, food: Point, dir: u64, turn: u64, width: u64, height: u64, tick: u64) -> StepResult {
+    if len == 0 || len > 16 || dir > 3 || turn > 2 || width == 0 || height == 0 {
+        return crashed_result(body, len, food, dir);
+    }
+    let nd: u64 = turn_dir(dir, turn);
+    let head: Point = body[0];
+    let new_head: Point = next_head(body, nd);
+    if wall_hit(head, nd, width, height) {
+        return crashed_result(body, len, food, nd);
+    }
+    let ate: bool = new_head == food;
+    if body_blocked(body, len, new_head, ate) {
+        return crashed_result(body, len, food, nd);
+    }
+    let moved: [Point; 16] = shift_body(body, new_head);
+    if ate {
+        let grown_len: u64 = len + 1;
+        let f0: Point = food_candidate(width, height, tick + 1);
+        if len < 16 && !(hits_body(moved, grown_len, f0)) {
+            return ate_result(moved, grown_len, f0, nd);
+        }
+        let f1: Point = food_candidate(width, height, tick + 2);
+        if len < 16 && !(hits_body(moved, grown_len, f1)) {
+            return ate_result(moved, grown_len, f1, nd);
+        }
+        let f2: Point = food_candidate(width, height, tick + 3);
+        if len < 16 {
+            return ate_result(moved, grown_len, f2, nd);
+        }
+        return ate_result(moved, len, f0, nd);
+    }
+    return running_result(moved, len, food, nd);
+}

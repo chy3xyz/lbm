@@ -57,7 +57,7 @@ Assertions performed by the script:
 6. Structured value-level expressions under `--target lbm01` fail with
    `K301` naming `ADR-034` and `--target lbm02-sc`.
 7. Golden vectors `knotlang.json` (36, digest `ca646fdb…`) and
-   `knotlang-0.2.json` (24, digest `6ef3738f…`) both pass `--check --replay`;
+   `knotlang-0.2.json` (24, digest `3abb2343…`) both pass `--check --replay`;
    the 0.1 and 0.2 differential suites pass against independent Rust oracles.
 
 ## S2 — Performance: dual-stack regression gates

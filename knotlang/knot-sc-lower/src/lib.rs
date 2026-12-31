@@ -62,6 +62,8 @@ pub(crate) struct Lowerer {
     codegen_ordered: Option<Vec<knot_ksir::KsirFunction>>,
     codegen_params: Option<Vec<lbm_sc_core::ScType>>,
     codegen_param_names: Option<BTreeMap<String, usize>>,
+    codegen_local_slots: Option<BTreeMap<String, usize>>,
+    codegen_next_local: usize,
     codegen_terminated: bool,
 }
 
@@ -85,6 +87,8 @@ pub fn lower_stage_a(
         codegen_ordered: None,
         codegen_params: None,
         codegen_param_names: None,
+        codegen_local_slots: None,
+        codegen_next_local: 0,
         codegen_terminated: false,
     };
 

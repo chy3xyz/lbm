@@ -2,8 +2,9 @@
 
 `examples/knotlang/` contains runnable examples organized around the things
 KnotLang does best: three-source Harmony evidence, deny-by-default capability
-authority, deterministic multi-file linking, Stage A structured values, and
-fail-closed rejection of unsound programs.
+authority, deterministic multi-file linking, Stage A structured values,
+deterministic step-kernel game logic, and fail-closed rejection of unsound
+programs.
 
 Run the entire suite with independent oracles and determinism checks:
 
@@ -19,6 +20,8 @@ Or run one example:
 ./scripts/examples.sh --example multi-module
 ./scripts/examples.sh --example structured-domain
 ./scripts/examples.sh --example fail-closed
+./scripts/examples.sh --example snake-kernel
+python3 examples/knotlang/06-snake-kernel/play.py --interactive
 ```
 
 Artifacts are written to `target/examples/` (override with `EXAMPLES_OUT`).
@@ -31,6 +34,7 @@ The suite is also part of `./scripts/check.sh` and CI.
 | `03-multi-module` | LBM 0.1 | `import "math"` → `import "policy"` topological link, cross-module functions and three-source declarations | DFS module order `policy → math → main`; 2 identical builds; 6 oracle inputs including overflow trap; editing transitive `policy.knot` changes `source_hash`, `ksir_hash` and `binary_hash`; import cycle rejected |
 | `04-structured-domain` | LBM 0.2 Stage A | `struct`, `enum`, fixed arrays, typed JSON entry inputs, functional `array_set`, `case_of`/`payload_of`, stable trap classification | 2 identical builds; `knot verify --target lbm02-sc` and independent `lbm-sc-cli verify/inspect/run` agree on `module_hash` / `semantic_contract_hash` / `evidence_digest`; 7 typed-JSON inputs against a Python oracle; `SC-T005` trap; malformed input, explicit cross-ABI mismatch and mutated binary all fail closed |
 | `05-fail-closed` | LBM 0.1 / 0.2 | Structured syntax under 0.1, external material effects, `authority Verified` | `K301` + `ADR-034` + `--target lbm02-sc`; H1–H7 `Undetermined` never promoted (`K401`/`K701`–`K704`); `K601` refuses compiler-minted `Verified` authority |
+| `06-snake-kernel` | LBM 0.2 Stage A | Pure deterministic Snake `step` kernel: `Point`/`StepResult` structs, `GameEvent` enum, 16-slot fixed body with functional `array_set` shift, self/wall collision, deterministic food respawn; host (`play.py`) owns the frame loop, keyboard and ASCII rendering | 7 oracle steps across eating, turning, wall crash and self collision; deterministic `evidence_digest` on replay; 6 fail-closed negatives (invalid `len`/`dir`/`turn`/`width`, malformed JSON, explicit cross-ABI mismatch); independent `lbm-sc-cli` verification and evidence match |
 
 ## Notes
 
@@ -42,6 +46,11 @@ The suite is also part of `./scripts/check.sh` and CI.
   `status: Trapped(TrapCode(1))`. Under 0.2, a trap produces
   `ok: false` with `evidence.status: TRAPPED(SC-Tnnn)` and exit code 1,
   preserving the full evidence envelope.
+* `06-snake-kernel` demonstrates the intended split for interactive programs:
+  Stage A has no loops, mutable variables or I/O (§6 V8), so KnotLang owns the
+  verified, deterministic per-tick transition while the host owns the frame
+  loop, input and rendering. The Python oracle re-implements the rules
+  independently; every step is checked against the compiled `LBM02SC` binary.
 * These examples are capability demos, not production evidence. They do not
   replace ADR-020 external security review, ADR-023 / ADR-034 D9 72-hour fuzz
   campaigns, or real production rollout records. `pilot ready / production

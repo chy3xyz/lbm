@@ -437,3 +437,110 @@ fn main(p: Point, receipts: [Receipt; 2]) -> u64 {
         );
     }
 }
+
+#[test]
+fn stage_a_cfg_fallthrough_local_slots_and_same_name_parameters() {
+    use lbm_sc_core::{ScValue, parse_typed_inputs};
+
+    // Exercises three Stage A codegen repairs at once:
+    //   1. A 5-term short-circuit OR chain whose terms contain AND (V3 CFG
+    //      fallthrough must be `block_index + 1` on every nested branch).
+    //   2. `let` materialised into LOAD_LOCAL/STORE_LOCAL slots instead of
+    //      exponential expression substitution (MAX_INLINE_DEPTH).
+    //   3. Callee parameters sharing names with caller parameters and locals
+    //      (resolve_vars must not self-capture on runtime slots).
+    let source = program(
+        r#"type Flags { property a: bool; property b: bool; property c: bool; property d: bool; property e: bool; }
+
+fn turn_dir(dir: u64, turn: u64) -> u64 {
+    let table: [u64; 12] = [0, 1, 2, 3, 3, 0, 1, 2, 1, 2, 3, 0];
+    return table[turn * 4 + dir];
+}
+
+fn bump(shifted: u64, turn: u64) -> u64 {
+    let next: u64 = turn_dir(shifted, turn);
+    return next + 1;
+}
+
+fn any_flag(f: Flags) -> bool {
+    let p0: bool = f.a && f.b;
+    let p1: bool = f.b && f.c;
+    let p2: bool = f.c && f.d;
+    let p3: bool = f.d && f.e;
+    let p4: bool = f.e && f.a;
+    return p0 || p1 || p2 || p3 || p4;
+}
+
+fn main(dir: u64, turn: u64, f: Flags) -> u64 {
+    let d0: u64 = turn_dir(dir, turn);
+    let d1: u64 = turn_dir(dir, turn);
+    let d2: u64 = bump(d0, turn);
+    let d3: u64 = bump(d1, turn);
+    let d4: u64 = d2 + d3;
+    let d5: u64 = d4 + d0;
+    let d6: u64 = d5 + d1;
+    let d7: u64 = d6 + d2;
+    let d8: u64 = d7 + d3;
+    let shifted: u64 = turn_dir(dir, turn);
+    let bumped: u64 = bump(shifted, turn);
+    let total: u64 = d8 + bumped;
+    if any_flag(f) {
+        return total + 100;
+    }
+    return total;
+}"#,
+    );
+    let config = config();
+    let artifact = compile(&source, &config).expect("nested short-circuit + local slots compile");
+    let verified = verify(&artifact.binary, &sc_policy_from(&config.policy))
+        .expect("independent 0.2 verifier accepts nested short-circuit CFG");
+    let ph = policy_hash(&config);
+    let table = [0u64, 1, 2, 3, 3, 0, 1, 2, 1, 2, 3, 0];
+    for dir in 0..4u64 {
+        for turn in 0..3u64 {
+            for mask in 0..32u64 {
+                let (a, b, c, d, e) = (
+                    mask & 1 != 0,
+                    mask & 2 != 0,
+                    mask & 4 != 0,
+                    mask & 8 != 0,
+                    mask & 16 != 0,
+                );
+                let json = serde_json::json!([
+                    dir, turn,
+                    {"a": a, "b": b, "c": c, "d": d, "e": e}
+                ])
+                .to_string();
+                let inputs =
+                    parse_typed_inputs(&json, verified.module()).expect("typed inputs decode");
+                let mut host = DenyAllHost;
+                let outcome = run(&verified, &inputs, &mut host, ph);
+                let d0 = table[(turn * 4 + dir) as usize];
+                let d1 = d0;
+                let d2 = table[(turn * 4 + d0) as usize] + 1;
+                let d3 = d2;
+                let d8 = ((((d2 + d3) + d0) + d1) + d2) + d3;
+                let bumped = table[(turn * 4 + d0) as usize] + 1;
+                let mut expected = d8 + bumped;
+                let mut any = false;
+                for pair in [(a, b), (b, c), (c, d), (d, e), (e, a)] {
+                    any |= pair.0 && pair.1;
+                }
+                if any {
+                    expected += 100;
+                }
+                assert_eq!(
+                    outcome.result.status,
+                    RunStatus::Returned,
+                    "input JSON: {json}"
+                );
+                assert_eq!(
+                    outcome.result.outputs,
+                    vec![ScValue::U64(expected)],
+                    "differential divergence for input JSON: {json}"
+                );
+                assert_eq!(outcome.evidence.abi_version, 2);
+            }
+        }
+    }
+}

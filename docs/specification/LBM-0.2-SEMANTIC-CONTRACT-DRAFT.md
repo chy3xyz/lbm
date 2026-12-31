@@ -112,7 +112,11 @@ static type table before execution (V3). No implicit casts are permitted;
 mismatched tags or types fail verification, not execution. Instructions use a
 stack-typed SSA-free basic-block form: `Jump { target }` and
 `BranchIf { target }` address block indices, and every block declares its
-exact `input_types` so join stacks must be identical.
+exact `input_types` so join stacks must be identical. For `BranchIf`, the
+false-path fallthrough is the immediately following block (`block_index + 1`);
+code generators must lay out nested branches so this contract holds on every
+reachable branch block, and V3 propagates local-slot states along both the
+target and the fallthrough edge.
 
 | Proposed opcode | Operands | Stack effect | Failure mode |
 |---|---|---|---|
@@ -130,9 +134,12 @@ exact `input_types` so join stacks must be identical.
 Local slots are append-only opcode 33 (`LOAD_LOCAL`) and 34 (`STORE_LOCAL`),
 so existing `LBM02SC` binaries keep byte-identical encodings and module hashes.
 At function entry, parameters are moved from the entry stack into local slots
-`0..params.len()` by reverse-order `STORE_LOCAL`; `LOAD_LOCAL` pushes a copy
-with free-copy semantics, allowing any parameter or preceding `let` binding to
-be read at any stack depth without stack permutation. V3 computes a monotone
+`0..params.len()` by reverse-order `STORE_LOCAL`; each subsequent `let` binding
+is materialised into the next free slot by `STORE_LOCAL` rather than expanded
+as a substituting expression at every use, so nested calls and long binding
+chains stay linear in generated size. `LOAD_LOCAL` pushes a copy with
+free-copy semantics, allowing any parameter or preceding `let` binding to be
+read at any stack depth without stack permutation. V3 computes a monotone
 CFG fixpoint of local slot types and rejects any `LOAD_LOCAL` whose slot is not
 initialized with the same type on every reaching path.
 

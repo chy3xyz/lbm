@@ -10,6 +10,29 @@ with every entry.
 
 ### Added
 
+- **Deterministic Snake step kernel example (`06-snake-kernel`) and Stage A
+  CFG / local-slot / substitution repairs.** New `examples/knotlang/06-snake-kernel/`
+  implements a pure, verifiable per-tick Snake transition in 0.2 Stage A
+  (`Point`/`StepResult` structs, `GameEvent` enum, fixed 16-slot body shifted
+  with functional `array_set`, wall/self collision, deterministic food respawn)
+  plus `play.py` as the host frame loop, keyboard driver, ASCII renderer and
+  independent Python oracle. Because Stage A has no loops, mutable locals or
+  I/O, KnotLang owns the verified step while the host owns the game loop.
+  Authoring the example exposed and fixed three real Stage A codegen defects:
+  (1) `BranchIf` blocks are now laid out so the fallthrough is always
+  `block_index + 1` as V3 assumes, fixing false `LoadLocal` uninitialized
+  errors on 4+-term nested short-circuit chains; (2) `let` bindings are
+  materialised into `STORE_LOCAL`/`LOAD_LOCAL` slots instead of substituting
+  their expression trees at every use, keeping nested helper calls linear and
+  avoiding `MAX_INLINE_DEPTH`; (3) `resolve_vars` no longer captures caller
+  runtime parameter or local slot names when callee parameters share them.
+  New differential regression
+  `stage_a_cfg_fallthrough_local_slots_and_same_name_parameters` (4×3×32 = 384
+  oracle checks); E6 wired into `scripts/examples.sh` and `scripts/check.sh`.
+  809 tests total; 0.2 golden vectors regenerated (`3abb2343…`) while frozen 0.1
+  vectors (`ca646fdb…`) and pilot snapshot (`a21a745d…`) are unchanged;
+  `pilot ready / production blocked` unchanged.
+
 - **Runnable KnotLang examples and full example acceptance suite.** New
   `examples/knotlang/` with five scenario-focused examples covering KnotLang's
   strengths: `01-harmony-ledger` (three-source H1–H7 Harmony + pure

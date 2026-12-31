@@ -1627,7 +1627,7 @@ fn production_evidence_tooling_is_recorded() {
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("ADR-031"));
     assert!(roadmap.contains("Production validation evidence tooling (ADR-031)"));
-    assert!(roadmap.contains("808 passing"));
+    assert!(roadmap.contains("809 passing"));
     let gate_doc = read("docs/security/RELEASE-GATE.md");
     for needle in [
         "Optional evidence promotion",
@@ -1766,13 +1766,13 @@ fn trust_hardening_batch_is_recorded() {
 
     let readme = read("README.md");
     assert!(readme.contains("ADR-032"));
-    assert!(readme.contains("808 tests"));
+    assert!(readme.contains("809 tests"));
     let changelog = read("CHANGELOG.md");
     assert!(changelog.contains("0.1.1 trust-hardening batch (ADR-032)"));
     assert!(changelog.contains("431 total"));
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("0.1.1 trust-hardening batch (ADR-032)"));
-    assert!(roadmap.contains("808 passing"));
+    assert!(roadmap.contains("809 passing"));
 }
 
 #[test]
@@ -1860,13 +1860,13 @@ fn capability_demo_scenarios_and_sc_benchmark_gate() {
 
     let readme = read("README.md");
     assert!(readme.contains("docs/guide/DEMO-SCENARIOS.md"));
-    assert!(readme.contains("808 tests"));
+    assert!(readme.contains("809 tests"));
     assert!(readme.contains("./scripts/bench-sc.sh 2.0"));
     let changelog = read("CHANGELOG.md");
     assert!(changelog.contains("lbm-sc-bench"));
     assert!(changelog.contains("Stage A same-named and permuted helper parameters"));
     let roadmap = read("docs/ROADMAP-production.md");
-    assert!(roadmap.contains("808 passing"));
+    assert!(roadmap.contains("809 passing"));
     assert!(roadmap.contains("Capability demo scenarios"));
     assert!(
         read("docs/guide/KNOTLANG.md").contains("Capability demos and 0.2 performance baseline")
@@ -1929,4 +1929,49 @@ fn knotlang_examples_suite_and_stage_a_local_type_repair() {
             .contains("stage_a_trap_envelope_exits_nonzero_with_evidence")
     );
     assert!(read("knotlang/knot-cli/src/main.rs").contains("std::process::exit(1)"));
+}
+
+#[test]
+fn snake_kernel_example_and_stage_a_cfg_local_slot_repair() {
+    let read = |rel: &str| {
+        fs::read_to_string(repo_root().join(rel))
+            .unwrap_or_else(|e| panic!("cannot read {rel}: {e}"))
+    };
+    for path in [
+        "examples/knotlang/06-snake-kernel/main.knot",
+        "examples/knotlang/06-snake-kernel/play.py",
+    ] {
+        assert!(
+            read(path).len() > 100,
+            "snake-kernel artifact missing: {path}"
+        );
+    }
+    let kernel = read("examples/knotlang/06-snake-kernel/main.knot");
+    assert!(kernel.contains("module \"knot.examples.snake_kernel\""));
+    assert!(kernel.contains("type GameEvent"));
+    assert!(kernel.contains("type StepResult"));
+    assert!(kernel.contains("array_set"));
+    assert!(kernel.contains("harmony material_symbol"));
+    assert!(kernel.contains("harmony symbol_meaning"));
+    assert!(kernel.contains("harmony material_meaning"));
+    assert!(kernel.contains("fn main(body: [Point; 16]"));
+    let examples = read("scripts/examples.sh");
+    assert!(examples.contains("snake-kernel"));
+    assert!(examples.contains("06-snake-kernel/play.py"));
+    assert!(read("docs/guide/EXAMPLES.md").contains("snake-kernel"));
+
+    // CFG fallthrough contract, local-slot `let` and runtime-slot substitution
+    // are the three Stage A repairs exercised by this example.
+    let codegen = read("knotlang/knot-sc-lower/src/codegen.rs");
+    assert!(codegen.contains("V3 CFG contract: `BranchIf` fallthrough is `block_index + 1`"));
+    assert!(codegen.contains("fn patch_target"));
+    assert!(codegen.contains("Materialise `let` into a real STORE_LOCAL slot"));
+    assert!(codegen.contains("codegen_local_slots"));
+    assert!(codegen.contains("is_runtime_slot"));
+    assert!(
+        read("tests/suite/tests/knotlang_sc_differential.rs")
+            .contains("stage_a_cfg_fallthrough_local_slots_and_same_name_parameters")
+    );
+    assert!(read("README.md").contains("snake-kernel"));
+    assert!(read("CHANGELOG.md").contains("snake-kernel"));
 }

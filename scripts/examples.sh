@@ -5,7 +5,7 @@
 #
 # Usage: scripts/examples.sh [--example <name>|all] [--out <dir>]
 # Examples: harmony-ledger, capability-authority, multi-module,
-#           structured-domain, fail-closed
+#           structured-domain, fail-closed, snake-kernel
 #
 # All generated artifacts stay under target/examples (or EXAMPLES_OUT).
 set -euo pipefail
@@ -34,7 +34,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 case "$EXAMPLE" in
-  all | harmony-ledger | capability-authority | multi-module | structured-domain | fail-closed) ;;
+  all | harmony-ledger | capability-authority | multi-module | structured-domain | fail-closed | snake-kernel) ;;
   *) echo "examples: unknown example $EXAMPLE" >&2; exit 2 ;;
 esac
 
@@ -319,6 +319,39 @@ print("  E5: K301+ADR-034, H1-H7 Undetermined (no promotion), K601 Verified auth
 PY
 }
 
+snake_kernel() {
+  echo
+  echo "=== E6 snake-kernel: deterministic 0.2 step kernel + host frame loop + oracle ==="
+  local dir="$OUT/snake-kernel"
+  mkdir -p "$dir"
+  python3 "$ROOT/06-snake-kernel/play.py" --knot "$KNOT" --binary "$dir/snake.lbm02sc" \
+    --replay --out "$dir"
+  # Independent 0.2 TCB verification and execution of the same binary.
+  "$SC_CLI" verify "$dir/snake.lbm02sc" > "$dir/sc-verify.json"
+  local body_json
+  body_json="$(python3 -c 'import json;print(json.dumps([{"x":3,"y":3},{"x":2,"y":3},{"x":1,"y":3}]+[{"x":0,"y":0}]*13))')"
+  local input="[$body_json,3,{\"x\":4,\"y\":3},1,0,8,8,1]"
+  expect_ok "$dir/knot-run.json" run --target lbm02-sc "$dir/snake.lbm02sc" --input "$input"
+  "$SC_CLI" run "$dir/snake.lbm02sc" --input "$input" > "$dir/sc-run.json"
+  python3 - "$dir" <<'PY'
+import json, pathlib, sys
+d = pathlib.Path(sys.argv[1])
+load = lambda n: json.loads((d / n).read_text())
+replay = load("replay.json")
+s = replay["summary"]
+assert s["score"] == 20 and s["steps"] == 7 and s["final_len"] == 5 and s["negative_cases"] == 6, s
+assert len(replay["frames"]) == 6, len(replay["frames"])
+assert s["evidence_digest_tick_3"] == replay["frames"][2]["evidence"]["evidence_digest"]
+sv, kr, sr = load("sc-verify.json"), load("knot-run.json"), load("sc-run.json")
+assert sv["accepted"] and sv["module_hash"] == s["binary_hash"]
+assert sv["semantic_contract_hash"] == s["semantic_contract_hash"]
+assert kr["evidence_digest"] == sr["evidence_digest"], "independent TCB evidence diverges"
+assert kr["evidence"]["abi_version"] == 2 and kr["evidence"]["status"] == "RETURNED"
+assert kr["outputs"][0][1] == 1 and kr["outputs"][0][3] == 4 and kr["outputs"][0][6] == 10
+print("  E6: 7 oracle steps, 6 fail-closed cases, deterministic evidence, independent TCB match")
+PY
+}
+
 case "$EXAMPLE" in
   all)
     harmony_ledger
@@ -326,12 +359,14 @@ case "$EXAMPLE" in
     multi_module
     structured_domain
     fail_closed
+    snake_kernel
     ;;
   harmony-ledger) harmony_ledger ;;
   capability-authority) capability_authority ;;
   multi-module) multi_module ;;
   structured-domain) structured_domain ;;
   fail-closed) fail_closed ;;
+  snake-kernel) snake_kernel ;;
 esac
 
 echo

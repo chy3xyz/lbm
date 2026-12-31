@@ -442,7 +442,7 @@ argument order. Covered by
 
 ## Runnable examples
 
-`examples/knotlang/` provides five scenario-oriented examples with a dedicated
+`examples/knotlang/` provides six scenario-oriented examples with a dedicated
 acceptance runner (`./scripts/examples.sh`, documented in
 `docs/guide/EXAMPLES.md`):
 
@@ -458,6 +458,22 @@ acceptance runner (`./scripts/examples.sh`, documented in
    independent `lbm-sc-cli` evidence agreement and `SC-T005` trap.
 5. `05-fail-closed` — `K301`/`ADR-034`, `Undetermined` Harmony and `K601`
    forged `Verified` authority.
+6. `06-snake-kernel` — a deterministic Snake step kernel on Stage A: fixed 16
+   slot body shifted with functional `array_set`, `GameEvent` enum, wall/self
+   collision and deterministic food respawn; `play.py` drives the frame loop,
+   keyboard and ASCII rendering and checks every step against an independent
+   Python oracle.
+
+Stage A rejects unbounded loops, mutable locals and I/O (§6 V8), so
+interactive programs follow this split: KnotLang compiles, independently
+verifies and executes the pure per-tick transition (typed JSON structured
+state in, structured `StepResult` out, with `abi_version: 2` and
+`semantic_contract_hash` evidence), while the host owns the event loop,
+rendering and runtime state. `let` bindings are materialised into
+`STORE_LOCAL`/`LOAD_LOCAL` slots and every `BranchIf` fallthrough is the
+immediately following block so nested short-circuit chains pass V3; caller
+runtime parameter and local slot names are never captured by callee
+substitution.
 
 `scripts/check.sh` runs the full example suite on every CI job. Under 0.2, a
 trap envelope reports `ok: false` with `evidence.status: TRAPPED(SC-Tnnn)` and

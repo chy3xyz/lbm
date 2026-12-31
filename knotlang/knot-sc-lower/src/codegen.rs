@@ -57,6 +57,19 @@ impl BlockBuilder {
         self.current = index;
     }
 
+    /// Back-patch a placeholder `Jump`/`BranchIf` target once its block exists.
+    fn patch_target(&mut self, block: usize, instr: usize, target: usize) -> Result<(), ()> {
+        let op = &mut self.blocks[block].instructions[instr].op;
+        let target = u32::try_from(target).map_err(|_| ())?;
+        match op {
+            ScOp::Jump { target: slot } | ScOp::BranchIf { target: slot } => {
+                *slot = target;
+                Ok(())
+            }
+            _ => Err(()),
+        }
+    }
+
     fn is_terminated(&self) -> bool {
         self.blocks[self.current]
             .instructions
@@ -175,6 +188,8 @@ impl Lowerer {
         self.codegen_ordered = Some(ordered.to_vec());
         self.codegen_params = Some(params.clone());
         self.codegen_param_names = Some(param_names.clone());
+        self.codegen_local_slots = Some(BTreeMap::new());
+        self.codegen_next_local = params.len();
         self.codegen_terminated = false;
         // Move the entry stack (params in declaration order) into local slots
         // 0..params.len(). Popping from the top assigns slot `index` exactly
@@ -256,9 +271,33 @@ impl Lowerer {
                     );
                     return Err(());
                 }
+                // Materialise `let` into a real STORE_LOCAL slot instead of
+                // expanding its defining expression at every later use. This
+                // keeps nested helper calls linear in size and avoids
+                // MAX_INLINE_DEPTH on long let chains; V3 checks that every
+                // LOAD_LOCAL slot is initialized on all reaching paths.
+                let index = self.codegen_next_local;
+                if index >= MAX_LOCAL_SLOTS {
+                    self.reject(
+                        DiagnosticCode::K301,
+                        format!(
+                            "local `{name}` exceeds Stage A local slot limit ({MAX_LOCAL_SLOTS})"
+                        ),
+                        Some(*span),
+                    );
+                    return Err(());
+                }
+                self.codegen_next_local += 1;
                 self.emit_expr(value, env, builder, depth + 1)?;
-                builder.emit(ScOp::Pop, Some(*span));
-                env.insert(name.clone(), value.clone());
+                builder.emit(
+                    ScOp::StoreLocal {
+                        index: u32::try_from(index).unwrap_or(u32::MAX),
+                    },
+                    Some(*span),
+                );
+                if let Some(slots) = self.codegen_local_slots.as_mut() {
+                    slots.insert(name.clone(), index);
+                }
                 Ok(())
             }
             KsirStmt::Return { value, span } => {
@@ -306,59 +345,52 @@ impl Lowerer {
             } => {
                 self.emit_expr(condition, env, builder, depth + 1)?;
                 let base = builder.base_stack.clone();
-                let mut with_bool = base.clone();
-                with_bool.push(ScType::Bool);
-
-                // Fallthrough of BranchIf must be `current + 1`.
+                // V3 CFG contract: `BranchIf` fallthrough is `block_index + 1`.
+                // Create the else block immediately after the branch block and
+                // defer `then`/`join` until the else body is generated, so nested
+                // branches still keep their own fallthrough adjacent.
+                let branch_block = builder.current;
+                builder.emit(ScOp::BranchIf { target: 0 }, Some(*span));
+                let branch_instr = builder.blocks[branch_block].instructions.len() - 1;
                 let else_idx = builder.new_block(base.clone());
-                let then_idx = builder.new_block(base.clone());
                 let both_return = always_returns(then_body) && always_returns(else_body);
-                let join_idx = if both_return {
-                    None
-                } else {
-                    Some(builder.new_block(base.clone()))
-                };
-                builder.emit(
-                    ScOp::BranchIf {
-                        target: u32::try_from(then_idx).map_err(|_| ())?,
-                    },
-                    Some(*span),
-                );
 
                 builder.set_current(else_idx);
                 self.codegen_terminated = false;
                 let mut else_env = env.clone();
                 self.lower_stmts(else_body, &mut else_env, builder, depth + 1)?;
-                if let Some(join) = join_idx {
-                    if !self.codegen_terminated {
-                        builder.emit(
-                            ScOp::Jump {
-                                target: u32::try_from(join).map_err(|_| ())?,
-                            },
-                            Some(*span),
-                        );
-                    }
+                let mut else_jump = None;
+                if !both_return && !self.codegen_terminated {
+                    builder.emit(ScOp::Jump { target: 0 }, Some(*span));
+                    let b = builder.current;
+                    else_jump = Some((b, builder.blocks[b].instructions.len() - 1));
                 }
-                let _ = with_bool;
 
+                let then_idx = builder.new_block(base.clone());
+                builder.patch_target(branch_block, branch_instr, then_idx)?;
                 builder.set_current(then_idx);
                 self.codegen_terminated = false;
                 let mut then_env = env.clone();
                 self.lower_stmts(then_body, &mut then_env, builder, depth + 1)?;
-                if let Some(join) = join_idx {
-                    if !self.codegen_terminated {
-                        builder.emit(
-                            ScOp::Jump {
-                                target: u32::try_from(join).map_err(|_| ())?,
-                            },
-                            Some(*span),
-                        );
-                    }
-                    builder.set_current(join);
-                    self.codegen_terminated = false;
-                } else {
-                    self.codegen_terminated = true;
+                let mut then_jump = None;
+                if !both_return && !self.codegen_terminated {
+                    builder.emit(ScOp::Jump { target: 0 }, Some(*span));
+                    let b = builder.current;
+                    then_jump = Some((b, builder.blocks[b].instructions.len() - 1));
                 }
+                if both_return {
+                    self.codegen_terminated = true;
+                    return Ok(());
+                }
+                let join_idx = builder.new_block(base);
+                if let Some((b, i)) = else_jump {
+                    builder.patch_target(b, i, join_idx)?;
+                }
+                if let Some((b, i)) = then_jump {
+                    builder.patch_target(b, i, join_idx)?;
+                }
+                builder.set_current(join_idx);
+                self.codegen_terminated = false;
                 Ok(())
             }
         }
@@ -505,15 +537,20 @@ impl Lowerer {
                     }
                     None => name.clone(),
                 };
-                let param_index = self
-                    .codegen_param_names
+                let slot_index = self
+                    .codegen_local_slots
                     .as_ref()
-                    .and_then(|names| names.get(&slot_name).copied());
-                if let Some(index) = param_index {
+                    .and_then(|slots| slots.get(&slot_name).copied())
+                    .or_else(|| {
+                        self.codegen_param_names
+                            .as_ref()
+                            .and_then(|names| names.get(&slot_name).copied())
+                    });
+                if let Some(index) = slot_index {
                     if index >= MAX_LOCAL_SLOTS {
                         self.reject(
                             DiagnosticCode::K301,
-                            format!("runtime parameter `{name}` exceeds local slot limit"),
+                            format!("runtime local `{name}` exceeds local slot limit"),
                             span,
                         );
                         return Err(());
@@ -844,16 +881,14 @@ impl Lowerer {
         let mut input_with_bool = builder.base_stack.clone();
         input_with_bool.push(ScType::Bool);
         self.emit_expr(lhs, env, builder, depth + 1)?;
+        // V3 CFG contract: `BranchIf` fallthrough is `block_index + 1`, so the
+        // fallthrough block is created immediately after the branch and nested
+        // short-circuit blocks are appended only after it is emitted.
+        let branch_block = builder.current;
         builder.emit(ScOp::Dup, span);
+        builder.emit(ScOp::BranchIf { target: 0 }, span);
+        let branch_instr = builder.blocks[branch_block].instructions.len() - 1;
         let fallthrough = builder.new_block(input_with_bool.clone());
-        let rhs_block = builder.new_block(input_with_bool.clone());
-        let join = builder.new_block(input_with_bool);
-        builder.emit(
-            ScOp::BranchIf {
-                target: u32::try_from(rhs_block).map_err(|_| ())?,
-            },
-            span,
-        );
 
         // `false` lhs path (fallthrough).
         builder.set_current(fallthrough);
@@ -863,14 +898,12 @@ impl Lowerer {
         } else {
             self.emit_expr(rhs, env, builder, depth + 1)?;
         }
-        builder.emit(
-            ScOp::Jump {
-                target: u32::try_from(join).map_err(|_| ())?,
-            },
-            Some(rhs.span()),
-        );
+        builder.emit(ScOp::Jump { target: 0 }, Some(rhs.span()));
+        let fallthrough_jump_block = builder.current;
 
         // `true` lhs path (branch target).
+        let rhs_block = builder.new_block(input_with_bool.clone());
+        builder.patch_target(branch_block, branch_instr, rhs_block)?;
         builder.set_current(rhs_block);
         builder.emit(ScOp::Pop, span);
         if op == KsirBinaryOp::Or {
@@ -878,12 +911,14 @@ impl Lowerer {
         } else {
             self.emit_expr(rhs, env, builder, depth + 1)?;
         }
-        builder.emit(
-            ScOp::Jump {
-                target: u32::try_from(join).map_err(|_| ())?,
-            },
-            Some(rhs.span()),
-        );
+        builder.emit(ScOp::Jump { target: 0 }, Some(rhs.span()));
+        let rhs_jump_block = builder.current;
+        let rhs_jump_instr = builder.blocks[rhs_jump_block].instructions.len() - 1;
+
+        let join = builder.new_block(input_with_bool);
+        let fallthrough_jump_instr = builder.blocks[fallthrough_jump_block].instructions.len() - 1;
+        builder.patch_target(fallthrough_jump_block, fallthrough_jump_instr, join)?;
+        builder.patch_target(rhs_jump_block, rhs_jump_instr, join)?;
         builder.set_current(join);
         Ok(())
     }
@@ -982,10 +1017,30 @@ impl Lowerer {
         use KsirExpr as E;
         Ok(match expr {
             E::Var(name, ty, span) => {
-                if let Some(definition) = env.get(name) {
-                    self.resolve_vars(definition, env, depth + 1)?
-                } else {
-                    E::Var(name.clone(), ty.clone(), *span)
+                // Caller runtime parameter slots must never be substituted from
+                // a callee environment: when a callee parameter shares the name
+                // with a caller parameter and is bound to a caller-local
+                // expression referencing that parameter, substitution would
+                // capture itself and recurse until MAX_INLINE_DEPTH.
+                let is_runtime_slot = self
+                    .codegen_param_names
+                    .as_ref()
+                    .is_some_and(|names| names.contains_key(name))
+                    || self
+                        .codegen_local_slots
+                        .as_ref()
+                        .is_some_and(|slots| slots.contains_key(name));
+                if is_runtime_slot {
+                    return Ok(E::Var(name.clone(), ty.clone(), *span));
+                }
+                // Match `emit_expr`: a pure `Var` alias points at the caller's
+                // runtime slot. Recursing into it would self-reference when a
+                // callee parameter is bound to a caller parameter of the same
+                // name (e.g. `turn_dir(dir, turn)`), hitting MAX_INLINE_DEPTH.
+                match env.get(name) {
+                    Some(E::Var(alias, def_ty, _)) => E::Var(alias.clone(), def_ty.clone(), *span),
+                    Some(definition) => self.resolve_vars(definition, env, depth + 1)?,
+                    None => E::Var(name.clone(), ty.clone(), *span),
                 }
             }
             E::Int(_, _, _) | E::Bool(_, _, _) | E::Str(_, _, _) | E::Bytes(_, _, _) => {
