@@ -10,6 +10,26 @@ with every entry.
 
 ### Added
 
+- **Stage A self-described entry signature and runnable input template.**
+  `lbm_sc_core::entry_signature` / `type_expression` render the entry function
+  name and canonical Stage A type expressions for every parameter and the
+  return value (`unit`, `bool`, `u64`, `bytes`, `hash256`, named `TYPE_TABLE`
+  struct/enum descriptors, `(T1, T2)` tuples and `[T; N]` fixed arrays),
+  failing closed on malformed descriptors or an out-of-range entry index.
+  `input_template` / `input_template_json` derive a deterministic canonical
+  JSON input array matching that signature (scalar defaults, all declared
+  struct fields, first enum variant, exact tuple/array arity) and preflight the
+  canonical array-element `TYPE_TABLE` alias, so
+  `parse_typed_inputs(input_template_json(module)?, module)` always succeeds.
+  `knot inspect --json` (0.2 source and binary) and `lbm-sc-cli inspect` now
+  expose identical `entry_signature` and `input_template` fields plus a plain
+  text entry line, letting a host discover the typed input contract without
+  reading source. E4 `structured-domain` now verifies agreement across all
+  three inspect views and runs the emitted template directly through both
+  CLIs; new core, CLI and TCB CLI tests plus governance assertions. 819 tests
+  total; 0.1 (`ca646fdb…`) and 0.2 (`3abb2343…`) golden vector digests and the
+  pilot snapshot (`a21a745d…`) are unchanged.
+
 - **Stage A CFG-inlined branch helpers, exact stack-type tracking and E7
   example.** `knot-sc-lower` now lowers helper functions containing `if` /
   `return` by contiguous basic-block CFG splicing into fresh local slots rather

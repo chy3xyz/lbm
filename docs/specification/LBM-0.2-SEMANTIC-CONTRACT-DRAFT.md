@@ -244,6 +244,21 @@ smallest matching alias) so the decoded values satisfy interpreter type-index
 checks. Both `knot run --target lbm02-sc` and `lbm-sc-cli run` accept either
 this JSON array or the legacy comma-separated `u64` input list.
 
+A canonical module is self-describing: `lbm_sc_core::entry_signature(module)`
+returns the entry function name, index and canonical type expressions for every
+parameter and the return value (`unit`, `bool`, `u64`, `bytes`, `hash256`,
+named `TYPE_TABLE` struct/enum descriptors, `(T1, T2)` tuples and `[T; N]`
+fixed arrays), failing closed on malformed descriptors or an out-of-range entry
+index. `lbm_sc_core::input_template(module)` / `input_template_json(module)`
+derive a deterministic canonical JSON input array matching that signature:
+scalar defaults (`null`, `false`, `0`, `"0x"`, 32 zero bytes), all declared
+struct fields, the first enum variant, and exact tuple/array arity. A template
+is emitted only when any required array element `TYPE_TABLE` alias exists, so
+`parse_typed_inputs(input_template_json(module)?, module)` always succeeds.
+Both `knot inspect --json` (0.2 source and binary) and `lbm-sc-cli inspect`
+expose `entry_signature` and `input_template` with identical values, allowing a
+host to discover the typed input contract without reading the source.
+
 ## 8. Lowering from KSIR
 
 Lowering follows the same one-way pipeline as ARCH-003 §2.2:

@@ -959,3 +959,102 @@ fn typed_inputs_decode_all_stage_a_shapes_and_reject_malformed() {
         );
     }
 }
+
+#[test]
+fn entry_signature_and_input_template_roundtrip_all_stage_a_types() {
+    let mut module = sample_module();
+    module.type_table.push(TypeDescriptor::Alias {
+        name: "Elem_U64".into(),
+        ty: ScType::U64,
+    });
+    let elem_alias = u32::try_from(module.type_table.len() - 1).unwrap();
+    module.functions[0].blocks[0].instructions.insert(
+        0,
+        ScInstr {
+            op: ScOp::ArrayGet {
+                elem_type_index: elem_alias,
+            },
+            span: None,
+        },
+    );
+    module.functions[0].params = vec![
+        ScType::Unit,
+        ScType::Bool,
+        ScType::U64,
+        ScType::Bytes,
+        ScType::Hash256,
+        ScType::Struct(0),
+        ScType::Enum(1),
+        ScType::Tuple(vec![ScType::U64, ScType::Bool]),
+        ScType::Array(Box::new(ScType::U64), 2),
+    ];
+    let signature = entry_signature(&module).expect("entry signature derives");
+    assert_eq!(signature.entry_function, 0);
+    assert_eq!(signature.name, "main");
+    assert_eq!(
+        signature.params,
+        vec![
+            "unit",
+            "bool",
+            "u64",
+            "bytes",
+            "hash256",
+            "Point",
+            "MaybeU64",
+            "(u64, bool)",
+            "[u64; 2]",
+        ]
+    );
+    assert_eq!(signature.returns, "u64");
+    let template = input_template(&module).expect("input template derives");
+    assert_eq!(template[0], serde_json::json!(null));
+    assert_eq!(template[1], serde_json::json!(false));
+    assert_eq!(template[2], serde_json::json!(0));
+    assert_eq!(template[3], serde_json::json!("0x"));
+    assert_eq!(
+        template[4],
+        serde_json::json!(format!("0x{}", "00".repeat(32)))
+    );
+    assert_eq!(template[5], serde_json::json!({"x": 0, "y": "0x"}));
+    assert_eq!(template[6], serde_json::json!({"case": "None"}));
+    assert_eq!(template[7], serde_json::json!([0, false]));
+    assert_eq!(template[8], serde_json::json!([0, 0]));
+    let json_text = input_template_json(&module).expect("template serializes");
+    assert_eq!(input_template_json(&module).unwrap(), json_text);
+    let values = parse_typed_inputs(&json_text, &module).expect("template must roundtrip");
+    assert_eq!(values.len(), 9);
+    assert_eq!(
+        values[5],
+        ScValue::Struct(0, vec![ScValue::U64(0), ScValue::Bytes(vec![])])
+    );
+    assert_eq!(values[6], ScValue::Enum(1, 0, None));
+    assert_eq!(
+        values[8],
+        ScValue::Array(elem_alias, vec![ScValue::U64(0), ScValue::U64(0)])
+    );
+}
+
+#[test]
+fn entry_signature_and_template_fail_closed_on_malformed_metadata() {
+    let mut module = sample_module();
+    module.header.entry_function = 1;
+    assert!(entry_signature(&module).is_err());
+    assert!(input_template(&module).is_err());
+    module.header.entry_function = 0;
+    module.functions[0].returns = vec![ScType::Struct(99)];
+    assert!(entry_signature(&module).is_err());
+    module.functions[0].returns = vec![ScType::U64];
+    module.functions[0].params = vec![ScType::Enum(0)];
+    assert!(entry_signature(&module).is_err());
+    assert!(input_template(&module).is_err());
+    module.type_table[2] = TypeDescriptor::Struct {
+        name: "Other".into(),
+        fields: vec![],
+    };
+    module.functions[0].params = vec![ScType::Array(Box::new(ScType::U64), 2)];
+    assert!(entry_signature(&module).is_ok());
+    assert!(input_template(&module).is_err());
+    module.functions[0].params = vec![ScType::Array(Box::new(ScType::U64), MAX_ARRAY_LEN + 1)];
+    assert!(entry_signature(&module).is_err());
+    assert!(input_template(&module).is_err());
+}

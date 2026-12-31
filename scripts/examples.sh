@@ -216,8 +216,26 @@ structured_domain() {
   expect_ok "$dir/build-a.json" build --target lbm02-sc "$src" --out "$dir/a.lbm02sc"
   expect_ok "$dir/build-b.json" build --target lbm02-sc "$src" --out "$dir/b.lbm02sc"
   expect_ok "$dir/verify.json" verify --target lbm02-sc "$dir/a.lbm02sc"
+  expect_ok "$dir/inspect-bin.json" inspect "$dir/a.lbm02sc"
   "$SC_CLI" verify "$dir/a.lbm02sc" > "$dir/sc-verify.json"
   "$SC_CLI" inspect "$dir/a.lbm02sc" > "$dir/sc-inspect.json"
+  python3 - "$dir" <<'PY'
+import json, pathlib, sys
+d = pathlib.Path(sys.argv[1])
+src = json.loads((d / "inspect.json").read_text())
+bin_ = json.loads((d / "inspect-bin.json").read_text())
+sc = json.loads((d / "sc-inspect.json").read_text())
+for name, doc in (("knot binary", bin_), ("independent TCB", sc)):
+    assert src["entry_signature"] == doc["entry_signature"], name
+    assert src["input_template"] == doc["input_template"], name
+assert src["entry_signature"]["params"] == ["Point", "[Receipt; 2]", "bool"]
+assert src["entry_signature"]["returns"] == "u64"
+(d / "template.json").write_text(json.dumps(src["input_template"], separators=(",", ":")))
+PY
+  local template
+  template="$(cat "$dir/template.json")"
+  expect_ok "$dir/run-template.json" run --target lbm02-sc "$dir/a.lbm02sc" --input "$template"
+  "$SC_CLI" run "$dir/a.lbm02sc" --input "$template" > "$dir/sc-run-template.json"
   local inputs=(
     '[{"x":3,"y":4},[{"id":9,"amount":10},{"id":8,"amount":20}],true]'
     '[{"x":3,"y":4},[{"id":9,"amount":10},{"id":8,"amount":20}],false]'
@@ -275,6 +293,10 @@ assert a["abi_version"] == 2 and a["verified"]
 assert v["ok"] and v["module_hash"] == a["module_hash"] == sv["module_hash"]
 assert a["semantic_contract_hash"] == v["semantic_contract_hash"] == sv["semantic_contract_hash"]
 assert si["module_hash"] == a["module_hash"]
+rt, srt = load("run-template.json"), load("sc-run-template.json")
+assert rt["ok"] and srt["ok"] and rt["outputs"] == srt["outputs"]
+assert rt["evidence_digest"] == srt["evidence_digest"], "template run evidence diverges"
+assert rt["outputs"] == [2], rt["outputs"]
 for i, raw in enumerate(sys.argv[2:]):
     p, receipts, flag = json.loads(raw)
     orig = receipts[0]["amount"] + receipts[1]["amount"]
@@ -290,7 +312,7 @@ for i, raw in enumerate(sys.argv[2:]):
 for name in ("bad-input.json", "trap.json", "cross-abi-01.json", "cross-abi-02.json", "mutated-verify.json"):
     assert load(name)["ok"] is False, name
 assert load("trap.json")["evidence"]["status"] == "TRAPPED(SC-T005)"
-print("  E4: 7 typed-JSON oracle inputs; 0.2 TCB cross-check; cross-ABI + mutation rejected")
+print("  E4: 7 typed-JSON oracle inputs + self-described entry template; 0.2 TCB cross-check; cross-ABI + mutation rejected")
 PY
 }
 

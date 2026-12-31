@@ -7,9 +7,13 @@ use std::env;
 use std::fs;
 use std::process::ExitCode;
 
-use lbm_sc_core::{ABI_VERSION, MAGIC, ScHash, ScValue, decode_module, sha256_domain};
+use lbm_sc_core::{
+    ABI_VERSION, MAGIC, ScHash, ScValue, decode_module, entry_signature, input_template,
+    sha256_domain,
+};
 use lbm_sc_runtime::{DenyAllHost, ExecutionEvidence, RunStatus, evidence_digest, run};
 use lbm_sc_verifier::{VERIFIER_VERSION, VerifyPolicy, verify};
+use serde_json::json;
 
 const POLICY_HASH_DOMAIN: &str = "LBM02SC-POLICY-V0.1";
 
@@ -85,44 +89,41 @@ fn inspect_command(path: &str) -> Result<String, String> {
     let bytes = fs::read(path).map_err(|err| format!("cannot read {path}: {err}"))?;
     reject_legacy(&bytes)?;
     let module = decode_module(&bytes).map_err(|err| format!("decode failed: {err}"))?;
-    let functions: Vec<String> = module
-        .functions
-        .iter()
-        .map(|f| {
-            format!(
-                "{{\"name\":\"{}\",\"params\":{},\"returns\":{},\"blocks\":{}}}",
-                f.name.replace('\\', "\\\\").replace('"', "\\\""),
-                f.params.len(),
-                f.returns.len(),
-                f.blocks.len()
-            )
-        })
-        .collect();
-    Ok(format!(
-        "{{\"abi_version\":{},\"module_name\":\"{}\",\"entry_function\":{},\"type_count\":{},\"constant_count\":{},\"function_count\":{},\"functions\":[{}],\"module_hash\":\"{}\",\"semantic_contract_hash\":\"{}\",\"semantic_type_entries\":{},\"harmony_relations\":{},\"harmony_constraints\":{},\"provenance\":{},\"authority\":{},\"effects\":\"{:x}\",\"grants\":{},\"fuel\":{},\"memory\":{}}}",
-        ABI_VERSION,
-        module
-            .header
-            .module_name
-            .replace('\\', "\\\\")
-            .replace('"', "\\\""),
-        module.header.entry_function,
-        module.type_table.len(),
-        module.constant_pool.len(),
-        module.functions.len(),
-        functions.join(","),
-        hex::encode(module.evidence_binding.module_hash),
-        hex::encode(module.evidence_binding.semantic_contract_hash),
-        module.contract.semantic_type_registry.len(),
-        module.contract.harmony_relations.len(),
-        module.contract.harmony_constraints.len(),
-        module.contract.provenance.len(),
-        module.contract.authority.len(),
-        module.effects.effects,
-        module.effects.grants.len(),
-        module.budget.fuel,
-        module.budget.memory,
-    ))
+    let signature = entry_signature(&module).map_err(|err| format!("entry signature: {err}"))?;
+    let template = input_template(&module).map_err(|err| format!("input template: {err}"))?;
+    let report = json!({
+        "abi_version": ABI_VERSION,
+        "module_name": module.header.module_name,
+        "entry_function": module.header.entry_function,
+        "entry_signature": {
+            "entry_function": signature.entry_function,
+            "name": signature.name,
+            "params": signature.params,
+            "returns": signature.returns,
+        },
+        "input_template": template,
+        "type_count": module.type_table.len(),
+        "constant_count": module.constant_pool.len(),
+        "function_count": module.functions.len(),
+        "functions": module.functions.iter().map(|f| json!({
+            "name": f.name,
+            "params": f.params.len(),
+            "returns": f.returns.len(),
+            "blocks": f.blocks.len(),
+        })).collect::<Vec<_>>(),
+        "module_hash": hex::encode(module.evidence_binding.module_hash),
+        "semantic_contract_hash": hex::encode(module.evidence_binding.semantic_contract_hash),
+        "semantic_type_entries": module.contract.semantic_type_registry.len(),
+        "harmony_relations": module.contract.harmony_relations.len(),
+        "harmony_constraints": module.contract.harmony_constraints.len(),
+        "provenance": module.contract.provenance.len(),
+        "authority": module.contract.authority.len(),
+        "effects": format!("{:x}", module.effects.effects),
+        "grants": module.effects.grants.len(),
+        "fuel": module.budget.fuel,
+        "memory": module.budget.memory,
+    });
+    serde_json::to_string(&report).map_err(|err| format!("cannot serialize inspect report: {err}"))
 }
 
 fn run_command(path: &str, input: Option<&String>) -> Result<String, String> {
@@ -324,5 +325,61 @@ mod tests {
         assert_eq!(parsed["status"], "RETURNED");
         assert_eq!(parsed["semantic_contract_hash"], hex::encode([3u8; 32]));
         assert_eq!(evidence_digest(&ev).len(), 32);
+    }
+
+    #[test]
+    fn inspect_command_reports_entry_signature_and_runnable_template() {
+        let mut module = lbm_sc_core::ScModule {
+            header: lbm_sc_core::ScHeader {
+                module_name: "test.inspect".into(),
+                source_hash: [0; 32],
+                entry_function: 0,
+            },
+            type_table: Vec::new(),
+            constant_pool: Vec::new(),
+            functions: vec![lbm_sc_core::ScFunction {
+                name: "main".into(),
+                params: vec![lbm_sc_core::ScType::U64, lbm_sc_core::ScType::Bool],
+                returns: vec![lbm_sc_core::ScType::U64],
+                blocks: Vec::new(),
+            }],
+            contract: lbm_sc_core::SemanticContract {
+                ksir_hash: [0; 32],
+                semantic_type_registry: Vec::new(),
+                harmony_relations: Vec::new(),
+                harmony_constraints: Vec::new(),
+                provenance: Vec::new(),
+                authority: Vec::new(),
+            },
+            budget: lbm_sc_core::ScBudget::default(),
+            effects: lbm_sc_core::ScEffectTable {
+                effects: 0,
+                grants: Vec::new(),
+            },
+            evidence_binding: lbm_sc_core::EvidenceBinding {
+                ksir_hash: [0; 32],
+                semantic_contract_hash: [0; 32],
+                module_hash: [0; 32],
+            },
+        };
+        module.evidence_binding = lbm_sc_core::compute_evidence_binding(&module).unwrap();
+        let bytes = lbm_sc_core::encode_module(&module).unwrap();
+        let path =
+            std::env::temp_dir().join(format!("lbm-sc-cli-inspect-{}.lbm02sc", std::process::id()));
+        fs::write(&path, &bytes).unwrap();
+        let report = inspect_command(path.to_str().unwrap()).unwrap();
+        let _ = fs::remove_file(&path);
+        let json: serde_json::Value = serde_json::from_str(&report).unwrap();
+        assert_eq!(json["entry_signature"]["name"], "main");
+        assert_eq!(
+            json["entry_signature"]["params"],
+            serde_json::json!(["u64", "bool"])
+        );
+        assert_eq!(json["entry_signature"]["returns"], "u64");
+        assert_eq!(json["input_template"], serde_json::json!([0, false]));
+        assert_eq!(
+            parse_inputs(&json["input_template"].to_string(), &module).unwrap(),
+            vec![ScValue::U64(0), ScValue::Bool(false)]
+        );
     }
 }

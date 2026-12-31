@@ -364,6 +364,26 @@ integer; `bytes` = `"0x"` + even hex digits; `hash256` = `"0x"` + 64 hex digits;
 `{"case":"Variant"}` with `"payload"` iff that variant carries one; `tuple` /
 `array` = array with exact arity / declared length.
 
+### Entry signature and input template
+
+`knot inspect --json` (Stage A source or `LBM02SC` binary) and
+`lbm-sc-cli inspect` both expose `entry_signature` and `input_template` with
+identical values, so a host can discover `main`'s exact parameter and return
+types without reading the source:
+
+```sh
+knot build --target lbm02-sc main.knot --out main.lbm02sc --json
+knot inspect --json main.lbm02sc | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["input_template"]))'
+# feed the printed array straight back into `knot run --input` or `lbm-sc-cli run --input`
+```
+
+Type expressions use canonical Stage A syntax (`Point`, `[Receipt; 2]`,
+`(u64, bool)`, `bytes`, `hash256`, `unit`). The template fills every declared
+field and element with deterministic defaults (`0`, `false`, `null`, `"0x"`, 32
+zero bytes, first enum variant) and is guaranteed to pass
+`parse_typed_inputs`; a module lacking a canonical `TYPE_TABLE` alias for an
+array element type fails closed instead of emitting an unusable template.
+
 ### Trap classification
 
 Runtime traps are deterministic and carry stable identifiers emitted in the

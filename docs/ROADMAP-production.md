@@ -21,7 +21,7 @@ Effort figures are rough engineer-days (one engineer familiar with the code).
 | Area | State at snapshot |
 |------|-------------------|
 | Acceptance criteria | 26 rows in `LBM-0.1.md` §6: 23 MVP rows plus lifecycle (24, ADR-008), registry durability (25, ADR-009) and deterministic deadlines (26, ADR-010); security gate recorded in ADR-011 |
-| Tests | 814 passing, 0 failed (`cargo test --workspace`), green on stable and on MSRV Rust 1.85.0 |
+| Tests | 819 passing, 0 failed (`cargo test --workspace`), green on stable and on MSRV Rust 1.85.0 |
 | Quality gate | `./scripts/check.sh`: fmt, `clippy -D warnings`, workspace tests, 20k deterministic fuzz inputs, functional + security demo scenarios; CI also runs rustdoc (`docs`) and 0.1 + 0.2 benchmark regression (`bench`) jobs |
 | Pinned fixtures | 5 fixtures unchanged; pinned hashes in README |
 | Dependencies | `sha2` 0.10 (+ 0.11.0 pinned in `Cargo.lock` for the `ed25519-dalek` 3 chain), `serde`/`serde_json`, `thiserror`, `hex`, `ed25519-dalek` 3.0.0 (`curve25519-dalek` 5.1.0); no `unsafe` anywhere; `cargo audit` and `cargo deny check` clean |
@@ -161,7 +161,10 @@ cargo-fuzz targets, 0.2 differential oracle tests, append-only local-slot
 opcodes (`LOAD_LOCAL`/`STORE_LOCAL`, `MAX_LOCAL_SLOTS = 256`) and one canonical
 `outputs_digest` definition, canonical typed JSON entry-input decoding
 (`lbm_sc_core::parse_typed_inputs`) in both `knot run --target lbm02-sc` and
-`lbm-sc-cli run`, Stage A structural `==`/`!=`, and a repaired V3 local-slot
+`lbm-sc-cli run`, self-described `entry_signature` / `input_template` in both
+`knot inspect --json` and `lbm-sc-cli inspect` (so a host can discover the typed
+entry contract and receive a runnable canonical input template), Stage A
+structural `==`/`!=`, and a repaired V3 local-slot
 CFG fixpoint that propagates entry-initialized slots across branch/join blocks.
 `lbm-release-gate`, `scripts/fuzz-campaign.sh` and
 `scripts/fuzz_report.py` now enforce all eleven required fuzz targets (including

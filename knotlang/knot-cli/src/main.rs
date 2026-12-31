@@ -519,6 +519,38 @@ fn sc_artifact_json(artifact: &CompilationArtifact) -> Json {
     })
 }
 
+/// Canonical entry signature and runnable typed JSON input template for a
+/// Stage A module, shared by source and binary `inspect`.
+fn sc_entry_json(module: &lbm_sc_core::ScModule) -> Result<Json, String> {
+    let signature = lbm_sc_core::entry_signature(module)?;
+    let template = lbm_sc_core::input_template(module)?;
+    Ok(json!({
+        "entry_function": signature.entry_function,
+        "name": signature.name,
+        "params": signature.params,
+        "returns": signature.returns,
+        "input_template": template,
+    }))
+}
+
+fn sc_entry_display(entry: &Json) -> String {
+    let params = entry["params"].as_array().map_or_else(
+        || "?".to_string(),
+        |items| {
+            items
+                .iter()
+                .map(|item| item.as_str().unwrap_or("?"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        },
+    );
+    format!(
+        "{}({params}) -> {}",
+        entry["name"].as_str().unwrap_or("?"),
+        entry["returns"].as_str().unwrap_or("?")
+    )
+}
+
 fn sc_verify_bytes(
     command: &str,
     bytes: &[u8],
@@ -1041,6 +1073,9 @@ fn cmd_inspect(args: &[String], json: bool) -> CliResult {
                 vec![sc_verifier_diagnostic_json(format!("V1: {error}"))],
             )
         })?;
+        let entry = sc_entry_json(&module).map_err(|error| {
+            CliError::new("inspect", format!("entry signature unavailable: {error}"))
+        })?;
         if json {
             emit(json!({
                 "command": "inspect", "ok": true, "compiler_version": COMPILER_VERSION,
@@ -1053,6 +1088,13 @@ fn cmd_inspect(args: &[String], json: bool) -> CliResult {
                 "type_count": module.type_table.len(),
                 "constant_count": module.constant_pool.len(),
                 "entry_function": module.header.entry_function,
+                "entry_signature": {
+                    "entry_function": entry["entry_function"],
+                    "name": entry["name"],
+                    "params": entry["params"],
+                    "returns": entry["returns"],
+                },
+                "input_template": entry["input_template"],
                 "functions": module.functions.iter().map(|f| json!({
                     "name": f.name, "params": f.params.len(), "returns": f.returns.len(),
                     "blocks": f.blocks.len(),
@@ -1075,6 +1117,7 @@ fn cmd_inspect(args: &[String], json: bool) -> CliResult {
                 "semantic_contract_hash: {}",
                 hex_sc(&module.evidence_binding.semantic_contract_hash)
             );
+            println!("entry:                  {}", sc_entry_display(&entry));
             println!("functions:              {}", module.functions.len());
         }
         return Ok(());
@@ -1140,6 +1183,9 @@ fn cmd_inspect(args: &[String], json: bool) -> CliResult {
         .map_err(|error| compilation_failure("inspect", error, Some(&loaded.sources)))?;
     if let Some(module) = artifact.sc_module() {
         let sc = sc_artifact_json(&artifact);
+        let entry = sc_entry_json(module).map_err(|error| {
+            CliError::new("inspect", format!("entry signature unavailable: {error}"))
+        })?;
         if json {
             emit(json!({
                 "command": "inspect", "ok": true, "compiler_version": COMPILER_VERSION,
@@ -1154,6 +1200,13 @@ fn cmd_inspect(args: &[String], json: bool) -> CliResult {
                 "type_count": module.type_table.len(),
                 "constant_count": module.constant_pool.len(),
                 "entry_function": module.header.entry_function,
+                "entry_signature": {
+                    "entry_function": entry["entry_function"],
+                    "name": entry["name"],
+                    "params": entry["params"],
+                    "returns": entry["returns"],
+                },
+                "input_template": entry["input_template"],
                 "functions": module.functions.iter().map(|f| json!({
                     "name": f.name, "params": f.params.len(), "returns": f.returns.len(),
                     "blocks": f.blocks.len(),
@@ -1171,6 +1224,7 @@ fn cmd_inspect(args: &[String], json: bool) -> CliResult {
             println!("module_hash:            {}", sc["module_hash"]);
             println!("semantic_contract_hash: {}", sc["semantic_contract_hash"]);
             println!("STAGE A module:         {}", module.header.module_name);
+            println!("entry:                  {}", sc_entry_display(&entry));
             println!("types:                  {}", module.type_table.len());
             println!("functions:              {}", module.functions.len());
         }

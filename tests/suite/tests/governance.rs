@@ -1627,7 +1627,7 @@ fn production_evidence_tooling_is_recorded() {
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("ADR-031"));
     assert!(roadmap.contains("Production validation evidence tooling (ADR-031)"));
-    assert!(roadmap.contains("814 passing"));
+    assert!(roadmap.contains("819 passing"));
     let gate_doc = read("docs/security/RELEASE-GATE.md");
     for needle in [
         "Optional evidence promotion",
@@ -1766,13 +1766,13 @@ fn trust_hardening_batch_is_recorded() {
 
     let readme = read("README.md");
     assert!(readme.contains("ADR-032"));
-    assert!(readme.contains("814 tests"));
+    assert!(readme.contains("819 tests"));
     let changelog = read("CHANGELOG.md");
     assert!(changelog.contains("0.1.1 trust-hardening batch (ADR-032)"));
     assert!(changelog.contains("431 total"));
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("0.1.1 trust-hardening batch (ADR-032)"));
-    assert!(roadmap.contains("814 passing"));
+    assert!(roadmap.contains("819 passing"));
 }
 
 #[test]
@@ -1860,13 +1860,13 @@ fn capability_demo_scenarios_and_sc_benchmark_gate() {
 
     let readme = read("README.md");
     assert!(readme.contains("docs/guide/DEMO-SCENARIOS.md"));
-    assert!(readme.contains("814 tests"));
+    assert!(readme.contains("819 tests"));
     assert!(readme.contains("./scripts/bench-sc.sh 2.0"));
     let changelog = read("CHANGELOG.md");
     assert!(changelog.contains("lbm-sc-bench"));
     assert!(changelog.contains("Stage A same-named and permuted helper parameters"));
     let roadmap = read("docs/ROADMAP-production.md");
-    assert!(roadmap.contains("814 passing"));
+    assert!(roadmap.contains("819 passing"));
     assert!(roadmap.contains("Capability demo scenarios"));
     assert!(
         read("docs/guide/KNOTLANG.md").contains("Capability demos and 0.2 performance baseline")
@@ -1876,7 +1876,7 @@ fn capability_demo_scenarios_and_sc_benchmark_gate() {
 #[test]
 fn stage_a_typed_inputs_and_v3_local_slot_fixpoint() {
     assert!(read("sc/lbm-sc-core/src/input.rs").contains("pub fn parse_typed_inputs"));
-    assert!(read("sc/lbm-sc-core/src/lib.rs").contains("pub use input::parse_typed_inputs"));
+    assert!(read("sc/lbm-sc-core/src/lib.rs").contains("parse_typed_inputs"));
     assert!(read("knotlang/knot-cli/src/main.rs").contains("fn parse_sc_inputs"));
     assert!(read("sc/lbm-sc-cli/src/main.rs").contains("parse_typed_inputs"));
     assert!(read("sc/lbm-sc-verifier/src/stack.rs").contains("queued[0] = true"));
@@ -2016,4 +2016,46 @@ fn branch_helper_cfg_splicing_and_stage_a_stack_tracking() {
     assert!(
         differential.contains("stage_a_cfg_helpers_return_structured_values_inside_expressions")
     );
+}
+
+#[test]
+fn stage_a_entry_signature_and_input_template_self_description() {
+    let core = read("sc/lbm-sc-core/src/input.rs");
+    assert!(core.contains("pub struct EntrySignature"));
+    assert!(core.contains("pub fn entry_signature"));
+    assert!(core.contains("pub fn type_expression"));
+    assert!(core.contains("pub fn input_template"));
+    assert!(core.contains("pub fn input_template_json"));
+    assert!(core.contains("array_elem_index(module, element)?"));
+    let lib = read("sc/lbm-sc-core/src/lib.rs");
+    assert!(lib.contains("EntrySignature"));
+    assert!(lib.contains("entry_signature"));
+    assert!(lib.contains("input_template_json"));
+    let cli = read("knotlang/knot-cli/src/main.rs");
+    assert!(cli.contains("fn sc_entry_json"));
+    assert!(cli.contains("fn sc_entry_display"));
+    assert!(cli.matches("\"entry_signature\"").count() >= 2);
+    assert!(cli.matches("\"input_template\"").count() >= 2);
+    let sc_cli = read("sc/lbm-sc-cli/src/main.rs");
+    assert!(sc_cli.contains("entry_signature(&module)"));
+    assert!(sc_cli.contains("input_template(&module)"));
+    assert!(sc_cli.contains("inspect_command_reports_entry_signature_and_runnable_template"));
+    assert!(
+        read("knotlang/knot-cli/tests/cli.rs")
+            .contains("stage_a_inspect_exposes_entry_signature_and_runnable_input_template")
+    );
+    assert!(
+        read("sc/lbm-sc-core/src/tests.rs")
+            .contains("entry_signature_and_input_template_roundtrip_all_stage_a_types")
+    );
+    let examples = read("scripts/examples.sh");
+    assert!(examples.contains("template.json"));
+    assert!(examples.contains("entry_signature"));
+    assert!(examples.contains("input_template"));
+    assert!(
+        read("docs/specification/LBM-0.2-SEMANTIC-CONTRACT-DRAFT.md").contains("input_template")
+    );
+    assert!(read("docs/guide/KNOTLANG.md").contains("input_template"));
+    assert!(read("docs/guide/EXAMPLES.md").contains("input_template"));
+    assert!(read("CHANGELOG.md").contains("entry signature"));
 }

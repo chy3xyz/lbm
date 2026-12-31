@@ -53,8 +53,9 @@ ship AI-produced programs inside a real trust boundary.
   `enum` / tuple / fixed-array / `Option` / `Result` types and an explicit,
   KSIR-hash-pinned three-source Semantic Contract section (`knot --target
   lbm02-sc`, `lbm-sc-cli`, `knotlang/knot-sc-lower`, `sc/lbm-sc-*`), typed
-  JSON entry-input decoding (`lbm_sc_core::parse_typed_inputs`) and a V3 CFG
-  local-slot fixpoint. Stage B
+  JSON entry-input decoding (`lbm_sc_core::parse_typed_inputs`), self-described
+  `entry_signature` / `input_template` in `knot inspect --json` and
+  `lbm-sc-cli inspect`, and a V3 CFG local-slot fixpoint. Stage B
   (additional integer widths, deterministic floats, executable `string`) and
   first-class `cap<E>` capability values remain deferred; 0.1 remains the sole
   production ABI until external review and 72-hour fuzz promotion complete.
@@ -100,7 +101,7 @@ ship AI-produced programs inside a real trust boundary.
   `gh attestation verify` for a tagged release; the release gate promotes a
   check only from valid evidence at threshold, and an external-review package
   plus pilot rollout playbook are ready (ADR-031).
-* 🧪 **Batteries included** — 814 tests, twelve cargo-fuzz targets, CI on
+* 🧪 **Batteries included** — 819 tests, twelve cargo-fuzz targets, CI on
   Linux/macOS/Windows × stable/1.85, audit/deny/SBOM gates.
 * ⚡ **Cheap to verify** — parse, verify and execute a module in single-digit
   µs; see the [honest performance vs productivity comparison](docs/guide/performance-productivity.md).
@@ -768,7 +769,7 @@ pure-Rust structural checks.
 
 ## Testing
 
-`cargo test --workspace` runs 814 tests: crate unit/integration tests (including
+`cargo test --workspace` runs 819 tests: crate unit/integration tests (including
 15 MCP protocol/round-trip tests, 4 KnotLang parser corpus tests, 18 Harmony H1–H7 tests, 11 KnotLang sema tests, KSIR codec
 round-trip/untrusted-input tests, Harmony Sema H1–H7 tests, KSIR→BSIR lowering
 rejection/determinism tests and `knot-cli` end-to-end tests) plus

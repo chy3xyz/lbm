@@ -1185,6 +1185,68 @@ fn stage_a_run_accepts_typed_json_inputs_and_rejects_malformed() {
 }
 
 #[test]
+fn stage_a_inspect_exposes_entry_signature_and_runnable_input_template() {
+    let source = temp_file(
+        "stage-a-signature.knot",
+        stage_a_typed_input_source().as_bytes(),
+    );
+    let binary = temp_file("stage-a-signature.lbm02sc", b"");
+    let src = source.to_string_lossy().into_owned();
+    let bin = binary.to_string_lossy().into_owned();
+    let (ok, stdout, stderr) = run(&[
+        "build", "--target", "lbm02-sc", "--json", "--out", &bin, &src,
+    ]);
+    assert!(ok, "build failed: {stdout} {stderr}");
+
+    let (ok, src_json, stderr) = run(&["inspect", "--target", "lbm02-sc", "--json", &src]);
+    assert!(ok, "source inspect failed: {src_json} {stderr}");
+    let src_value: serde_json::Value = serde_json::from_str(&src_json).expect("valid JSON");
+    let (ok, bin_json, stderr) = run(&["inspect", "--json", &bin]);
+    assert!(ok, "binary inspect failed: {bin_json} {stderr}");
+    let bin_value: serde_json::Value = serde_json::from_str(&bin_json).expect("valid JSON");
+
+    assert_eq!(src_value["entry_signature"], bin_value["entry_signature"]);
+    assert_eq!(src_value["input_template"], bin_value["input_template"]);
+    assert_eq!(src_value["entry_signature"]["name"], "main");
+    assert_eq!(
+        src_value["entry_signature"]["params"],
+        serde_json::json!([
+            "Point",
+            "Shape",
+            "[u64; 2]",
+            "(u64, bool)",
+            "bytes",
+            "hash256"
+        ])
+    );
+    assert_eq!(src_value["entry_signature"]["returns"], "u64");
+    assert_eq!(
+        src_value["input_template"],
+        serde_json::json!([
+            {"x": 0, "y": 0},
+            {"case": "Circle", "payload": 0},
+            [0, 0],
+            [0, false],
+            "0x",
+            format!("0x{}", "00".repeat(32)),
+        ])
+    );
+
+    let template = src_value["input_template"].to_string();
+    let (ok, run_json, stderr) = run(&[
+        "run", "--target", "lbm02-sc", "--json", "--input", &template, &bin,
+    ]);
+    assert!(ok, "template inputs must run: {run_json} {stderr}");
+    let run_value: serde_json::Value = serde_json::from_str(&run_json).expect("valid JSON");
+    assert_eq!(run_value["ok"], true);
+    assert_eq!(run_value["evidence"]["abi_version"], 2);
+    assert_eq!(run_value["outputs"], serde_json::json!([0]));
+
+    let _ = fs::remove_file(&source);
+    let _ = fs::remove_file(&binary);
+}
+
+#[test]
 fn stage_a_trap_envelope_exits_nonzero_with_evidence() {
     let source = temp_file(
         "stage-a-trap.knot",

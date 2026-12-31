@@ -8,7 +8,7 @@
 //! binary decoder. No implicit conversion, extra field, missing field,
 //! unknown enum variant or wrong array length is ever accepted.
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::types::{
     MAX_ARRAY_LEN, MAX_DEPTH, MAX_VALUE_BYTES, ScModule, ScType, ScValue, TypeDescriptor,
@@ -300,4 +300,213 @@ fn array_elem_index(module: &ScModule, elem_ty: &ScType) -> Result<u32, String> 
 fn is_alias_of(index: u32, expected: &ScType, type_table: &[TypeDescriptor]) -> bool {
     matches!(type_table.get(index as usize), Some(TypeDescriptor::Alias { ty, .. }) if ty == expected)
         && type_of_descriptor(index, type_table).as_ref() == Ok(expected)
+}
+
+/// Human- and machine-readable signature of a module's entry function.
+///
+/// Types are rendered in the canonical Stage A surface syntax accepted by
+/// [`parse_typed_inputs`] (`unit`, `bool`, `u64`, `bytes`, `hash256`, named
+/// struct/enum descriptors, `(T1, T2)` tuples and `[T; N]` fixed arrays), so a
+/// host can discover the exact input arity and shapes without reading source.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EntrySignature {
+    /// Index of the entry function in `module.functions`.
+    pub entry_function: u32,
+    /// Declared entry function name.
+    pub name: String,
+    /// Canonical type expression of each parameter in declaration order.
+    pub params: Vec<String>,
+    /// Canonical type expression of the return value (`unit` when none).
+    pub returns: String,
+}
+
+/// Derive the canonical entry signature of `module`, failing closed on
+/// malformed type descriptors or an out-of-range entry index.
+pub fn entry_signature(module: &ScModule) -> Result<EntrySignature, String> {
+    let index = module.header.entry_function as usize;
+    let Some(entry) = module.functions.get(index) else {
+        return Err("entry_function index is out of range".to_string());
+    };
+    if index != 0 {
+        return Err("Stage A entry function must be functions[0]".to_string());
+    }
+    let mut params = Vec::with_capacity(entry.params.len());
+    for (position, ty) in entry.params.iter().enumerate() {
+        params.push(
+            type_expression(ty, &module.type_table)
+                .map_err(|error| format!("entry param[{position}]: {error}"))?,
+        );
+    }
+    let returns = match entry.returns.as_slice() {
+        [] => "unit".to_string(),
+        [ty] => type_expression(ty, &module.type_table)
+            .map_err(|error| format!("entry return: {error}"))?,
+        many => {
+            let mut items = Vec::with_capacity(many.len());
+            for (position, ty) in many.iter().enumerate() {
+                items.push(
+                    type_expression(ty, &module.type_table)
+                        .map_err(|error| format!("entry return[{position}]: {error}"))?,
+                );
+            }
+            format!("({})", items.join(", "))
+        }
+    };
+    Ok(EntrySignature {
+        entry_function: module.header.entry_function,
+        name: entry.name.clone(),
+        params,
+        returns,
+    })
+}
+
+/// Render a canonical Stage A type expression from `TYPE_TABLE`.
+pub fn type_expression(ty: &ScType, type_table: &[TypeDescriptor]) -> Result<String, String> {
+    match ty {
+        ScType::Unit => Ok("unit".to_string()),
+        ScType::Bool => Ok("bool".to_string()),
+        ScType::U64 => Ok("u64".to_string()),
+        ScType::Bytes => Ok("bytes".to_string()),
+        ScType::Hash256 => Ok("hash256".to_string()),
+        ScType::Struct(index) | ScType::Enum(index) => {
+            let expected = matches!(ty, ScType::Struct(_));
+            match type_table.get(*index as usize) {
+                Some(TypeDescriptor::Struct { name, .. }) if expected => Ok(name.clone()),
+                Some(TypeDescriptor::Enum { name, .. }) if !expected => Ok(name.clone()),
+                _ => Err(format!(
+                    "type table index {index} is not a valid {} descriptor",
+                    if expected { "struct" } else { "enum" }
+                )),
+            }
+        }
+        ScType::Tuple(elements) => {
+            let mut items = Vec::with_capacity(elements.len());
+            for element in elements {
+                items.push(type_expression(element, type_table)?);
+            }
+            Ok(format!("({})", items.join(", ")))
+        }
+        ScType::Array(element, len) => {
+            if *len > MAX_ARRAY_LEN {
+                return Err("array length exceeds MAX_ARRAY_LEN".to_string());
+            }
+            Ok(format!(
+                "[{}; {len}]",
+                type_expression(element, type_table)?
+            ))
+        }
+    }
+}
+
+/// Build a deterministic, canonical JSON input template matching the entry
+/// signature of `module`.
+///
+/// The template is guaranteed to satisfy [`parse_typed_inputs`] when the
+/// module declares a canonical `TYPE_TABLE` alias for any array element type;
+/// otherwise it fails closed instead of emitting an input that could not be
+/// decoded. Scalar fields default to `0` / `false` / `null` / `"0x"` / 32 zero
+/// bytes, structs use all declared fields, enums pick the first variant, and
+/// tuples/arrays use the exact declared arity.
+pub fn input_template(module: &ScModule) -> Result<Vec<Value>, String> {
+    let index = module.header.entry_function as usize;
+    let Some(entry) = module.functions.get(index) else {
+        return Err("entry_function index is out of range".to_string());
+    };
+    let mut budget = NodeBudget(0);
+    let mut values = Vec::with_capacity(entry.params.len());
+    for (position, ty) in entry.params.iter().enumerate() {
+        values.push(
+            template_value(ty, module, 0, &mut budget)
+                .map_err(|error| format!("input[{position}]: {error}"))?,
+        );
+    }
+    Ok(values)
+}
+
+/// Serialize [`input_template`] as a compact JSON array string.
+pub fn input_template_json(module: &ScModule) -> Result<String, String> {
+    let template = input_template(module)?;
+    serde_json::to_string(&template)
+        .map_err(|error| format!("cannot serialize input template: {error}"))
+}
+
+fn template_value(
+    ty: &ScType,
+    module: &ScModule,
+    depth: usize,
+    budget: &mut NodeBudget,
+) -> Result<Value, String> {
+    budget.consume()?;
+    if depth > MAX_DEPTH {
+        return Err("input template depth exceeds MAX_DEPTH".to_string());
+    }
+    match ty {
+        ScType::Unit => Ok(Value::Null),
+        ScType::Bool => Ok(json!(false)),
+        ScType::U64 => Ok(json!(0)),
+        ScType::Bytes => Ok(json!("0x")),
+        ScType::Hash256 => Ok(json!(format!("0x{}", "00".repeat(32)))),
+        ScType::Struct(type_index) => {
+            let Some(TypeDescriptor::Struct { fields, .. }) =
+                module.type_table.get(*type_index as usize)
+            else {
+                return Err(format!("invalid struct type index {type_index}"));
+            };
+            let mut object = serde_json::Map::new();
+            for (name, field_ty) in fields {
+                object.insert(
+                    name.clone(),
+                    template_value(field_ty, module, depth + 1, budget)
+                        .map_err(|error| format!("field `{name}`: {error}"))?,
+                );
+            }
+            Ok(Value::Object(object))
+        }
+        ScType::Enum(type_index) => {
+            let Some(TypeDescriptor::Enum { variants, .. }) =
+                module.type_table.get(*type_index as usize)
+            else {
+                return Err(format!("invalid enum type index {type_index}"));
+            };
+            let Some((name, payload_ty)) = variants.first() else {
+                return Err(format!("enum type index {type_index} has no variants"));
+            };
+            let mut object = serde_json::Map::new();
+            object.insert("case".to_string(), json!(name));
+            if let Some(payload_ty) = payload_ty {
+                object.insert(
+                    "payload".to_string(),
+                    template_value(payload_ty, module, depth + 1, budget)
+                        .map_err(|error| format!("variant `{name}` payload: {error}"))?,
+                );
+            }
+            Ok(Value::Object(object))
+        }
+        ScType::Tuple(elements) => {
+            let mut items = Vec::with_capacity(elements.len());
+            for (position, element) in elements.iter().enumerate() {
+                items.push(
+                    template_value(element, module, depth + 1, budget)
+                        .map_err(|error| format!("tuple[{position}]: {error}"))?,
+                );
+            }
+            Ok(Value::Array(items))
+        }
+        ScType::Array(element, len) => {
+            if *len > MAX_ARRAY_LEN {
+                return Err("array length exceeds MAX_ARRAY_LEN".to_string());
+            }
+            // Preflight the canonical TYPE_TABLE alias so the emitted template
+            // is always accepted by `parse_typed_inputs`.
+            array_elem_index(module, element)?;
+            let mut items = Vec::with_capacity(*len as usize);
+            for position in 0..*len {
+                items.push(
+                    template_value(element, module, depth + 1, budget)
+                        .map_err(|error| format!("array[{position}]: {error}"))?,
+                );
+            }
+            Ok(Value::Array(items))
+        }
+    }
 }

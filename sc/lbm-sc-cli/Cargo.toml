@@ -15,6 +15,4 @@ lbm-sc-core.workspace = true
 lbm-sc-verifier.workspace = true
 lbm-sc-runtime.workspace = true
 hex.workspace = true
-
-[dev-dependencies]
 serde_json.workspace = true
