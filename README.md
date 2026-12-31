@@ -101,7 +101,7 @@ ship AI-produced programs inside a real trust boundary.
   `gh attestation verify` for a tagged release; the release gate promotes a
   check only from valid evidence at threshold, and an external-review package
   plus pilot rollout playbook are ready (ADR-031).
-* 🧪 **Batteries included** — 819 tests, twelve cargo-fuzz targets, CI on
+* 🧪 **Batteries included** — 821 tests, twelve cargo-fuzz targets, CI on
   Linux/macOS/Windows × stable/1.85, audit/deny/SBOM gates.
 * ⚡ **Cheap to verify** — parse, verify and execute a module in single-digit
   µs; see the [honest performance vs productivity comparison](docs/guide/performance-productivity.md).
@@ -371,6 +371,7 @@ separate cargo-fuzz crate under `fuzz/` (excluded from the workspace).
 | `lbm-sdk` | facade re-exports (including SCP, `SignedPolicy`, registry, proof/certificates, verification cache, execution events and WASM types) and convenience helpers |
 | `lbm-bench` | dependency-free release-mode timing harness (`lbm-bench` binary): 12 metrics, `--json`, baseline comparison/update, `--min-ms` (see `docs/operations/PERFORMANCE.md`) |
 | `lbm-sc-bench` | 0.2 Stage A release-mode timing harness (`lbm-sc-bench` binary): 6 metrics (compile/decode/verify/run/encode/digest), `lbm-sc-bench/1` baseline and regression gate (`scripts/bench-sc.sh`, `bench/sc-baseline.json`) |
+| `lbm-compare` | cross-language deterministic workload comparison (`lbm-compare/1`, `bench/harness`): oracle-checked cold single-invocation and ns/step for KnotLang 0.1, 0.2 Stage A, Rust, C, LuaJIT, Node.js, Bun and Python 3 (`scripts/bench-compare.sh`, `bench/compare-report.md`) |
 | `lbm-cli` | `lbm` binary: build/hash/inspect/verify/run plus prove/wasm/capsule/registry/policy (`hash`, `sign`, `inspect`, `verify`, `--policy-bundle`); every command accepts `--json` (`lbm-cli/1` envelope) |
 | `lbm-mcp` | `lbm-mcp` binary: MCP stdio server exposing `lbm_build`/`lbm_verify`/`lbm_run`/`lbm_prove` to AI agents as a thin CLI adapter; returns verbatim `lbm-cli/1` envelopes, grants no authority (ADR-026) |
 
@@ -645,7 +646,7 @@ dependency to `lbm-verifier`, `lbm-ir` or `lbm-interpreter`.
 | `docs/SEMVER.md` | versioning policy: crate semver rules, public API definition, changelog discipline, specification revision vs module format/ABI, auxiliary schema ids |
 | `CHANGELOG.md` | user-visible changes (Keep a Changelog; `Unreleased` section for pending entries) |
 | `docs/guide/observability.md` | `lbm-cli/1` JSON envelopes, execution events, sink composition, diagnostic reference |
-| `docs/operations/PERFORMANCE.md` | benchmark harness, baseline and regression gate, verification cache, interpreter allocation notes |
+| `docs/operations/PERFORMANCE.md` | benchmark harness, baseline and regression gate, verification cache, interpreter allocation notes, cross-language comparison methodology and results |
 | `docs/operations/POLICY.md` | signed policy bundles: wire format, CLI, distribution/pinning, rotation and policy incident runbooks |
 | `docs/operations/REGISTRY-SERVICE.md` | `lbm-registry-server`: config, bearer tokens, roles, tenant quotas, API, retention and audit |
 | `docs/operations/CAPABILITY-BROKER.md` | `lbm-broker`: config, sandbox rules, host integration, audit and limits |
@@ -737,6 +738,7 @@ python3 scripts/sbom.py --check > /dev/null
 # dual-stack performance regression gates (0.1 + 0.2 Stage A)
 ./scripts/bench.sh 2.0
 ./scripts/bench-sc.sh 2.0
+./scripts/bench-compare.sh --skip-competitors
 
 # reproducible functional / performance / security capability demos
 ./scripts/demo-scenarios.sh
@@ -769,7 +771,7 @@ pure-Rust structural checks.
 
 ## Testing
 
-`cargo test --workspace` runs 819 tests: crate unit/integration tests (including
+`cargo test --workspace` runs 821 tests: crate unit/integration tests (including
 15 MCP protocol/round-trip tests, 4 KnotLang parser corpus tests, 18 Harmony H1–H7 tests, 11 KnotLang sema tests, KSIR codec
 round-trip/untrusted-input tests, Harmony Sema H1–H7 tests, KSIR→BSIR lowering
 rejection/determinism tests and `knot-cli` end-to-end tests) plus

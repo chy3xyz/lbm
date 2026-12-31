@@ -510,6 +510,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "lbm-compare"
+version = "0.1.0"
+dependencies = [
+ "knot-compiler",
+ "knot-lowering",
+ "lbm-capability",
+ "lbm-core",
+ "lbm-interpreter",
+ "lbm-sc-core",
+ "lbm-sc-runtime",
+ "lbm-sc-verifier",
+ "lbm-verifier",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "lbm-compat"
 version = "0.1.0"
 dependencies = [

@@ -51,3 +51,6 @@ echo "==> capability demo scenarios (functional + security)"
 
 echo "==> knotlang examples (functional + fail-closed)"
 ./scripts/examples.sh
+
+echo "==> cross-language workload comparison (KnotLang 0.1 / 0.2)"
+COMPARE_OUT=target ./scripts/bench-compare.sh --skip-competitors

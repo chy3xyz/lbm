@@ -1,5 +1,7 @@
 //! Canonical tagged value encoding, fail-closed decoding, structural typing and depth checks.
 
+use sha2::{Digest, Sha256};
+
 use crate::contract::{OUTPUTS_HASH_DOMAIN, VALUE_HASH_DOMAIN, sha256_domain};
 use crate::reader::{Reader, Writer};
 use crate::types::{
@@ -486,16 +488,23 @@ pub fn digest_outputs(
     outputs: &[ScValue],
     type_table: &[TypeDescriptor],
 ) -> Result<ScHash, ScError> {
-    let mut payload = Vec::new();
+    // Stream the canonical payload into SHA-256: domain || count || (len || encoded)*.
+    // This is byte-identical to assembling the payload first, without the extra
+    // payload buffer or copy on every verified execution.
+    let mut hasher = Sha256::new();
+    hasher.update(OUTPUTS_HASH_DOMAIN.as_bytes());
     let count = u32::try_from(outputs.len()).map_err(|_| ScError::LimitExceeded)?;
-    payload.extend_from_slice(&count.to_le_bytes());
+    hasher.update(count.to_le_bytes());
     for output in outputs {
         let encoded = encode_value(output, type_table)?;
         let len = u32::try_from(encoded.len()).map_err(|_| ScError::LimitExceeded)?;
-        payload.extend_from_slice(&len.to_le_bytes());
-        payload.extend_from_slice(&encoded);
+        hasher.update(len.to_le_bytes());
+        hasher.update(&encoded);
     }
-    Ok(sha256_domain(OUTPUTS_HASH_DOMAIN, &payload))
+    let digest = hasher.finalize();
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&digest);
+    Ok(out)
 }
 
 /// Canonical encoding of a structural [`ScType`] (used by section codecs).

@@ -1,5 +1,7 @@
 //! Deterministic execution evidence and its canonical JSON digest.
 
+use std::fmt::Write;
+
 use lbm_sc_core::{ABI_VERSION, ScHash, sha256_domain};
 
 /// Domain label for the execution evidence digest.
@@ -38,33 +40,43 @@ pub struct ExecutionEvidence {
 ///
 /// No `HashMap` iteration or floating-point formatting is involved.
 pub fn canonical_evidence_json(evidence: &ExecutionEvidence) -> String {
+    // Format directly into the single output buffer: no per-field String or
+    // hex allocations, while keeping the exact canonical field order and bytes.
     let mut out = String::with_capacity(512);
-    out.push_str("{\"abi_version\":");
-    out.push_str(&evidence.abi_version.to_string());
-    out.push_str(",\"emitted_count\":");
-    out.push_str(&evidence.emitted_count.to_string());
-    out.push_str(",\"fuel_consumed\":");
-    out.push_str(&evidence.fuel_consumed.to_string());
-    out.push_str(",\"memory_peak\":");
-    out.push_str(&evidence.memory_peak.to_string());
-    out.push_str(",\"module_hash\":\"");
-    out.push_str(&hex::encode(evidence.module_hash));
-    out.push_str("\",\"outputs_count\":");
-    out.push_str(&evidence.outputs_count.to_string());
-    out.push_str(",\"outputs_digest\":\"");
-    out.push_str(&hex::encode(evidence.outputs_digest));
+    let _ = write!(
+        out,
+        "{{\"abi_version\":{},\"emitted_count\":{},\"fuel_consumed\":{},\"memory_peak\":{},\"module_hash\":\"",
+        evidence.abi_version, evidence.emitted_count, evidence.fuel_consumed, evidence.memory_peak
+    );
+    write_hex(&mut out, &evidence.module_hash);
+    let _ = write!(
+        out,
+        "\",\"outputs_count\":{},\"outputs_digest\":\"",
+        evidence.outputs_count
+    );
+    write_hex(&mut out, &evidence.outputs_digest);
     out.push_str("\",\"policy_hash\":\"");
-    out.push_str(&hex::encode(evidence.policy_hash));
+    write_hex(&mut out, &evidence.policy_hash);
     out.push_str("\",\"semantic_contract_hash\":\"");
-    out.push_str(&hex::encode(evidence.semantic_contract_hash));
+    write_hex(&mut out, &evidence.semantic_contract_hash);
     out.push_str("\",\"status\":");
     json_string(&mut out, &evidence.status);
-    out.push_str(",\"timestamp\":");
-    out.push_str(&evidence.timestamp.to_string());
-    out.push_str(",\"verifier_version\":");
+    let _ = write!(
+        out,
+        ",\"timestamp\":{},\"verifier_version\":",
+        evidence.timestamp
+    );
     json_string(&mut out, evidence.verifier_version);
     out.push('}');
     out
+}
+
+fn write_hex(out: &mut String, hash: &[u8; 32]) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    for byte in hash {
+        out.push(HEX[(byte >> 4) as usize] as char);
+        out.push(HEX[(byte & 0x0f) as usize] as char);
+    }
 }
 
 fn json_string(out: &mut String, value: &str) {

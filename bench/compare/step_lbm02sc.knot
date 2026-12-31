@@ -1,0 +1,37 @@
+// Shared deterministic workload for cross-language comparison (LBM 0.2 Stage A / ABI 2).
+module "knot.compare.step_lbm02sc";
+effect PURE;
+budget fuel 100000 memory 65536 timeout 1000 input 4096 output 4096 capcalls 0;
+
+material Seed {
+    property value: u64;
+    state Ready;
+    effect PURE;
+}
+symbol SeedView {
+    representation Scalar;
+    source Seed;
+}
+meaning Advance {
+    intent "advance a deterministic integer seed";
+    scope Seed;
+    priority 1;
+    authority Declared;
+    evidence PURE;
+    condition "state = Ready";
+}
+harmony material_symbol Seed -> SeedView { mapping "scalar projection"; }
+harmony symbol_meaning SeedView -> Advance { condition "declared intent"; }
+harmony material_meaning Seed -> Advance { condition "state = Ready"; }
+
+fn step(x: u64) -> u64 {
+    let y: u64 = (x * 48271 + 1) % 1000003;
+    if y % 7 == 0 {
+        return y + 1;
+    }
+    return y;
+}
+
+fn main(x: u64) -> u64 {
+    return step(x);
+}

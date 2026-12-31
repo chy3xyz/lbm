@@ -10,6 +10,28 @@ with every entry.
 
 ### Added
 
+- **Cross-language performance comparison and evidence-path optimizations.**
+  `bench/harness` (`lbm-compare`, schema `lbm-compare/1`) and
+  `scripts/bench-compare.sh` run one oracle-checked deterministic `step(x)`
+  workload across KnotLang 0.1, KnotLang 0.2 Stage A, Rust (`rustc -O`), C
+  (`clang -O2`), LuaJIT, Node.js, Bun and Python 3, reporting cold single-
+  invocation median latency and incremental ns/step (two-point slope for
+  competitors, hot verified-module loop for KnotLang). Shared sources live in
+  `bench/compare/`; `bench/compare-report.json` / `.md` record the local
+  `macos/aarch64` measurement, and `scripts/check.sh` runs
+  `--skip-competitors` so CI does not depend on external runtimes. Measured
+  locally: cold start ~2.2–2.6 ms for KnotLang (comparable to C/Rust, ~9–13×
+  faster than Python/Node.js); hot kernel 628 ns/step (0.1) and 1211 ns/step
+  (0.2 Stage A) versus 4 ns native C/Rust, 7–9 ns LuaJIT/Bun, 26 ns Node.js
+  and 54 ns Python 3 — the ratio reflects per-call verification, metering and
+  deterministic evidence rather than instruction-level equivalence.
+  `lbm_sc_core::digest_outputs` now streams canonical bytes into SHA-256
+  without an intermediate payload buffer (`sc_digest_outputs` 284 → 124
+  ns/op), and `lbm_sc_runtime::evidence::canonical_evidence_json` formats
+  directly into its single output buffer; both are byte-identical to the
+  previous hashes and evidence digests. 821 tests total; frozen baselines
+  unchanged.
+
 - **Stage A self-described entry signature and runnable input template.**
   `lbm_sc_core::entry_signature` / `type_expression` render the entry function
   name and canonical Stage A type expressions for every parameter and the

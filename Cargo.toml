@@ -73,6 +73,7 @@ members = [
     "sc/lbm-sc-cli",
     "sc/lbm-sc-bench",
     "tests/suite",
+    "bench/harness",
 ]
 
 [workspace.package]

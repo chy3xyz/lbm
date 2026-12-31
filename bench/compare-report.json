@@ -1,0 +1,113 @@
+{
+  "schema": "lbm-compare/1",
+  "host": "macos/aarch64",
+  "workload": "step(x) = ((x * 48271 + 1) % 1000003) + branch on (y % 7 == 0)",
+  "seed": 12345,
+  "expected_single": 903711,
+  "cold_runs": 15,
+  "entries": [
+    {
+      "id": "knot-lbm01",
+      "label": "KnotLang 0.1 (LBM ABI 1)",
+      "runtime": "knot 0.3.0 (KnotLang 0.1, KSIR 0.1, LBM 0.1)",
+      "available": true,
+      "single_ns": 2630000,
+      "kernel_ns": 628,
+      "kernel_ratio": 157.0,
+      "single_output": 903711,
+      "chain_output": 473747,
+      "note": "verified module + deterministic evidence on every call"
+    },
+    {
+      "id": "knot-lbm02sc",
+      "label": "KnotLang 0.2 Stage A (LBM02SC ABI 2)",
+      "runtime": "knot 0.3.0 (KnotLang 0.1, KSIR 0.1, LBM 0.1)",
+      "available": true,
+      "single_ns": 2217417,
+      "kernel_ns": 1211,
+      "kernel_ratio": 302.75,
+      "single_output": 903711,
+      "chain_output": 473747,
+      "note": "verified module + semantic contract hash + deterministic evidence"
+    },
+    {
+      "id": "rust-native",
+      "label": "Rust (rustc -O)",
+      "runtime": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+      "available": true,
+      "single_ns": 2476667,
+      "kernel_ns": 4,
+      "kernel_ratio": 1.0,
+      "single_output": 903711,
+      "chain_output": 989290,
+      "note": "unverified in-process loop; slope removes process start-up"
+    },
+    {
+      "id": "c-native",
+      "label": "C (clang -O2)",
+      "runtime": "Apple clang version 21.0.0 (clang-2100.5.3.3)",
+      "available": true,
+      "single_ns": 1454708,
+      "kernel_ns": 4,
+      "kernel_ratio": 1.0,
+      "single_output": 903711,
+      "chain_output": 989290,
+      "note": "unverified in-process loop; slope removes process start-up"
+    },
+    {
+      "id": "luajit",
+      "label": "LuaJIT",
+      "runtime": "LuaJIT",
+      "available": true,
+      "single_ns": 2614209,
+      "kernel_ns": 9,
+      "kernel_ratio": 2.25,
+      "single_output": 903711,
+      "chain_output": 163085,
+      "note": "unverified in-process loop; slope removes process start-up"
+    },
+    {
+      "id": "node-v8",
+      "label": "Node.js (V8)",
+      "runtime": "v22.23.4",
+      "available": true,
+      "single_ns": 24396667,
+      "kernel_ns": 26,
+      "kernel_ratio": 6.5,
+      "single_output": 903711,
+      "chain_output": 163085,
+      "note": "unverified in-process loop; slope removes process start-up"
+    },
+    {
+      "id": "bun-v8",
+      "label": "Bun (JavaScriptCore/V8)",
+      "runtime": "1.4.5",
+      "available": true,
+      "single_ns": 6237958,
+      "kernel_ns": 7,
+      "kernel_ratio": 1.75,
+      "single_output": 903711,
+      "chain_output": 163085,
+      "note": "unverified in-process loop; slope removes process start-up"
+    },
+    {
+      "id": "python3",
+      "label": "Python 3",
+      "runtime": "Python 3.13.12",
+      "available": true,
+      "single_ns": 29656334,
+      "kernel_ns": 54,
+      "kernel_ratio": 13.5,
+      "single_output": 903711,
+      "chain_output": 706203,
+      "note": "unverified in-process loop; slope removes process start-up"
+    }
+  ],
+  "notes": [
+    "single_ns is median cold process latency; kernel_ns is incremental ns/step.",
+    "KnotLang calls execute a verified, metered module and emit deterministic evidence every step.",
+    "Competitor kernel_ns measures an unverified in-process function via two-point slope.",
+    "kernel_ratio is relative to the fastest kernel_ns within this report.",
+    "Ratios quantify the verification/evidence and runtime cost, not instruction-level equivalence."
+  ]
+}

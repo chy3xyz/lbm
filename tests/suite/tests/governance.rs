@@ -1627,7 +1627,7 @@ fn production_evidence_tooling_is_recorded() {
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("ADR-031"));
     assert!(roadmap.contains("Production validation evidence tooling (ADR-031)"));
-    assert!(roadmap.contains("819 passing"));
+    assert!(roadmap.contains("821 passing"));
     let gate_doc = read("docs/security/RELEASE-GATE.md");
     for needle in [
         "Optional evidence promotion",
@@ -1766,13 +1766,13 @@ fn trust_hardening_batch_is_recorded() {
 
     let readme = read("README.md");
     assert!(readme.contains("ADR-032"));
-    assert!(readme.contains("819 tests"));
+    assert!(readme.contains("821 tests"));
     let changelog = read("CHANGELOG.md");
     assert!(changelog.contains("0.1.1 trust-hardening batch (ADR-032)"));
     assert!(changelog.contains("431 total"));
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("0.1.1 trust-hardening batch (ADR-032)"));
-    assert!(roadmap.contains("819 passing"));
+    assert!(roadmap.contains("821 passing"));
 }
 
 #[test]
@@ -1860,13 +1860,13 @@ fn capability_demo_scenarios_and_sc_benchmark_gate() {
 
     let readme = read("README.md");
     assert!(readme.contains("docs/guide/DEMO-SCENARIOS.md"));
-    assert!(readme.contains("819 tests"));
+    assert!(readme.contains("821 tests"));
     assert!(readme.contains("./scripts/bench-sc.sh 2.0"));
     let changelog = read("CHANGELOG.md");
     assert!(changelog.contains("lbm-sc-bench"));
     assert!(changelog.contains("Stage A same-named and permuted helper parameters"));
     let roadmap = read("docs/ROADMAP-production.md");
-    assert!(roadmap.contains("819 passing"));
+    assert!(roadmap.contains("821 passing"));
     assert!(roadmap.contains("Capability demo scenarios"));
     assert!(
         read("docs/guide/KNOTLANG.md").contains("Capability demos and 0.2 performance baseline")
@@ -2058,4 +2058,62 @@ fn stage_a_entry_signature_and_input_template_self_description() {
     assert!(read("docs/guide/KNOTLANG.md").contains("input_template"));
     assert!(read("docs/guide/EXAMPLES.md").contains("input_template"));
     assert!(read("CHANGELOG.md").contains("entry signature"));
+}
+
+#[test]
+fn cross_language_workload_comparison_and_evidence_path_optimizations() {
+    let lib = read("bench/harness/src/lib.rs");
+    for needle in [
+        "#![forbid(unsafe_code)]",
+        "#![deny(missing_docs)]",
+        "lbm-compare/1",
+        "pub const SINGLE_EXPECTED: u64 = 903711",
+        "fn measure_cold_knot",
+        "fn measure_slope",
+        "fn knot_lbm01_hot",
+        "fn knot_lbm02sc_hot",
+        "kernel_ratio",
+    ] {
+        assert!(lib.contains(needle), "harness must cover {needle:?}");
+    }
+    assert!(read("Cargo.toml").contains("bench/harness"));
+    for fixture in [
+        "bench/compare/step_lbm01.knot",
+        "bench/compare/step_lbm02sc.knot",
+        "bench/compare/step.rs",
+        "bench/compare/step.c",
+        "bench/compare/step.lua",
+        "bench/compare/step.js",
+        "bench/compare/step.py",
+    ] {
+        assert!(
+            read(fixture).contains("48271"),
+            "{fixture} must share the oracle workload"
+        );
+    }
+    let report = read("bench/compare-report.json");
+    for needle in [
+        "\"schema\": \"lbm-compare/1\"",
+        "\"expected_single\": 903711",
+        "knot-lbm01",
+        "knot-lbm02sc",
+        "rust-native",
+        "c-native",
+        "luajit",
+        "node-v8",
+        "bun-v8",
+        "python3",
+    ] {
+        assert!(report.contains(needle), "report missing {needle:?}");
+    }
+    assert!(read("scripts/bench-compare.sh").contains("bench-compare.sh"));
+    assert!(read("scripts/check.sh").contains("--skip-competitors"));
+    assert!(read("docs/operations/PERFORMANCE.md").contains("Cross-language workload comparison"));
+    assert!(read("docs/guide/DEMO-SCENARIOS.md").contains("scripts/bench-compare.sh"));
+    assert!(read("CHANGELOG.md").contains("Cross-language performance comparison"));
+    assert!(
+        read("sc/lbm-sc-core/src/value.rs")
+            .contains("hasher.update(OUTPUTS_HASH_DOMAIN.as_bytes())")
+    );
+    assert!(read("sc/lbm-sc-runtime/src/evidence.rs").contains("fn write_hex"));
 }
