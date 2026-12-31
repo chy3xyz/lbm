@@ -810,3 +810,35 @@ fn deterministic_garbage_inputs_never_panic() {
         let _ = decode_module(&bytes);
     }
 }
+
+#[test]
+fn local_slot_opcodes_roundtrip_and_unknown_opcode_rejected() {
+    let mut module = sample_module();
+    module.functions[0].blocks[0].instructions = vec![
+        ScInstr {
+            op: ScOp::StoreLocal { index: 3 },
+            span: Some(ScSpan { start: 2, end: 6 }),
+        },
+        ScInstr {
+            op: ScOp::LoadLocal { index: 3 },
+            span: None,
+        },
+        ScInstr {
+            op: ScOp::Return,
+            span: None,
+        },
+    ];
+    module.evidence_binding = compute_evidence_binding(&module).expect("binding");
+    let bytes = encode_module(&module).expect("local opcodes encode");
+    assert_eq!(decode_module(&bytes).expect("local opcodes decode"), module);
+
+    // Append-only opcode 34 = StoreLocal (see module.rs).
+    let needle = [34u8, 3, 0, 0, 0];
+    let position = bytes
+        .windows(needle.len())
+        .position(|window| window == needle)
+        .expect("StoreLocal opcode present");
+    let mut tampered = bytes.clone();
+    tampered[position] = 35;
+    assert_eq!(decode_module(&tampered), Err(ScError::InvalidOpcode));
+}

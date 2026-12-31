@@ -9,7 +9,7 @@ use lbm_sc_core::{
 };
 use lbm_sc_verifier::{VerifiedModule, VerifyPolicy, verify_module};
 
-use crate::evidence::{EVIDENCE_HASH_DOMAIN, OUTPUTS_HASH_DOMAIN, canonical_evidence_json};
+use crate::evidence::{EVIDENCE_HASH_DOMAIN, canonical_evidence_json};
 use crate::{
     DenyAllHost, ExecutionEvidence, Host, RUNTIME_VERSION, RunOutcome, RunResult, RunStatus,
     evidence_digest, run,
@@ -927,10 +927,7 @@ fn evidence_fields_and_status_returned() {
 #[test]
 fn outputs_digest_matches_concatenated_canonical_encoding() {
     let outcome = execute(|_| {}, &[], &mut DenyAllHost);
-    let expected = sha256_domain(
-        OUTPUTS_HASH_DOMAIN,
-        &encode_value(&ScValue::U64(13), &[]).unwrap(),
-    );
+    let expected = lbm_sc_core::digest_outputs(&[ScValue::U64(13)], &[]).unwrap();
     assert_eq!(outcome.evidence.outputs_digest, expected);
     assert_eq!(
         evidence_digest(&outcome.evidence),

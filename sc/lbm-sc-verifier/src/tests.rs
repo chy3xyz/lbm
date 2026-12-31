@@ -2,10 +2,11 @@
 
 use lbm_sc_core::{
     ABI_VERSION, AuthorityEntry, FORMAT_VERSION, HarmonyConstraint, HarmonyEvidence, HarmonyStatus,
-    MAGIC, MAX_ARRAY_LEN, MAX_DEPTH, ProvenanceEntry, ScBlock, ScBudget, ScCapabilityGrant,
-    ScEffectTable, ScFunction, ScHash, ScHeader, ScInstr, ScModule, ScOp, ScSpan, ScType, ScValue,
-    SemanticContract, SemanticDomain, SemanticTypeEntry, TypeDescriptor, compute_evidence_binding,
-    decode_module, decode_sections, encode_module, encode_sections, encode_value, sha256_domain,
+    MAGIC, MAX_ARRAY_LEN, MAX_DEPTH, MAX_LOCAL_SLOTS, ProvenanceEntry, ScBlock, ScBudget,
+    ScCapabilityGrant, ScEffectTable, ScFunction, ScHash, ScHeader, ScInstr, ScModule, ScOp,
+    ScSpan, ScType, ScValue, SemanticContract, SemanticDomain, SemanticTypeEntry, TypeDescriptor,
+    compute_evidence_binding, decode_module, decode_sections, encode_module, encode_sections,
+    encode_value, sha256_domain,
 };
 
 use crate::checks::{self, MAX_FUEL_CEILING};
@@ -1126,4 +1127,49 @@ fn arbitrary_garbage_never_panics() {
     }
     assert_eq!(encode_value(&ScValue::U64(1), &[]).unwrap().len(), 9);
     let _: ScHash = [0u8; 32];
+}
+
+fn local_module(instructions: Vec<ScInstr>) -> ScModule {
+    let mut m = module();
+    m.functions[0].blocks[0].instructions = instructions;
+    rebind(m)
+}
+
+#[test]
+fn local_slots_require_initialization_on_all_paths() {
+    let uninitialized = local_module(vec![
+        instr(ScOp::LoadLocal { index: 0 }),
+        instr(ScOp::Return),
+    ]);
+    let failures = fails_with_prefix(verify(&encoded(&uninitialized), &policy()), "V3");
+    assert!(
+        failures
+            .iter()
+            .any(|f| f.contains("not initialized on all paths")),
+        "failures: {failures:?}"
+    );
+
+    let initialized = local_module(vec![
+        instr(ScOp::Const { index: 0 }),
+        instr(ScOp::StoreLocal { index: 0 }),
+        instr(ScOp::LoadLocal { index: 0 }),
+        instr(ScOp::Return),
+    ]);
+    assert!(verify(&encoded(&initialized), &policy()).is_ok());
+}
+
+#[test]
+fn store_local_enforces_slot_limit() {
+    let overflow = local_module(vec![
+        instr(ScOp::Const { index: 0 }),
+        instr(ScOp::StoreLocal {
+            index: MAX_LOCAL_SLOTS as u32,
+        }),
+        instr(ScOp::Return),
+    ]);
+    let failures = fails_with_prefix(verify(&encoded(&overflow), &policy()), "V3");
+    assert!(
+        failures.iter().any(|f| f.contains("MAX_LOCAL_SLOTS")),
+        "failures: {failures:?}"
+    );
 }

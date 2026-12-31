@@ -124,6 +124,17 @@ exact `input_types` so join stacks must be identical.
 | `ARRAY_NEW` | `elem_type: u32, len: u64` | `[elem...] -> [array]` | arity/length mismatch, budget |
 | `ARRAY_GET` | `elem_type: u32` | `[array, u64(index)] -> [elem]` | out-of-bounds trap |
 | `ARRAY_SET` | `elem_type: u32` | `[array, u64(index), elem] -> [array]` | out-of-bounds trap; affine value semantics |
+| `STORE_LOCAL` | `index: u32` | `[value] -> []` | slot limit `MAX_LOCAL_SLOTS = 256`, budget |
+| `LOAD_LOCAL` | `index: u32` | `[] -> [value]` | uninitialized on any path, budget |
+
+Local slots are append-only opcode 33 (`LOAD_LOCAL`) and 34 (`STORE_LOCAL`),
+so existing `LBM02SC` binaries keep byte-identical encodings and module hashes.
+At function entry, parameters are moved from the entry stack into local slots
+`0..params.len()` by reverse-order `STORE_LOCAL`; `LOAD_LOCAL` pushes a copy
+with free-copy semantics, allowing any parameter or preceding `let` binding to
+be read at any stack depth without stack permutation. V3 computes a monotone
+CFG fixpoint of local slot types and rejects any `LOAD_LOCAL` whose slot is not
+initialized with the same type on every reaching path.
 
 `Option` / `Result` operations lower to `ENUM_*` instructions. Branch joins
 carry statically identical types; there is no type-width subtyping and no
@@ -172,7 +183,8 @@ Rules:
 * **V2** Every `TYPE_TABLE` descriptor is well formed, acyclic, depth ≤ 32
   and fits the declared memory budget.
 * **V3** Every instruction's operand and result types match the static type
-  table; no implicit conversion; branch join types identical.
+  table; no implicit conversion; branch join types identical; local slots are
+  initialized with the same type on all reaching paths.
 * **V4** Structured constants decode canonically and re-encode byte-identically.
 * **V5** `SEMANTIC_CONTRACT` decodes canonically, `ksir_hash` and
   `semantic_contract_hash` match `EVIDENCE_BINDING`, and all declared
@@ -193,8 +205,11 @@ interpreter (ADR-013, ARCH-003 §9.4). Execution evidence preserves the 0.1
 fields (`module_hash`, `policy_hash`, `verifier_version`, `status`,
 `outputs_digest`, `emitted_count`, `fuel_consumed`, `memory_peak`,
 `outputs_count`, `timestamp`) and adds `abi_version: 2` and
-`semantic_contract_hash`. `evidence_digest` is computed over the canonical
-JSON of the full evidence object. Deterministic fuel-only mode is the default
+`semantic_contract_hash`. `outputs_digest` is the single canonical
+`lbm_sc_core::digest_outputs` definition (`SHA256("LBM02SC-OUTPUTS-V0.1" ||
+u32(count) || [u32(len) || canonical_value(output)]...)`), shared by the
+runtime, CLI and golden-vector replay. `evidence_digest` is computed over the
+canonical JSON of the full evidence object. Deterministic fuel-only mode is the default
 (ADR-010); wall-clock deadlines remain opt-in and host-call budgets are still
 handed to the host per ADR-010.
 

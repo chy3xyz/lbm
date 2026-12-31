@@ -87,8 +87,11 @@ evidence `-`); for the other three an absent report leaves the check `Open`.
 ([FUZZ-CAMPAIGN.md](FUZZ-CAMPAIGN.md)). The gate ignores the report's own
 `gate.pass` flag and recomputes from the per-target records:
 
-* `targets` is non-empty and covers all five required targets (`parser`,
-  `verifier`, `runtime`, `capsule`, `registry`);
+* `targets` is non-empty and covers all ten required targets: the five frozen
+  0.1 TCB targets (`parser`, `verifier`, `runtime`, `capsule`, `registry`) plus
+  the five KnotLang / LBM 0.2 Stage A targets required by ADR-034 D9
+  (`knot_parse`, `knot_ksir_decode`, `knot_compile_pipeline`, `lbm_sc_decode`,
+  `lbm_sc_verify`);
 * every target record has `status == "pass"`, `exit_code == 0`, `clean == true`,
   `artifact_count == 0`, `stats.number_of_crashes == 0`,
   `requested_seconds >= 259200` and `actual_seconds + 60 >= 259200` (the 60 s
@@ -105,7 +108,8 @@ this snapshot.
 
 `tests/security-review/report.json` is the machine-readable summary of an
 independent review of the TCB scope named in
-[ADR-020](../decisions/ADR-020-external-review-waiver.md). Schema
+[ADR-020](../decisions/ADR-020-external-review-waiver.md) and ADR-034 D9 (the
+accepted LBM 0.2 Semantic Contract Stage A TCB). Schema
 `lbm-security-review/1`:
 
 ```json
@@ -117,7 +121,9 @@ independent review of the TCB scope named in
   "completed_at": "YYYY-MM-DD",
   "scope": ["lbm-parser", "lbm-binary", "lbm-canonical", "lbm-verifier",
             "lbm-ir", "lbm-types", "lbm-interpreter", "lbm-runtime",
-            "lbm-capability", "lbm-scp", "lbm-evidence", "lbm-registry"],
+            "lbm-capability", "lbm-scp", "lbm-evidence", "lbm-registry",
+            "lbm-sc-core", "lbm-sc-verifier", "lbm-sc-runtime",
+            "knot-sc-lower", "knot-compiler"],
   "report_sha256": "<64 lowercase hex characters>",
   "findings_total": 0,
   "findings_fixed": 0,
@@ -127,7 +133,7 @@ independent review of the TCB scope named in
 ```
 
 The gate checks `reviewer` non-blank, `independent == true`, a 40-hex
-`commit`, an ISO `YYYY-MM-DD` `completed_at`, a 64-hex `report_sha256`, all 12
+`commit`, an ISO `YYYY-MM-DD` `completed_at`, a 64-hex `report_sha256`, all 17
 scope crates present, `findings_open == 0`, `all_findings_resolved == true`
 and `findings_fixed + findings_open == findings_total`. It can only check that
 the record is complete and internally consistent: `independent` is the

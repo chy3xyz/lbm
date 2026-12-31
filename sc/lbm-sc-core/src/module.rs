@@ -51,6 +51,8 @@ const OP_ARRAY_SET: u8 = 29;
 const OP_JUMP: u8 = 30;
 const OP_BRANCH_IF: u8 = 31;
 const OP_RETURN: u8 = 32;
+const OP_LOAD_LOCAL: u8 = 33;
+const OP_STORE_LOCAL: u8 = 34;
 
 /// Encode a canonical section stream: `[code: u32 LE][length: u64 LE][payload]...`.
 ///
@@ -588,6 +590,14 @@ fn encode_instr(instr: &ScInstr, w: &mut Writer) -> Result<(), ScError> {
             w.u32_le(target, MAX_SECTION_BYTES)?;
         }
         ScOp::Return => w.byte(OP_RETURN, MAX_SECTION_BYTES)?,
+        ScOp::LoadLocal { index } => {
+            w.byte(OP_LOAD_LOCAL, MAX_SECTION_BYTES)?;
+            w.u32_le(index, MAX_SECTION_BYTES)?;
+        }
+        ScOp::StoreLocal { index } => {
+            w.byte(OP_STORE_LOCAL, MAX_SECTION_BYTES)?;
+            w.u32_le(index, MAX_SECTION_BYTES)?;
+        }
     }
     w.opt_span(&instr.span, MAX_SECTION_BYTES)
 }
@@ -650,6 +660,8 @@ fn decode_instr(r: &mut Reader<'_>) -> Result<ScInstr, ScError> {
             target: r.u32_le()?,
         },
         OP_RETURN => ScOp::Return,
+        OP_LOAD_LOCAL => ScOp::LoadLocal { index: r.u32_le()? },
+        OP_STORE_LOCAL => ScOp::StoreLocal { index: r.u32_le()? },
         _ => return Err(ScError::InvalidOpcode),
     };
     Ok(ScInstr {

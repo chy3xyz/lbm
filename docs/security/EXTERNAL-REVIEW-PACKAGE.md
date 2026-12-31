@@ -137,6 +137,13 @@ input and validates `sat` models on the interpreter before reporting
 * **`lbm-capval` and `docs/specification/CAP-VALUES-0.2-DRAFT.md`**: a
   non-normative 0.2 draft prototype (ADR-030, proposed). It is outside the
   0.1 TCB review scope unless separately scoped and commissioned.
+* **LBM 0.2 Semantic Contract Stage B and `cap<E>` capability values**: still
+  deferred / independent (ADR-034 D2/D5). The accepted Stage A TCB
+  (`lbm-sc-core`, `lbm-sc-verifier`, `lbm-sc-runtime`, `knot-sc-lower`,
+  `knot-compiler`) and its five cargo-fuzz targets are **in** the release-gate
+  review and 72-hour campaign scope per ADR-034 D9, but are disjoint from the
+  frozen 0.1 TCB via the `LBM02SC\0` magic; see
+  `docs/specification/LBM-0.2-SEMANTIC-CONTRACT-DRAFT.md`.
 * **`lbm-humanview`**: rendering / traceability only, not an authority path.
 * **Already excluded by `SECURITY.md`**: the host is trusted (a malicious
   `CapabilityHost` can do anything); the interpreter cannot preempt a blocking
@@ -325,7 +332,11 @@ committed; regenerate before relying on them.
 `tests/capval/*`, `tests/schemas/lbm-capval-*`, `lbm-capval fuzz` and
 `capval_codec` are the non-normative 0.2 draft prototype and are listed for
 completeness only; they are out of the 0.1 review scope and the 72-hour TCB
-gate unless separately scoped.
+gate unless separately scoped. By contrast, the accepted 0.2 Semantic Contract
+Stage A TCB (`lbm-sc-*`, `knot-sc-lower`, `knot-compiler`) and its five
+cargo-fuzz targets are part of the release-gate evidence scope per ADR-034 D9;
+`tests/vectors/knotlang-0.2.json` and `fuzz-targets.sh` provide their local
+smoke evidence.
 
 `tests/shadow/report.json` is the path `stage1-real-traffic` reads, but the
 committed file exercises the pipeline only: `lbm-shadow` never executes a plan

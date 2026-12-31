@@ -1,11 +1,9 @@
 //! Deterministic execution evidence and its canonical JSON digest.
 
-use lbm_sc_core::{ABI_VERSION, ScHash, ScValue, encode_value, sha256_domain};
+use lbm_sc_core::{ABI_VERSION, ScHash, sha256_domain};
 
 /// Domain label for the execution evidence digest.
 pub const EVIDENCE_HASH_DOMAIN: &str = "LBM02SC-EVIDENCE-V0.1";
-/// Domain label for the canonical output digest.
-pub const OUTPUTS_HASH_DOMAIN: &str = "LBM02SC-OUTPUTS-V0.1";
 
 /// Complete execution evidence for one verified module run.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -91,18 +89,6 @@ pub fn evidence_digest(evidence: &ExecutionEvidence) -> ScHash {
         EVIDENCE_HASH_DOMAIN,
         canonical_evidence_json(evidence).as_bytes(),
     )
-}
-
-/// Domain-separated SHA-256 digest over concatenated canonical output bytes.
-pub fn outputs_digest(
-    outputs: &[ScValue],
-    type_table: &[lbm_sc_core::TypeDescriptor],
-) -> Result<ScHash, lbm_sc_core::ScError> {
-    let mut payload = Vec::new();
-    for output in outputs {
-        payload.extend_from_slice(&encode_value(output, type_table)?);
-    }
-    Ok(sha256_domain(OUTPUTS_HASH_DOMAIN, &payload))
 }
 
 /// Construct the fixed evidence metadata for a module execution.

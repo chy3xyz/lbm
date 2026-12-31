@@ -12,7 +12,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-readonly ALL_TARGETS="parser verifier runtime capsule registry"
+# Five frozen 0.1 TCB targets plus the five KnotLang / LBM 0.2 Stage A targets
+# required by ADR-034 D9.
+readonly ALL_TARGETS="parser verifier runtime capsule registry knot_parse knot_ksir_decode knot_compile_pipeline lbm_sc_decode lbm_sc_verify"
 readonly GATE_SECONDS=$((72 * 60 * 60))
 
 usage() {
@@ -24,7 +26,7 @@ Options:
   --parallel             Run targets concurrently (one core per target)
   --hours HOURS          Hours per target (default: 72, or LBM_FUZZ_CAMPAIGN_HOURS)
   --seconds SECONDS      Seconds per target; overrides --hours (smoke tests)
-  --targets CSV          Comma-separated subset of: parser,verifier,runtime,capsule,registry
+  --targets CSV          Comma-separated subset of: parser,verifier,runtime,capsule,registry,knot_parse,knot_ksir_decode,knot_compile_pipeline,lbm_sc_decode,lbm_sc_verify
   --out DIR              Run directory (default: target/fuzz-campaign/<UTC timestamp>)
   --corpus DIR           Extra seed corpus root; DIR/<target>/ or DIR/*.bin is copied
   -h, --help             Show this help
@@ -38,8 +40,9 @@ Environment:
   LBM_FUZZ_EXTRA_CORPUS        Same as --corpus
   LBM_FUZZ_LIBFUZZER_ARGS      Extra libFuzzer flags (space-separated)
 
-A gate-eligible run needs all five targets, >= 72h per target, zero crashes and
-zero artifacts. This script does NOT run the campaign during a normal build.
+A gate-eligible run needs all ten targets (five 0.1 TCB plus five KnotLang /
+LBM 0.2 Stage A), >= 72h per target, zero crashes and zero artifacts. This
+script does NOT run the campaign during a normal build.
 EOF
 }
 

@@ -7,7 +7,7 @@ use lbm_sc_core::{
     encode_value, value_matches_type,
 };
 
-use crate::evidence::{build_evidence, outputs_digest};
+use crate::evidence::build_evidence;
 use crate::{Host, RunOutcome, RunResult, RunStatus};
 
 struct Machine<'a> {
@@ -20,6 +20,8 @@ struct Machine<'a> {
     memory_peak: u64,
     stack: Vec<ScValue>,
     lengths: Vec<usize>,
+    locals: Vec<ScValue>,
+    local_lengths: Vec<usize>,
     cap_quota: Vec<u64>,
     capcalls_left: u64,
 }
@@ -42,6 +44,8 @@ pub(crate) fn execute(
         memory_peak: 0,
         stack: Vec::new(),
         lengths: Vec::new(),
+        locals: Vec::new(),
+        local_lengths: Vec::new(),
         cap_quota: module.effects.grants.iter().map(|g| g.quota).collect(),
         capcalls_left: module.budget.capcalls,
     };
@@ -49,7 +53,8 @@ pub(crate) fn execute(
         Ok(outputs) => (RunStatus::Returned, outputs),
         Err(trap) => (RunStatus::Trapped(trap), Vec::new()),
     };
-    let outputs_digest = outputs_digest(&outputs, &module.type_table).unwrap_or([0u8; 32]);
+    let outputs_digest =
+        lbm_sc_core::digest_outputs(&outputs, &module.type_table).unwrap_or([0u8; 32]);
     let status_label = match status {
         RunStatus::Returned => "RETURNED".to_string(),
         RunStatus::Trapped(trap) => format!("TRAPPED({})", trap.code()),
@@ -145,6 +150,37 @@ impl Machine<'_> {
         let len = self.lengths.pop().ok_or(ScTrap::TypeMismatch)?;
         self.memory_used = self.memory_used.saturating_sub(len as u64);
         Ok(value)
+    }
+
+    /// Store into a local slot, replacing any previous value and keeping the
+    /// exact metered memory accounting for both the slot and the operand stack.
+    fn store_local(&mut self, index: usize, value: ScValue) -> Result<(), ScTrap> {
+        let encoded = encode_value(&value, &self.module.type_table).map_err(map_core_error)?;
+        let len = encoded.len() as u64;
+        if len > MAX_VALUE_BYTES as u64 {
+            return Err(ScTrap::BudgetExhausted);
+        }
+        if index >= lbm_sc_core::MAX_LOCAL_SLOTS {
+            return Err(ScTrap::OutOfBounds);
+        }
+        let old = if index < self.local_lengths.len() {
+            self.local_lengths[index] as u64
+        } else {
+            0
+        };
+        let next = self.memory_used.saturating_sub(old).saturating_add(len);
+        if next > self.memory_limit {
+            return Err(ScTrap::BudgetExhausted);
+        }
+        if index >= self.locals.len() {
+            self.locals.resize_with(index + 1, || ScValue::Unit);
+            self.local_lengths.resize(index + 1, 0);
+        }
+        self.memory_used = next;
+        self.memory_peak = self.memory_peak.max(next);
+        self.locals[index] = value;
+        self.local_lengths[index] = encoded.len();
+        Ok(())
     }
 
     fn pop_of_type(&mut self, ty: &ScType) -> Result<ScValue, ScTrap> {
@@ -259,6 +295,16 @@ impl Machine<'_> {
                 let value = self.pop()?;
                 self.push(value.clone())?;
                 self.push(value)
+            }
+            ScOp::LoadLocal { index } => {
+                let idx = usize::try_from(*index).map_err(|_| ScTrap::OutOfBounds)?;
+                let value = self.locals.get(idx).ok_or(ScTrap::OutOfBounds)?.clone();
+                self.push(value)
+            }
+            ScOp::StoreLocal { index } => {
+                let idx = usize::try_from(*index).map_err(|_| ScTrap::OutOfBounds)?;
+                let value = self.pop()?;
+                self.store_local(idx, value)
             }
             ScOp::AddU64 | ScOp::SubU64 | ScOp::MulU64 | ScOp::DivU64 | ScOp::RemU64 => {
                 let rhs = self.pop_of_type(&ScType::U64)?;

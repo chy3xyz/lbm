@@ -6,8 +6,8 @@ use knot_diagnostics::{DiagnosticCode, Span};
 use knot_ksir::{KsirBinaryOp, KsirExpr, KsirFunction, KsirStmt, KsirUnaryOp};
 use knot_types::{PrimitiveType, Type};
 use lbm_sc_core::{
-    MAX_CONSTANT_BYTES, MAX_INSTRUCTIONS, ScBlock, ScFunction, ScInstr, ScOp, ScSpan, ScType,
-    ScValue, TypeDescriptor, encode_value,
+    MAX_CONSTANT_BYTES, MAX_INSTRUCTIONS, MAX_LOCAL_SLOTS, ScBlock, ScFunction, ScInstr, ScOp,
+    ScSpan, ScType, ScValue, TypeDescriptor, encode_value,
 };
 
 use crate::Lowerer;
@@ -47,6 +47,10 @@ impl BlockBuilder {
             instructions: Vec::new(),
         });
         index
+    }
+
+    fn clear_base(&mut self) {
+        self.base_stack.clear();
     }
 
     fn set_current(&mut self, index: usize) {
@@ -155,10 +159,36 @@ impl Lowerer {
         for (index, param) in function.params.iter().enumerate() {
             param_names.insert(param.name.clone(), index);
         }
+        if params.len() > MAX_LOCAL_SLOTS {
+            self.reject(
+                DiagnosticCode::K301,
+                format!(
+                    "function `{}` declares {} parameters; Stage A supports at most {}",
+                    function.name,
+                    params.len(),
+                    MAX_LOCAL_SLOTS
+                ),
+                Some(function.span),
+            );
+            return Err(());
+        }
         self.codegen_ordered = Some(ordered.to_vec());
         self.codegen_params = Some(params.clone());
         self.codegen_param_names = Some(param_names.clone());
         self.codegen_terminated = false;
+        // Move the entry stack (params in declaration order) into local slots
+        // 0..params.len(). Popping from the top assigns slot `index` exactly
+        // its corresponding parameter, so later expressions can read any
+        // parameter with `LoadLocal` without stack permutation.
+        for index in (0..params.len()).rev() {
+            builder.emit(
+                ScOp::StoreLocal {
+                    index: u32::try_from(index).unwrap_or(u32::MAX),
+                },
+                Some(function.span),
+            );
+        }
+        builder.clear_base();
         let result = self.lower_stmts(&function.body, &mut env, &mut builder, 0);
         self.codegen_terminated = false;
         if result.is_err() {
@@ -458,22 +488,22 @@ impl Lowerer {
                     .codegen_param_names
                     .as_ref()
                     .and_then(|names| names.get(name).copied());
-                let param_count = self.codegen_params.as_ref().map_or(0, Vec::len);
                 if let Some(index) = param_index {
-                    if index + 1 == param_count && builder.base_stack.len() == param_count {
-                        // The last (or sole) parameter is the stack top while
-                        // no subexpression value is pending.
-                        builder.emit(ScOp::Dup, span);
-                        return Ok(());
+                    if index >= MAX_LOCAL_SLOTS {
+                        self.reject(
+                            DiagnosticCode::K301,
+                            format!("runtime parameter `{name}` exceeds local slot limit"),
+                            span,
+                        );
+                        return Err(());
                     }
-                    self.reject(
-                        DiagnosticCode::K301,
-                        format!(
-                            "runtime parameter `{name}` cannot be accessed without stack permutation in Stage A lowering"
-                        ),
+                    builder.emit(
+                        ScOp::LoadLocal {
+                            index: u32::try_from(index).unwrap_or(u32::MAX),
+                        },
                         span,
                     );
-                    return Err(());
+                    return Ok(());
                 }
                 self.reject(
                     DiagnosticCode::K301,

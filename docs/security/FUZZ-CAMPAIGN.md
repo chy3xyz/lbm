@@ -9,8 +9,11 @@ remains unmet and the pilot waiver stands.
 
 ADR-023 and `docs/ROADMAP-production.md` exit criterion 3 require:
 
-1. All five coverage-guided targets — `parser`, `verifier`, `runtime`,
-   `capsule`, `registry` — run for **at least 72 hours each**.
+1. All ten coverage-guided targets run for **72 hours each**: the five frozen
+   0.1 TCB targets (`parser`, `verifier`, `runtime`, `capsule`, `registry`) and
+   the five KnotLang / LBM 0.2 Stage A targets required by ADR-034 D9
+   (`knot_parse`, `knot_ksir_decode`, `knot_compile_pipeline`,
+   `lbm_sc_decode`, `lbm_sc_verify`).
 2. A pinned nightly toolchain, the exact commit, per-target execution counts,
    corpus state and zero findings recorded as release evidence.
 3. Zero crashes, zero sanitizer diagnostics and zero crash artifacts; any
@@ -19,16 +22,16 @@ ADR-023 and `docs/ROADMAP-production.md` exit criterion 3 require:
 4. `cargo audit`, `cargo deny check` and SBOM validation clean (CI `security`
    job already enforces these).
 
-A sixth cargo-fuzz target, `capval_codec`, covers the non-normative 0.2
+An eleventh cargo-fuzz target, `capval_codec`, covers the non-normative 0.2
 prototype byte boundary via `lbm_capval::fuzz::check_input`. It runs in the
 `./scripts/fuzz-targets.sh` smoke suite but is **excluded** from the ADR-023
 72-hour TCB gate and from `scripts/fuzz-campaign.sh`; prototype findings do not
-promote or block the 0.1 production evidence.
+promote or block the 0.1/0.2 production evidence.
 
-The campaign is sequential by default (about 15 days of wall-clock time on one
+The campaign is sequential by default (about 30 days of wall-clock time on one
 runner). With `--parallel` and one core per target it completes in about 72
 hours wall-clock; the gate still requires 72 hours **per target**, not 72 hours
-shared across five targets.
+shared across ten targets.
 
 ## 2. Prerequisites
 
@@ -38,7 +41,7 @@ cargo install cargo-fuzz --locked
 cargo +nightly fuzz --version
 ```
 
-Use a stable runner with at least 5 free cores for `--parallel`, enough disk
+Use a stable runner with at least 10 free cores for `--parallel`, enough disk
 for the growing corpora (the script copies, never edits, the committed
 `fuzz/corpus/`), and no other heavy jobs. Pin the nightly date rather than
 tracking a moving `nightly` when reproducibility matters:
@@ -72,7 +75,7 @@ of a finding.
 | `--hours HOURS` / `LBM_FUZZ_CAMPAIGN_HOURS` | Hours per target; default `72` |
 | `--seconds SECONDS` / `LBM_FUZZ_CAMPAIGN_SECONDS` | Seconds per target; overrides `--hours` for smoke tests |
 | `--parallel` | Run targets concurrently; default sequential |
-| `--targets CSV` / `LBM_FUZZ_TARGETS` | Subset of the five targets; a subset never passes the gate |
+| `--targets CSV` / `LBM_FUZZ_TARGETS` | Subset of the ten targets; a subset never passes the gate |
 | `--out DIR` / `LBM_FUZZ_CAMPAIGN_DIR` | Run directory; default `target/fuzz-campaign/<UTC timestamp>` |
 | `--corpus DIR` / `LBM_FUZZ_EXTRA_CORPUS` | Extra binary seeds: `DIR/<target>/*.bin` or `DIR/*.bin` |
 | `--dry-run` | Print the resolved plan and exit |
@@ -101,8 +104,8 @@ script refuses `--out` inside `fuzz/corpus/`.
     └── status.txt                # pass or fail
 ```
 
-`report.json` records `gate.pass = true` only when all five required targets
-are present, every target is clean, requested duration is at least 259,200 s
+`report.json` records `gate.pass = true` only when all ten required targets
+(plus any extra recorded targets) are present, every target is clean, requested duration is at least 259,200 s
 and actual duration is at least 259,200 s minus a 60 s scheduling tolerance.
 The tolerance covers runner scheduling jitter, not a shortened campaign; do not
 round a 71-hour run up.

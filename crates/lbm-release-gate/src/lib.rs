@@ -53,7 +53,13 @@
 //!   evidence-backed: a well-formed `tests/security-review/report.json`
 //!   (schema `lbm-security-review/1`) or `tests/fuzz-campaign/report.json`
 //!   (schema `lbm-fuzz-campaign/1`) promotes it to `Pass` without a code
-//!   change, and a malformed report there is a `Fail`.
+//!   change, and a malformed report there is a `Fail`. Per ADR-034 D9, both
+//!   reports must also cover the accepted LBM 0.2 Semantic Contract Stage A
+//!   TCB (`lbm-sc-core`, `lbm-sc-verifier`, `lbm-sc-runtime`, `knot-sc-lower`,
+//!   `knot-compiler`) and the five additional cargo-fuzz targets
+//!   (`knot_parse`, `knot_ksir_decode`, `knot_compile_pipeline`,
+//!   `lbm_sc_decode`, `lbm_sc_verify`); the frozen 0.1 gate requirements are
+//!   unchanged.
 //! * **Open items** (any optional evidence check not yet promoted, plus
 //!   shadow/canary/GA rollout which has no local evidence producer) are
 //!   recorded as `Open` checks. They never block a pilot decision but must be
@@ -111,17 +117,29 @@ pub const FUZZ_CAMPAIGN_MIN_SECONDS: u64 = 259_200;
 /// `actual_seconds` of a fuzz target.
 pub const FUZZ_CAMPAIGN_DURATION_TOLERANCE_SECONDS: u64 = 60;
 
-/// cargo-fuzz targets that a complete campaign report must cover.
-pub const FUZZ_CAMPAIGN_REQUIRED_TARGETS: [&str; 5] =
-    ["parser", "verifier", "runtime", "capsule", "registry"];
+/// cargo-fuzz targets that a complete campaign report must cover: the five
+/// frozen 0.1 TCB targets plus the five KnotLang / LBM 0.2 Stage A targets
+/// required by ADR-034 D9.
+pub const FUZZ_CAMPAIGN_REQUIRED_TARGETS: [&str; 10] = [
+    "parser",
+    "verifier",
+    "runtime",
+    "capsule",
+    "registry",
+    "knot_parse",
+    "knot_ksir_decode",
+    "knot_compile_pipeline",
+    "lbm_sc_decode",
+    "lbm_sc_verify",
+];
 
 /// Schema identifier of the optional independent security-review report that
 /// can promote the waived `stage0-external-review` check to `Pass`.
 pub const SECURITY_REVIEW_REPORT_SCHEMA: &str = "lbm-security-review/1";
 
 /// TCB crates that a security-review report must declare in scope
-/// (`docs/decisions/ADR-020-external-review-waiver.md`).
-pub const SECURITY_REVIEW_REQUIRED_SCOPE: [&str; 12] = [
+/// (`docs/decisions/ADR-020-external-review-waiver.md` and ADR-034 D9).
+pub const SECURITY_REVIEW_REQUIRED_SCOPE: [&str; 17] = [
     "lbm-parser",
     "lbm-binary",
     "lbm-canonical",
@@ -134,6 +152,11 @@ pub const SECURITY_REVIEW_REQUIRED_SCOPE: [&str; 12] = [
     "lbm-scp",
     "lbm-evidence",
     "lbm-registry",
+    "lbm-sc-core",
+    "lbm-sc-verifier",
+    "lbm-sc-runtime",
+    "knot-sc-lower",
+    "knot-compiler",
 ];
 
 const SHADOW_REPORT_PATH: &str = "tests/shadow/report.json";

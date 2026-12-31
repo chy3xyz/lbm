@@ -10,6 +10,19 @@ with every entry.
 
 ### Added
 
+- **Stage A usability and production-gate alignment (ADR-034 D9).** Append-only
+  `LOAD_LOCAL` (33) / `STORE_LOCAL` (34) opcodes with `MAX_LOCAL_SLOTS = 256`
+  and a monotone V3 CFG fixpoint allow multi-parameter structured Stage A
+  programs without stack permutation; existing `LBM02SC` binaries keep their
+  encodings and module hashes. Unify `outputs_digest` on the single canonical
+  `lbm_sc_core::digest_outputs` definition (0.2 golden vectors regenerated for
+  evidence digests only). Add `tests/suite/tests/knotlang_sc_differential.rs`
+  (8 cases over structured values, control flow and stable traps against an
+  independent Rust oracle). `lbm-release-gate`, `scripts/fuzz-campaign.sh` and
+  `scripts/fuzz_report.py` now require the five 0.2/KnotLang fuzz targets and
+  the five 0.2 TCB crates in external review evidence alongside the frozen 0.1
+  requirements. 784 tests total; `pilot ready / production blocked` unchanged.
+
 - **LBM 0.2 Semantic Contract Stage A (ADR-034 accepted).** Additive
   `LBM02SC\0` / ABI 2 format for value-level `struct`/`enum`/tuple/fixed-array/
   `Option`/`Result` types with canonical tagged encoding, depth ≤ 32, bounded

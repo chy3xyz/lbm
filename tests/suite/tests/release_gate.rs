@@ -32,8 +32,19 @@ const LIVE_TRUST_PATH: &str = "tests/live-release-trust/report.json";
 const FUZZ_CAMPAIGN_PATH: &str = "tests/fuzz-campaign/report.json";
 const SECURITY_REVIEW_PATH: &str = "tests/security-review/report.json";
 
-const FUZZ_REQUIRED_TARGETS: [&str; 5] = ["parser", "verifier", "runtime", "capsule", "registry"];
-const REVIEW_REQUIRED_SCOPE: [&str; 12] = [
+const FUZZ_REQUIRED_TARGETS: [&str; 10] = [
+    "parser",
+    "verifier",
+    "runtime",
+    "capsule",
+    "registry",
+    "knot_parse",
+    "knot_ksir_decode",
+    "knot_compile_pipeline",
+    "lbm_sc_decode",
+    "lbm_sc_verify",
+];
+const REVIEW_REQUIRED_SCOPE: [&str; 17] = [
     "lbm-parser",
     "lbm-binary",
     "lbm-canonical",
@@ -46,6 +57,11 @@ const REVIEW_REQUIRED_SCOPE: [&str; 12] = [
     "lbm-scp",
     "lbm-evidence",
     "lbm-registry",
+    "lbm-sc-core",
+    "lbm-sc-verifier",
+    "lbm-sc-runtime",
+    "knot-sc-lower",
+    "knot-compiler",
 ];
 
 static NEXT_SCRATCH: AtomicU64 = AtomicU64::new(0);
@@ -1137,7 +1153,7 @@ fn fuzz_campaign_evidence_promotes_72h_fuzz_only_when_clean() {
     assert_eq!(promoted_check.stage, "stage0");
     assert!(promoted_check.reference.is_none());
     assert!(
-        promoted_check.detail.contains("targets_clean=5/5"),
+        promoted_check.detail.contains("targets_clean=10/10"),
         "detail: {}",
         promoted_check.detail
     );
@@ -1169,7 +1185,7 @@ fn fuzz_campaign_evidence_promotes_72h_fuzz_only_when_clean() {
     assert_eq!(status_of(&production, "stage0-72h-fuzz"), CheckStatus::Pass);
 
     type Mutation = fn(&mut Value);
-    let below_threshold: [(&str, Mutation, &str); 11] = [
+    let below_threshold: [(&str, Mutation, &str); 12] = [
         (
             "requested below 72h",
             |fixture| fixture["targets"][0]["requested_seconds"] = json!(259_199),
@@ -1183,12 +1199,12 @@ fn fuzz_campaign_evidence_promotes_72h_fuzz_only_when_clean() {
         (
             "failing target status",
             |fixture| fixture["targets"][0]["status"] = json!("fail"),
-            "targets_clean=4/5",
+            "targets_clean=9/10",
         ),
         (
             "non-zero exit code",
             |fixture| fixture["targets"][0]["exit_code"] = json!(1),
-            "targets_clean=4/5",
+            "targets_clean=9/10",
         ),
         (
             "artifact present",
@@ -1203,7 +1219,7 @@ fn fuzz_campaign_evidence_promotes_72h_fuzz_only_when_clean() {
         (
             "clean flag false",
             |fixture| fixture["targets"][0]["clean"] = json!(false),
-            "targets_clean=4/5",
+            "targets_clean=9/10",
         ),
         (
             "missing target",
@@ -1214,6 +1230,16 @@ fn fuzz_campaign_evidence_promotes_72h_fuzz_only_when_clean() {
                     .remove(3);
             },
             "missing_targets=[capsule]",
+        ),
+        (
+            "missing 0.2 Stage A target",
+            |fixture| {
+                fixture["targets"]
+                    .as_array_mut()
+                    .expect("targets array")
+                    .retain(|item| item["target"] != "lbm_sc_verify");
+            },
+            "missing_targets=[lbm_sc_verify]",
         ),
         (
             "empty targets",
@@ -1261,7 +1287,7 @@ fn fuzz_campaign_evidence_promotes_72h_fuzz_only_when_clean() {
     let report = scratch.evaluate(GateMode::Pilot);
     let item = check(&report, "stage0-72h-fuzz");
     assert!(
-        item.detail.contains("of required targets 4/5"),
+        item.detail.contains("of required targets 9/10"),
         "detail: {}",
         item.detail
     );
@@ -1355,7 +1381,7 @@ fn security_review_evidence_promotes_external_review_only_when_complete() {
     );
     assert!(promoted_check.detail.contains("independent=true"));
     assert!(promoted_check.detail.contains("completed_at=2027-01-15"));
-    assert!(promoted_check.detail.contains("scope=12/12"));
+    assert!(promoted_check.detail.contains("scope=17/17"));
     assert!(promoted_check.detail.contains("findings_open=0"));
     assert!(
         promoted_check
@@ -1377,7 +1403,7 @@ fn security_review_evidence_promotes_external_review_only_when_complete() {
     );
 
     type Mutation = fn(&mut Value);
-    let below_threshold: [(&str, Mutation, &str); 9] = [
+    let below_threshold: [(&str, Mutation, &str); 10] = [
         (
             "not declared independent",
             |fixture| fixture["independent"] = json!(false),
@@ -1407,6 +1433,16 @@ fn security_review_evidence_promotes_external_review_only_when_complete() {
                     .retain(|item| item != "lbm-verifier");
             },
             "missing_scope=[lbm-verifier]",
+        ),
+        (
+            "scope missing 0.2 Stage A crate",
+            |fixture| {
+                fixture["scope"]
+                    .as_array_mut()
+                    .expect("scope array")
+                    .retain(|item| item != "lbm-sc-verifier");
+            },
+            "missing_scope=[lbm-sc-verifier]",
         ),
         (
             "bad report digest",
@@ -1462,7 +1498,7 @@ fn security_review_evidence_promotes_external_review_only_when_complete() {
     let report = scratch.evaluate(GateMode::Pilot);
     let item = check(&report, "stage0-external-review");
     assert!(
-        item.detail.contains("scope=11/12"),
+        item.detail.contains("scope=16/17"),
         "detail: {}",
         item.detail
     );

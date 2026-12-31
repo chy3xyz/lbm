@@ -1,8 +1,32 @@
 //! V3: static stack type checking by abstract interpretation of every block.
 
-use lbm_sc_core::{MAX_ARRAY_LEN, ScModule, ScOp, ScType, TypeDescriptor, type_depth};
+use lbm_sc_core::{
+    MAX_ARRAY_LEN, MAX_LOCAL_SLOTS, ScModule, ScOp, ScType, TypeDescriptor, type_depth,
+};
 
 use crate::checks::{MAX_FIELDS, resolved_type, type_of_constant};
+
+/// Abstract state of a local variable slot on every path reaching a block.
+///
+/// `Maybe` means at least one path has not initialized the slot; loading it is
+/// rejected so execution can never read an uninitialized local.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum LocalSlot {
+    Uninitialized,
+    Maybe(ScType),
+    Initialized(ScType),
+}
+
+fn merge_slot(a: &LocalSlot, b: &LocalSlot) -> Result<LocalSlot, String> {
+    use LocalSlot::{Initialized, Maybe, Uninitialized};
+    match (a, b) {
+        (x, y) if x == y => Ok(x.clone()),
+        (Initialized(t), Maybe(u)) | (Maybe(u), Initialized(t)) if t == u => Ok(Maybe(t.clone())),
+        (Initialized(t), Uninitialized) | (Uninitialized, Initialized(t)) => Ok(Maybe(t.clone())),
+        (Maybe(t), Uninitialized) | (Uninitialized, Maybe(t)) => Ok(Maybe(t.clone())),
+        (x, y) => Err(format!("conflicting local types {x:?} and {y:?}")),
+    }
+}
 
 struct FunctionContext<'a> {
     module: &'a ScModule,
@@ -40,6 +64,61 @@ pub(crate) fn check_functions(module: &ScModule, failures: &mut Vec<String>) {
                 function.name, function.blocks[0].input_types, function.params
             ));
         }
+        // Local variable types are inferred by a monotone CFG fixpoint starting
+        // with every slot uninitialized. A load is legal only when all paths
+        // reaching it initialized the slot with the same type.
+        let fresh = || vec![LocalSlot::Uninitialized; MAX_LOCAL_SLOTS];
+        // `None` means the block has not been reached by the fixpoint yet;
+        // `Some(slots)` records the merged abstract state on all reached paths.
+        let mut locals_in: Vec<Option<Vec<LocalSlot>>> = vec![None; function.blocks.len()];
+        locals_in[0] = Some(fresh());
+        let mut queue = vec![0usize];
+        let mut queued = vec![true; function.blocks.len()];
+        while let Some(bi) = queue.pop() {
+            queued[bi] = false;
+            let ctx = FunctionContext {
+                module,
+                returns: &function.returns,
+                blocks: &function.blocks,
+                block_index: bi,
+            };
+            let Some(incoming) = locals_in[bi].as_ref() else {
+                continue;
+            };
+            let Ok(locals_out) = check_block(&ctx, &function.blocks[bi], incoming) else {
+                continue;
+            };
+            for succ in successors(&ctx, &function.blocks[bi]) {
+                let mut changed = false;
+                match locals_in[succ].as_mut() {
+                    None => {
+                        locals_in[succ] = Some(locals_out.clone());
+                        changed = true;
+                    }
+                    Some(existing) => {
+                        for (index, out) in locals_out.iter().enumerate() {
+                            match merge_slot(&existing[index], out) {
+                                Ok(merged) if merged != existing[index] => {
+                                    existing[index] = merged;
+                                    changed = true;
+                                }
+                                Ok(_) => {}
+                                Err(reason) => {
+                                    failures.push(format!(
+                                        "V3: function[{fi}] ({}) block[{bi}] -> block[{succ}] local[{index}]: {reason}",
+                                        function.name
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
+                if changed && !queued[succ] {
+                    queued[succ] = true;
+                    queue.push(succ);
+                }
+            }
+        }
         for (bi, block) in function.blocks.iter().enumerate() {
             let ctx = FunctionContext {
                 module,
@@ -47,7 +126,8 @@ pub(crate) fn check_functions(module: &ScModule, failures: &mut Vec<String>) {
                 blocks: &function.blocks,
                 block_index: bi,
             };
-            if let Err(reason) = check_block(&ctx, block) {
+            let incoming = locals_in[bi].clone().unwrap_or_else(fresh);
+            if let Err(reason) = check_block(&ctx, block, &incoming) {
                 failures.push(format!(
                     "V3: function[{fi}] ({}) block[{bi}]: {reason}",
                     function.name
@@ -57,12 +137,37 @@ pub(crate) fn check_functions(module: &ScModule, failures: &mut Vec<String>) {
     }
 }
 
-fn check_block(ctx: &FunctionContext<'_>, block: &lbm_sc_core::ScBlock) -> Result<(), String> {
+fn successors(ctx: &FunctionContext<'_>, block: &lbm_sc_core::ScBlock) -> Vec<usize> {
+    let Some(last) = block.instructions.last() else {
+        return Vec::new();
+    };
+    match last.op {
+        ScOp::Jump { target } => usize::try_from(target).ok().into_iter().collect(),
+        ScOp::BranchIf { target } => {
+            let mut out = Vec::new();
+            if let Ok(target) = usize::try_from(target) {
+                out.push(target);
+            }
+            if ctx.block_index + 1 < ctx.blocks.len() {
+                out.push(ctx.block_index + 1);
+            }
+            out
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn check_block(
+    ctx: &FunctionContext<'_>,
+    block: &lbm_sc_core::ScBlock,
+    locals_in: &[LocalSlot],
+) -> Result<Vec<LocalSlot>, String> {
     let instrs = &block.instructions;
     if instrs.is_empty() {
         return Err("empty block does not end with terminator (Return/Jump/BranchIf)".to_string());
     }
     let mut stack = block.input_types.clone();
+    let mut locals = locals_in.to_vec();
     for (ii, instr) in instrs.iter().enumerate() {
         let is_terminator = matches!(
             instr.op,
@@ -71,9 +176,10 @@ fn check_block(ctx: &FunctionContext<'_>, block: &lbm_sc_core::ScBlock) -> Resul
         if is_terminator && ii + 1 != instrs.len() {
             return Err(format!("instr[{ii}] terminator before end of block"));
         }
-        step(ctx, &instr.op, &mut stack).map_err(|err| format!("instr[{ii}] {err}"))?;
+        step(ctx, &instr.op, &mut stack, &mut locals)
+            .map_err(|err| format!("instr[{ii}] {err}"))?;
         if is_terminator {
-            return Ok(());
+            return Ok(locals);
         }
     }
     Err("block does not end with terminator (Return/Jump/BranchIf)".to_string())
@@ -152,7 +258,12 @@ fn check_target(
     Ok(())
 }
 
-fn step(ctx: &FunctionContext<'_>, op: &ScOp, stack: &mut Vec<ScType>) -> Result<(), String> {
+fn step(
+    ctx: &FunctionContext<'_>,
+    op: &ScOp,
+    stack: &mut Vec<ScType>,
+    locals: &mut [LocalSlot],
+) -> Result<(), String> {
     let table = &ctx.module.type_table;
     match op {
         ScOp::Const { index } => {
@@ -383,6 +494,34 @@ fn step(ctx: &FunctionContext<'_>, op: &ScOp, stack: &mut Vec<ScType>) -> Result
                     ctx.returns
                 ));
             }
+            Ok(())
+        }
+        ScOp::LoadLocal { index } => {
+            let what = format!("LoadLocal({index})");
+            let idx = usize::try_from(*index).map_err(|_| format!("{what}: index overflow"))?;
+            if idx >= MAX_LOCAL_SLOTS {
+                return Err(format!(
+                    "{what}: index exceeds MAX_LOCAL_SLOTS ({MAX_LOCAL_SLOTS})"
+                ));
+            }
+            let LocalSlot::Initialized(ty) = &locals[idx] else {
+                return Err(format!(
+                    "{what}: local slot is not initialized on all paths"
+                ));
+            };
+            push(stack, ty.clone(), table)
+        }
+        ScOp::StoreLocal { index } => {
+            let what = format!("StoreLocal({index})");
+            let idx = usize::try_from(*index).map_err(|_| format!("{what}: index overflow"))?;
+            if idx >= MAX_LOCAL_SLOTS {
+                return Err(format!(
+                    "{what}: index exceeds MAX_LOCAL_SLOTS ({MAX_LOCAL_SLOTS})"
+                ));
+            }
+            let ty = pop_any(stack, &what)?;
+            type_depth(&ty, table).map_err(|e| format!("{what}: type depth exceeded: {e}"))?;
+            locals[idx] = LocalSlot::Initialized(ty);
             Ok(())
         }
     }

@@ -31,6 +31,8 @@ pub const MAX_INSTRUCTIONS: usize = 65536;
 pub const MAX_SECTION_BYTES: usize = 4 * 1024 * 1024;
 /// Maximum number of entries in any contract table or grant table.
 pub const MAX_CONTRACT_ENTRIES: usize = 4096;
+/// Maximum number of local variable slots per function (parameters included).
+pub const MAX_LOCAL_SLOTS: usize = 256;
 
 /// Maximum byte length of any decoded string (bounded well below a section).
 pub(crate) const MAX_STRING_BYTES: usize = 64 * 1024;
@@ -295,6 +297,19 @@ pub enum ScOp {
     BranchIf {
         /// Target instruction index within the block.
         target: u32,
+    },
+    /// Push a copy of local slot `index` onto the stack.
+    ///
+    /// Parameter slots are initialized by `StoreLocal` at function entry so
+    /// every local has a single, verifier-checked definition path.
+    LoadLocal {
+        /// Zero-based local slot index.
+        index: u32,
+    },
+    /// Pop the stack top into local slot `index`.
+    StoreLocal {
+        /// Zero-based local slot index.
+        index: u32,
     },
     /// Return from the function.
     Return,

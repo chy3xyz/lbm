@@ -4,7 +4,7 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Rust 1.85+](https://img.shields.io/badge/rustc-1.85%2B-orange.svg)](https://www.rust-lang.org/)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
-[![Tests](https://img.shields.io/badge/tests-773%20passing-success)](#testing)
+[![Tests](https://img.shields.io/badge/tests-784%20passing-success)](#testing)
 
 ![LBM 30-second demo: build, verify, run and prove an arithmetic module](docs/assets/demo.gif)
 
@@ -97,7 +97,7 @@ ship AI-produced programs inside a real trust boundary.
   for a tagged release; the release gate promotes a check only from valid
   evidence at threshold, and an external-review package plus pilot rollout
   playbook are ready (ADR-031).
-* 🧪 **Batteries included** — 773 tests, eleven cargo-fuzz targets, CI on
+* 🧪 **Batteries included** — 784 tests, eleven cargo-fuzz targets, CI on
   Linux/macOS/Windows × stable/1.85, audit/deny/SBOM gates.
 * ⚡ **Cheap to verify** — parse, verify and execute a module in single-digit
   µs; see the [honest performance vs productivity comparison](docs/guide/performance-productivity.md).
@@ -740,7 +740,7 @@ pure-Rust structural checks.
 
 ## Testing
 
-`cargo test --workspace` runs 773 tests: crate unit/integration tests (including
+`cargo test --workspace` runs 784 tests: crate unit/integration tests (including
 15 MCP protocol/round-trip tests, 4 KnotLang parser corpus tests, 18 Harmony H1–H7 tests, 11 KnotLang sema tests, KSIR codec
 round-trip/untrusted-input tests, Harmony Sema H1–H7 tests, KSIR→BSIR lowering
 rejection/determinism tests and `knot-cli` end-to-end tests) plus

@@ -1,0 +1,312 @@
+//! Differential tests for the KnotLang -> KSIR -> Harmony -> LBM 0.2 Semantic
+//! Contract Stage A pipeline (ARCH-003 §13.1 "Differential Tests", §8.5, §11.1;
+//! ADR-034 D3/D4/D6).
+//!
+//! Each case compiles a structured three-source program for `--target
+//! lbm02-sc`, independently decodes, re-encodes and verifies the canonical
+//! `LBM02SC\0` binary, executes it through the 0.2 interpreter, and compares
+//! the outcome with an independent Rust reference computation over a
+//! deterministic input matrix. Compilation, canonical encoding and execution
+//! evidence are checked for byte-for-byte determinism.
+#![allow(non_snake_case)]
+
+use knot_compiler::{CompilerConfig, compile, sc_policy_from};
+use knot_diagnostics::CATALOG;
+use knot_lowering::TargetVersion;
+use lbm_sc_core::{decode_module, decode_sections, digest_outputs, encode_module, sha256_domain};
+use lbm_sc_runtime::{DenyAllHost, RunStatus, evidence_digest, run};
+use lbm_sc_verifier::verify;
+
+const SC_POLICY_HASH_DOMAIN: &str = "LBM02SC-POLICY-V0.1";
+
+const HEADER: &str = r#"module "knot.example.sc.differential";
+effect PURE;
+budget fuel 100000 memory 65536 timeout 1000 input 4096 output 4096 capcalls 0;
+
+material Counter {
+    property value: u64;
+    state Ready;
+    effect PURE;
+}
+symbol CountView {
+    representation Scalar;
+    source Counter;
+}
+meaning Compute {
+    intent "differential evaluation";
+    scope Counter;
+    priority 1;
+    authority Declared;
+    evidence PURE;
+    condition "pure state";
+}
+harmony material_symbol Counter -> CountView {
+    mapping "scalar projection";
+}
+harmony symbol_meaning CountView -> Compute {
+    condition "declared intent";
+}
+harmony material_meaning Counter -> Compute {
+    condition "pure state";
+}
+"#;
+
+const INPUTS: &[(u64, u64)] = &[(0, 0), (0, 5), (3, 5), (7, 11), (12, 4), (17, 9), (64, 64)];
+
+fn program(body: &str) -> String {
+    format!("{HEADER}\n{body}\n")
+}
+
+fn config() -> CompilerConfig {
+    CompilerConfig {
+        target: TargetVersion::Lbm02Sc,
+        ..CompilerConfig::default()
+    }
+}
+
+fn policy_hash(config: &CompilerConfig) -> [u8; 32] {
+    let policy = sc_policy_from(&config.policy);
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&policy.allowed_effects.to_le_bytes());
+    bytes.extend_from_slice(
+        &u32::try_from(policy.allowed_capabilities.len())
+            .unwrap_or(u32::MAX)
+            .to_le_bytes(),
+    );
+    for capability in &policy.allowed_capabilities {
+        bytes.extend_from_slice(
+            &u32::try_from(capability.len())
+                .unwrap_or(u32::MAX)
+                .to_le_bytes(),
+        );
+        bytes.extend_from_slice(capability.as_bytes());
+    }
+    bytes.extend_from_slice(&policy.max_fuel.to_le_bytes());
+    bytes.extend_from_slice(&policy.max_memory.to_le_bytes());
+    sha256_domain(SC_POLICY_HASH_DOMAIN, &bytes)
+}
+
+/// Compile independently twice, assert canonical determinism, decode/re-encode
+/// stability, independent verification and evidence binding, then compare every
+/// execution against an independent Rust reference.
+fn assert_differential(body: &str, reference: impl Fn(u64, u64) -> lbm_sc_core::ScValue) {
+    use lbm_sc_core::ScValue;
+
+    let source = program(body);
+    let config = config();
+    let first = compile(&source, &config).expect("Stage A program compiles");
+    let second = compile(&source, &config).expect("repeat compilation succeeds");
+
+    assert_eq!(first.status, knot_compiler::CompilationStatus::Success);
+    assert!(first.is_trusted());
+    assert!(first.diagnostics.iter().all(|d| CATALOG.contains(&d.code)));
+    assert_eq!(first.binary, second.binary);
+    assert_eq!(first.binary_hash, second.binary_hash);
+    assert_eq!(first.ksir_hash, second.ksir_hash);
+    assert_eq!(first.semantic_contract_hash, second.semantic_contract_hash);
+    assert!(
+        first.canonical().is_none(),
+        "Stage A must not fabricate an LBM 0.1 canonical module"
+    );
+    assert_eq!(first.sc_binary.as_deref(), Some(first.binary.as_slice()));
+
+    let sections = decode_sections(&first.binary[16..]).expect("sections decode");
+    assert_eq!(
+        sections.iter().map(|(code, _)| *code).collect::<Vec<_>>(),
+        vec![1, 2, 3, 4, 5, 6, 7, 8],
+        "all eight sections must be present in strict ascending order"
+    );
+    let module = decode_module(&first.binary).expect("canonical module decodes");
+    assert_eq!(Some(&module), first.sc_module());
+    assert_eq!(encode_module(&module).expect("re-encode"), first.binary);
+
+    let sc_policy = sc_policy_from(&config.policy);
+    let verified = verify(&first.binary, &sc_policy).expect("independent 0.2 verifier accepts");
+    assert_eq!(verified.report().module_hash, first.binary_hash.0);
+    assert_eq!(
+        verified.report().semantic_contract_hash,
+        first
+            .semantic_contract_hash
+            .expect("Stage A semantic contract hash")
+    );
+
+    let ph = policy_hash(&config);
+    for &(a, b) in INPUTS {
+        let mut host = DenyAllHost;
+        let inputs = [ScValue::U64(a), ScValue::U64(b)];
+        let outcome = run(&verified, &inputs, &mut host, ph);
+        let repeat = run(&verified, &inputs, &mut host, ph);
+        assert_eq!(
+            evidence_digest(&outcome.evidence),
+            evidence_digest(&repeat.evidence),
+            "evidence digest must be deterministic for ({a}, {b})"
+        );
+        let expected = reference(a, b);
+        assert_eq!(
+            outcome.result.status,
+            RunStatus::Returned,
+            "unexpected status for ({a}, {b}) in:\n{body}"
+        );
+        assert_eq!(
+            outcome.result.outputs,
+            vec![expected],
+            "divergence for ({a}, {b}) in:\n{body}"
+        );
+        assert_eq!(outcome.evidence.abi_version, 2);
+        assert_eq!(outcome.evidence.module_hash, first.binary_hash.0);
+        assert_eq!(outcome.evidence.policy_hash, ph);
+        assert_eq!(
+            outcome.evidence.semantic_contract_hash,
+            first
+                .semantic_contract_hash
+                .expect("semantic contract hash")
+        );
+        assert_eq!(outcome.evidence.timestamp, 0);
+        assert_eq!(outcome.evidence.outputs_count, 1);
+        assert_eq!(
+            outcome.evidence.outputs_digest,
+            digest_outputs(&outcome.result.outputs, &module.type_table)
+                .expect("canonical outputs digest")
+        );
+    }
+}
+
+#[test]
+fn differential_nested_struct_projection_matches_rust_reference() {
+    assert_differential(
+        "type Inner { property v: u64; }\n\
+         type Outer { property left: Inner; property right: Inner; }\n\
+         fn main(a: u64, b: u64) -> u64 {\n    \
+             let o: Outer = Outer { left: Inner { v: a }, right: Inner { v: b } };\n    \
+             return o.left.v * 2 + o.right.v;\n}",
+        |a, b| lbm_sc_core::ScValue::U64(a * 2 + b),
+    );
+}
+
+#[test]
+fn differential_enum_option_result_and_payloads_match_rust_reference() {
+    assert_differential(
+        "type Shape { Circle(u64); Rect; }\n\
+         fn main(a: u64, b: u64) -> u64 {\n    \
+             let c: Shape = Shape::Circle(a);\n    \
+             let r: Shape = Shape::Rect;\n    \
+             let o: Option<u64> = Option::Some(b);\n    \
+             let res: Result<u64, unit> = Result::Ok(a + b);\n    \
+             return case_of(c) * 100 + payload_of(c, Shape::Circle)\n        \
+                 + case_of(r) * 10 + case_of(o) + payload_of(o, Option::Some)\n        \
+                 + case_of(res) + payload_of(res, Result::Ok);\n}",
+        |a, b| lbm_sc_core::ScValue::U64(a + 10 + 1 + b + (a + b)),
+    );
+}
+
+#[test]
+fn differential_array_set_is_functional_and_matches_rust_reference() {
+    assert_differential(
+        "fn main(a: u64, b: u64) -> u64 {\n    \
+             let orig: [u64; 3] = [a, b, 7];\n    \
+             let updated: [u64; 3] = array_set(orig, 1, a + b);\n    \
+             return orig[1] + updated[0] + updated[1] + updated[2];\n}",
+        |a, b| lbm_sc_core::ScValue::U64(b + a + (a + b) + 7),
+    );
+}
+
+#[test]
+fn differential_nested_tuple_structural_return_matches_rust_reference() {
+    assert_differential(
+        "fn main(a: u64, b: u64) -> (u64, (u64, bool)) {\n    \
+             let t: (u64, (u64, bool)) = (a, (b, a < b));\n    \
+             return t;\n}",
+        |a, b| {
+            lbm_sc_core::ScValue::Tuple(vec![
+                lbm_sc_core::ScValue::U64(a),
+                lbm_sc_core::ScValue::Tuple(vec![
+                    lbm_sc_core::ScValue::U64(b),
+                    lbm_sc_core::ScValue::Bool(a < b),
+                ]),
+            ])
+        },
+    );
+}
+
+#[test]
+fn differential_structured_control_flow_matches_rust_reference() {
+    assert_differential(
+        "type Shape { Circle(u64); Rect; }\n\
+         fn main(a: u64, b: u64) -> u64 {\n    \
+             if a < b {\n        \
+                 let s: Shape = Shape::Circle(a + 1);\n        \
+                 return case_of(s) * 10 + payload_of(s, Shape::Circle) + b;\n    \
+             } else {\n        \
+                 let s: Shape = Shape::Rect;\n        \
+                 return case_of(s) * 10 + a;\n    \
+             }\n}",
+        |a, b| {
+            if a < b {
+                lbm_sc_core::ScValue::U64(a + 1 + b)
+            } else {
+                lbm_sc_core::ScValue::U64(10 + a)
+            }
+        },
+    );
+}
+
+fn assert_trap(body: &str, expected: lbm_sc_core::ScTrap) {
+    use lbm_sc_core::ScValue;
+
+    let source = program(body);
+    let config = config();
+    let artifact = compile(&source, &config).expect("trap program compiles");
+    let verified = verify(&artifact.binary, &sc_policy_from(&config.policy))
+        .expect("independent 0.2 verifier accepts");
+    let ph = policy_hash(&config);
+    for &(a, b) in INPUTS {
+        let mut host = DenyAllHost;
+        let outcome = run(
+            &verified,
+            &[ScValue::U64(a), ScValue::U64(b)],
+            &mut host,
+            ph,
+        );
+        assert_eq!(
+            outcome.result.status,
+            RunStatus::Trapped(expected),
+            "trap divergence for ({a}, {b}) in:\n{body}"
+        );
+        assert!(outcome.result.outputs.is_empty());
+        assert_eq!(outcome.evidence.abi_version, 2);
+        assert_eq!(
+            outcome.evidence.semantic_contract_hash,
+            artifact
+                .semantic_contract_hash
+                .expect("semantic contract hash")
+        );
+    }
+}
+
+#[test]
+fn differential_divide_by_zero_trap_matches_rust_reference() {
+    assert_trap(
+        "fn main(a: u64, b: u64) -> u64 {\n    return a / (b - b);\n}",
+        lbm_sc_core::ScTrap::DivideByZero,
+    );
+}
+
+#[test]
+fn differential_array_out_of_bounds_trap_matches_rust_reference() {
+    assert_trap(
+        "fn main(a: u64, b: u64) -> u64 {\n    \
+             let arr: [u64; 2] = [a, b];\n    \
+             return arr[3];\n}",
+        lbm_sc_core::ScTrap::OutOfBounds,
+    );
+}
+
+#[test]
+fn differential_invalid_enum_payload_trap_matches_rust_reference() {
+    assert_trap(
+        "fn main(a: u64, b: u64) -> unit {\n    \
+             let o: Option<unit> = Option::None;\n    \
+             return payload_of(o, Option::Some);\n}",
+        lbm_sc_core::ScTrap::InvalidCase,
+    );
+}
