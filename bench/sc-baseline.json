@@ -1,0 +1,11 @@
+{
+  "results": {
+    "sc_decode_module": 50533,
+    "sc_digest_outputs": 284,
+    "sc_encode_module": 24308,
+    "sc_knotlang_compile": 538167,
+    "sc_run_verified": 3459,
+    "sc_verify_binary": 132353
+  },
+  "schema": "lbm-sc-bench/1"
+}

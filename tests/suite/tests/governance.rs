@@ -1622,7 +1622,7 @@ fn production_evidence_tooling_is_recorded() {
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("ADR-031"));
     assert!(roadmap.contains("Production validation evidence tooling (ADR-031)"));
-    assert!(roadmap.contains("798 passing"));
+    assert!(roadmap.contains("800 passing"));
     let gate_doc = read("docs/security/RELEASE-GATE.md");
     for needle in [
         "Optional evidence promotion",
@@ -1761,11 +1761,109 @@ fn trust_hardening_batch_is_recorded() {
 
     let readme = read("README.md");
     assert!(readme.contains("ADR-032"));
-    assert!(readme.contains("798 tests"));
+    assert!(readme.contains("800 tests"));
     let changelog = read("CHANGELOG.md");
     assert!(changelog.contains("0.1.1 trust-hardening batch (ADR-032)"));
     assert!(changelog.contains("431 total"));
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("0.1.1 trust-hardening batch (ADR-032)"));
-    assert!(roadmap.contains("798 passing"));
+    assert!(roadmap.contains("800 passing"));
+}
+
+#[test]
+fn capability_demo_scenarios_and_sc_benchmark_gate() {
+    let read = |rel: &str| {
+        fs::read_to_string(repo_root().join(rel))
+            .unwrap_or_else(|err| panic!("cannot read {rel}: {err}"))
+    };
+    let demo = read("scripts/demo-scenarios.sh");
+    for needle in [
+        "--scenario functional|performance|security|all",
+        "run_functional",
+        "run_performance",
+        "run_security",
+        "lbm02-sc",
+        "lbm-sc-cli",
+        "knot-vectors",
+        "knotlang_differential",
+        "knotlang_sc_differential",
+        "./scripts/bench.sh 2.0",
+        "./scripts/bench-sc.sh 2.0",
+        "lbm-redteam",
+        "gate_eligible",
+        "capability_escapes",
+        "target/demo-scenarios",
+    ] {
+        assert!(demo.contains(needle), "demo script must cover {needle:?}");
+    }
+
+    let guide = read("docs/guide/DEMO-SCENARIOS.md");
+    for needle in [
+        "Scenario matrix",
+        "S1 Functional",
+        "S2 Performance",
+        "S3 Security",
+        "lbm-sc-bench/1",
+        "functional, performance and security",
+        "ADR-020",
+        "ADR-023",
+        "pilot ready / production blocked",
+    ] {
+        assert!(guide.contains(needle), "demo guide must cover {needle:?}");
+    }
+
+    let bench_src = read("sc/lbm-sc-bench/src/main.rs");
+    for needle in [
+        "lbm-sc-bench/1",
+        "sc_knotlang_compile",
+        "sc_decode_module",
+        "sc_verify_binary",
+        "sc_run_verified",
+        "sc_encode_module",
+        "sc_digest_outputs",
+    ] {
+        assert!(
+            bench_src.contains(needle),
+            "0.2 bench must cover {needle:?}"
+        );
+    }
+    let baseline = read("bench/sc-baseline.json");
+    assert!(baseline.contains("\"schema\": \"lbm-sc-bench/1\""));
+    for metric in [
+        "sc_knotlang_compile",
+        "sc_decode_module",
+        "sc_verify_binary",
+        "sc_run_verified",
+        "sc_encode_module",
+        "sc_digest_outputs",
+    ] {
+        assert!(
+            baseline.contains(&format!("\"{metric}\": ")),
+            "baseline missing {metric}"
+        );
+    }
+    assert!(read("scripts/bench-sc.sh").contains("bench/sc-baseline.json"));
+    assert!(read(".github/workflows/ci.yml").contains("./scripts/bench-sc.sh 10.0"));
+    assert!(read("scripts/check.sh").contains("./scripts/demo-scenarios.sh"));
+    assert!(read("Cargo.toml").contains("sc/lbm-sc-bench"));
+
+    let differential = read("tests/suite/tests/knotlang_sc_differential.rs");
+    assert!(
+        differential.contains("differential_same_named_helper_parameters_match_rust_reference")
+    );
+    assert!(read("knotlang/knot-sc-lower/src/codegen.rs").contains("slot_name"));
+
+    let readme = read("README.md");
+    assert!(readme.contains("docs/guide/DEMO-SCENARIOS.md"));
+    assert!(readme.contains("800 tests"));
+    assert!(readme.contains("./scripts/bench-sc.sh 2.0"));
+    let changelog = read("CHANGELOG.md");
+    assert!(changelog.contains("lbm-sc-bench"));
+    assert!(changelog.contains("Stage A same-named and permuted helper parameters"));
+    let roadmap = read("docs/ROADMAP-production.md");
+    assert!(roadmap.contains("800 passing"));
+    assert!(roadmap.contains("Capability demo scenarios"));
+    assert!(
+        read("docs/guide/KNOTLANG.md").contains("Capability demos and 0.2 performance baseline")
+    );
 }

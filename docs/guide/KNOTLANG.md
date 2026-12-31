@@ -384,3 +384,29 @@ The aggregated `lbm-release-gate` and `scripts/fuzz-campaign.sh` now require
 the six 0.2 / KnotLang fuzz targets and the five 0.2 TCB crates in external review scope
 alongside the frozen 0.1 requirements (ADR-034 D9). This is the 0.2 Stage A
 implementation; the frozen 0.1 production gate remains unchanged.
+
+### Capability demos and 0.2 performance baseline
+
+`./scripts/demo-scenarios.sh` (`docs/guide/DEMO-SCENARIOS.md`) runs three
+reproducible scenarios covering function, performance and security:
+
+* `--scenario functional` compiles `tests/fixtures/knot-sc/multi-sc/main.knot`
+  for `--target lbm02-sc`, asserts deterministic hashes and execution evidence
+  (`U64(2055)` / `U64(2063)`), checks agreement with the independent
+  `lbm-sc-cli`, verifies the frozen 0.1 `hello.knot` boundary (`K301` +
+  `ADR-034` under `--target lbm01`), and replays both golden vector sets plus
+  both differential suites.
+* `--scenario performance` runs `scripts/bench.sh 2.0` (12 frozen 0.1 metrics)
+  and `scripts/bench-sc.sh 2.0` (6 Stage A metrics from `lbm-sc-bench`, schema
+  `lbm-sc-bench/1`, baseline `bench/sc-baseline.json`), with a 10.0 factor in
+  CI.
+* `--scenario security` runs the 200-case 0.1 red-team corpus, six malformed
+  and cross-ABI `LBM02SC` negative cases, and a forged rollout-evidence
+  tampering case against `lbm-release-gate`.
+
+Stage A helper calls now also handle same-named and permuted parameters
+(`fn main(a, b)` calling `fn add(a, b)` or `add(b, a)`): plain `Var` aliases in
+the inlined callee environment resolve to the caller's runtime argument slot
+before `LoadLocal`, avoiding self-referential expansion (`K301`) and preserving
+argument order. Covered by
+`differential_same_named_helper_parameters_match_rust_reference`.

@@ -42,8 +42,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Benchmark regression gate (baseline from reference host, 10x shared-runner factor)
-        run: ./scripts/bench.sh 10.0
+      - name: Benchmark regression gates (0.1 and 0.2 Stage A, 10x shared-runner factor)
+        run: |
+          ./scripts/bench.sh 10.0
+          ./scripts/bench-sc.sh 10.0
 
   fuzz:
     runs-on: ubuntu-latest

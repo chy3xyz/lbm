@@ -71,6 +71,7 @@ members = [
     "sc/lbm-sc-verifier",
     "sc/lbm-sc-runtime",
     "sc/lbm-sc-cli",
+    "sc/lbm-sc-bench",
     "tests/suite",
 ]
 

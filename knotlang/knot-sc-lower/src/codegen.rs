@@ -473,21 +473,42 @@ impl Lowerer {
                 Err(())
             }
             KsirExpr::Var(name, ty, _) => {
-                if let Some(definition) = env.get(name).cloned() {
-                    if definition.ty() != ty {
-                        self.reject(
-                            DiagnosticCode::K301,
-                            format!("local `{name}` type differs from its defining expression"),
-                            span,
-                        );
-                        return Err(());
+                // Inlined callee environments bind parameters to the caller's
+                // already-substituted argument expressions. When such an
+                // argument is a plain `Var` (a caller parameter), expanding it
+                // through the callee env can self-reference or cycle (e.g.
+                // `add(a, b)` followed by `add(b, a)`), hitting
+                // MAX_INLINE_DEPTH. Resolve the alias to the caller's runtime
+                // argument slot instead while preserving any permutation.
+                let slot_name = match env.get(name).cloned() {
+                    Some(KsirExpr::Var(alias, def_ty, _)) => {
+                        if &def_ty != ty {
+                            self.reject(
+                                DiagnosticCode::K301,
+                                format!("local `{name}` type differs from its defining expression"),
+                                span,
+                            );
+                            return Err(());
+                        }
+                        alias
                     }
-                    return self.emit_expr(&definition, env, builder, depth + 1);
-                }
+                    Some(definition) => {
+                        if definition.ty() != ty {
+                            self.reject(
+                                DiagnosticCode::K301,
+                                format!("local `{name}` type differs from its defining expression"),
+                                span,
+                            );
+                            return Err(());
+                        }
+                        return self.emit_expr(&definition, env, builder, depth + 1);
+                    }
+                    None => name.clone(),
+                };
                 let param_index = self
                     .codegen_param_names
                     .as_ref()
-                    .and_then(|names| names.get(name).copied());
+                    .and_then(|names| names.get(&slot_name).copied());
                 if let Some(index) = param_index {
                     if index >= MAX_LOCAL_SLOTS {
                         self.reject(

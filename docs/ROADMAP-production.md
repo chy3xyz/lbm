@@ -21,11 +21,11 @@ Effort figures are rough engineer-days (one engineer familiar with the code).
 | Area | State at snapshot |
 |------|-------------------|
 | Acceptance criteria | 26 rows in `LBM-0.1.md` §6: 23 MVP rows plus lifecycle (24, ADR-008), registry durability (25, ADR-009) and deterministic deadlines (26, ADR-010); security gate recorded in ADR-011 |
-| Tests | 798 passing, 0 failed (`cargo test --workspace`), green on stable and on MSRV Rust 1.85.0 |
-| Quality gate | `./scripts/check.sh`: fmt, `clippy -D warnings`, workspace tests, 20k deterministic fuzz inputs; CI also runs rustdoc (`docs`) and benchmark regression (`bench`) jobs |
+| Tests | 800 passing, 0 failed (`cargo test --workspace`), green on stable and on MSRV Rust 1.85.0 |
+| Quality gate | `./scripts/check.sh`: fmt, `clippy -D warnings`, workspace tests, 20k deterministic fuzz inputs, functional + security demo scenarios; CI also runs rustdoc (`docs`) and 0.1 + 0.2 benchmark regression (`bench`) jobs |
 | Pinned fixtures | 5 fixtures unchanged; pinned hashes in README |
 | Dependencies | `sha2` 0.10 (+ 0.11.0 pinned in `Cargo.lock` for the `ed25519-dalek` 3 chain), `serde`/`serde_json`, `thiserror`, `hex`, `ed25519-dalek` 3.0.0 (`curve25519-dalek` 5.1.0); no `unsafe` anywhere; `cargo audit` and `cargo deny check` clean |
-| CI | `check` matrix Linux/macOS/Windows × {stable, 1.85.0}; `docs` (`RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`); `bench` (`scripts/bench.sh 10.0`); `fuzz` (100k campaign); `fuzz-targets` (cargo-fuzz, 5 targets); `security` (cargo-audit, cargo-deny, SBOM); tag-driven `release` workflow (keyless Sigstore signatures + provenance attestations, SBOM attached) |
+| CI | `check` matrix Linux/macOS/Windows × {stable, 1.85.0}; `docs` (`RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`); `bench` (`scripts/bench.sh 10.0`, `scripts/bench-sc.sh 10.0`); `fuzz` (100k campaign); `fuzz-targets` (cargo-fuzz, 5 targets); `security` (cargo-audit, cargo-deny, SBOM); tag-driven `release` workflow (keyless Sigstore signatures + provenance attestations, SBOM attached) |
 | Governance | `docs/SEMVER.md`, `CHANGELOG.md`, `#![deny(missing_docs)]` on every library crate, `tests/suite/tests/governance.rs` (ADR-019); signed policy bundles + operations runbooks (ADR-021); Stage 0 gate tooling (`docs/security/SECURITY-REVIEW-CHECKLIST.md`, `docs/security/FUZZ-CAMPAIGN.md`, `scripts/fuzz-campaign.sh`) prepared but neither gate run; `lbm-release-gate` aggregates all Stage 0–3 evidence into one `lbm-release-gate/1` pilot/production go/no-go decision (`docs/security/RELEASE-GATE.md`), pilot currently `ready`, production `blocked`; `lbm-flywheel` closes the local Stage 4 loop (rejected plans → fuzz seeds + `docs/TRANSPARENCY.md`); `lbm-install-check` exercises exit criterion 6 offline on one platform (stage → unpack → smoke-test the release binary, `docs/guide/INSTALL-VERIFICATION.md`), multi-platform half runs in the release workflow; `lbm-delegation` delivers the P2-4 host-side delegation protocol (ADR-029, `docs/guide/DELEGATION.md`); `lbm-shadow`, `lbm-soak` and `lbm-live-trust` supply the Stage 1/2/3 production evidence artifacts whose gate checks promote only at threshold (ADR-031), with `scripts/soak.sh`, `scripts/live-release-trust.sh`, a ready-to-send external-review package and a pilot rollout playbook; the ADR-032 hardening batch makes both Stage 0 waivers evidence-promotable, validates type annotations, hardens broker path handling and adds Windows soak RSS |
 
 ## P0 — required before handling real permissions or data
@@ -64,6 +64,18 @@ in `tests/schemas/` validated by `lbm-schema` (`docs/guide/JSON-SCHEMA.md`) —
 external standardisation still outside repository control |
 | P2-6 | Forward compatibility and migration | Unknown TLV tags are rejected in 0.1; future minor versions need optional-tag skipping, module feature negotiation, migration tooling | 5–8 | **Deferred** (ADR-022); analysis tooling added (ADR-027): `lbm-compat` classifies unknown sections/TLVs, negotiates compatibility and checks migration feasibility (`docs/guide/COMPAT.md`) — still requires a format revision to close |
 | P2-7 | MCP agent interface | Model Context Protocol server so AI agents can call build/verify/run/prove without shelling out to text CLI | 2–4 | **Done** (ADR-026): `lbm-mcp` stdio JSON-RPC server exposing four tools as a thin CLI adapter returning verbatim `lbm-cli/1` envelopes; `LBM_BIN` pinning, host-controlled policy, no new dependencies, no authority change; 15 protocol and round-trip tests |
+
+### Capability demo scenarios
+
+`scripts/demo-scenarios.sh` (`--scenario functional|performance|security|all`,
+`docs/guide/DEMO-SCENARIOS.md`) packages three reproducible capability demos:
+0.2 Stage A multi-file compilation/verification/execution with deterministic
+hashes/evidence and the frozen 0.1 boundary; dual-stack 0.1 + 0.2 performance
+regression gates (`lbm-bench` 12 metrics, `lbm-sc-bench` 6 metrics,
+`bench/sc-baseline.json`); and fail-closed security boundaries (0.1 red team,
+0.2 malformed/cross-ABI rejection, forged rollout-evidence rejection). These
+are local capability demos and do not substitute for ADR-020 external review,
+ADR-023 72h fuzz campaign or real production rollout evidence.
 
 ### Production validation evidence tooling (ADR-031)
 

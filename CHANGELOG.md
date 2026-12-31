@@ -10,6 +10,19 @@ with every entry.
 
 ### Added
 
+- **Reproducible capability demo scenarios and 0.2 performance gate.** New
+  `scripts/demo-scenarios.sh` (`--scenario functional|performance|security|all`)
+  and `docs/guide/DEMO-SCENARIOS.md` demonstrate the three strengths of the
+  repository: deterministic 0.2 Stage A multi-file compilation/verification/
+  execution with independent `lbm-sc-cli` agreement and frozen 0.1 boundary;
+  0.1 + 0.2 dual-stack micro-benchmark regression gates; and 0.1 red-team,
+  0.2 malformed/cross-ABI fail-closed verification plus forged rollout-evidence
+  rejection. New `lbm-sc-bench` crate (`lbm-sc-bench/1`, 6 metrics),
+  `bench/sc-baseline.json` and `scripts/bench-sc.sh`; CI `bench` job now runs
+  both stacks. `scripts/check.sh` runs the functional and security demos.
+  800 tests total; frozen 0.1 vectors (`ca646fdb…`) and 0.2 vectors
+  (`6ef3738f…`) unchanged; `pilot ready / production blocked` unchanged.
+
 - **Graded rollout evidence producer and gate reader (ADR-031).** New
   `lbm-rollout` crate and CLI emit `lbm-rollout-report/1` from sanitized
   shadow→canary→GA-10→GA-50→GA-100 phase summaries, computing companion
@@ -634,6 +647,17 @@ with every entry.
   keyless Sigstore signatures and provenance attestations (P0-6, ADR-011).
 - Coverage-guided cargo-fuzz targets with committed corpora for parser,
   verifier, runtime, capsule and registry boundaries.
+
+### Fixed
+
+- **Stage A same-named and permuted helper parameters.** `knot-sc-lower`
+  `emit_expr` expanded plain `Var` aliases through the inlined callee
+  environment, causing `K301: Stage A expression inlining exceeds maximum
+  recursion depth` when caller and callee shared parameter names, and wrong
+  results when arguments were permuted. Aliases now resolve to the caller's
+  runtime argument slot before `LoadLocal`, preserving permutation. Added
+  `differential_same_named_helper_parameters_match_rust_reference` (9 × 7
+  differential cases).
 
 ## [0.1.0] - 2026-12-18
 

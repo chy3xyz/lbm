@@ -921,6 +921,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "lbm-sc-bench"
+version = "0.2.0"
+dependencies = [
+ "knot-compiler",
+ "knot-lowering",
+ "lbm-sc-core",
+ "lbm-sc-runtime",
+ "lbm-sc-verifier",
+ "serde_json",
+]
+
+[[package]]
 name = "lbm-sc-cli"
 version = "0.1.0"
 dependencies = [

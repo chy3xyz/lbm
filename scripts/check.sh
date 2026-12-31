@@ -44,3 +44,7 @@ cargo run -q -p knot-cli -- run "$knot_out" --json > /dev/null
 rm -f "$knot_out"
 cargo run -q -p knot-vectors -- --root . --check --replay
 cargo run -q -p knot-vectors -- --target lbm02-sc --root . --check --replay
+
+echo "==> capability demo scenarios (functional + security)"
+./scripts/demo-scenarios.sh --scenario functional
+./scripts/demo-scenarios.sh --scenario security

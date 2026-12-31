@@ -310,3 +310,19 @@ fn differential_invalid_enum_payload_trap_matches_rust_reference() {
         lbm_sc_core::ScTrap::InvalidCase,
     );
 }
+
+#[test]
+fn differential_same_named_helper_parameters_match_rust_reference() {
+    use lbm_sc_core::ScValue;
+
+    // Caller and callee share the parameter names `a` and `b`; the inline
+    // environment must bind each to the runtime argument slot without
+    // self-referential Var expansion.
+    assert_differential(
+        "fn add(a: u64, b: u64) -> u64 {\n    \
+             return a + b * 2;\n}\n\
+         fn main(a: u64, b: u64) -> u64 {\n    \
+             return add(a, b) + add(b, a);\n}",
+        |a, b| ScValue::U64(a + b * 2 + b + a * 2),
+    );
+}
