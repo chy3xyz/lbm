@@ -1,0 +1,8 @@
+module "knot.example.multi.sc.main";
+import "helper";
+effect PURE;
+
+fn main(a: u64) -> u64 {
+    let p: Point = make_point(a);
+    return p.x + p.y + double(base_number());
+}

@@ -140,7 +140,7 @@ input and validates `sat` models on the interpreter before reporting
 * **LBM 0.2 Semantic Contract Stage B and `cap<E>` capability values**: still
   deferred / independent (ADR-034 D2/D5). The accepted Stage A TCB
   (`lbm-sc-core`, `lbm-sc-verifier`, `lbm-sc-runtime`, `knot-sc-lower`,
-  `knot-compiler`) and its five cargo-fuzz targets are **in** the release-gate
+  `knot-compiler`) and its six cargo-fuzz targets are **in** the release-gate
   review and 72-hour campaign scope per ADR-034 D9, but are disjoint from the
   frozen 0.1 TCB via the `LBM02SC\0` magic; see
   `docs/specification/LBM-0.2-SEMANTIC-CONTRACT-DRAFT.md`.
@@ -333,7 +333,7 @@ committed; regenerate before relying on them.
 `capval_codec` are the non-normative 0.2 draft prototype and are listed for
 completeness only; they are out of the 0.1 review scope and the 72-hour TCB
 gate unless separately scoped. By contrast, the accepted 0.2 Semantic Contract
-Stage A TCB (`lbm-sc-*`, `knot-sc-lower`, `knot-compiler`) and its five
+Stage A TCB (`lbm-sc-*`, `knot-sc-lower`, `knot-compiler`) and its six
 cargo-fuzz targets are part of the release-gate evidence scope per ADR-034 D9;
 `tests/vectors/knotlang-0.2.json` and `fuzz-targets.sh` provide their local
 smoke evidence.

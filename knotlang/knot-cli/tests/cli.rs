@@ -555,6 +555,16 @@ fn fixture_dir(name: &str) -> PathBuf {
         .expect("fixture directory exists")
 }
 
+/// Stage A fixtures live outside `tests/fixtures/knot/` so the frozen 0.1
+/// golden-vector catalogue never picks them up.
+fn stage_a_fixture_dir(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/knot-sc")
+        .join(name)
+        .canonicalize()
+        .expect("stage A fixture directory exists")
+}
+
 fn multi_fixture(name: &str) -> String {
     fixture_dir("multi")
         .join(name)
@@ -1001,4 +1011,92 @@ fn cross_abi_binaries_are_rejected_by_magic_dispatch() {
     let _ = fs::remove_file(&source);
     let _ = fs::remove_file(&sc_bin);
     let _ = fs::remove_file(&legacy_bin);
+}
+
+#[test]
+fn stage_a_multi_module_links_cross_module_struct_types_deterministically() {
+    let dir = temp_file("multi-sc-dir", b"")
+        .parent()
+        .expect("parent")
+        .to_path_buf();
+    let work = dir.join(format!("knot-multi-sc-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&work);
+    fs::create_dir_all(&work).expect("create work dir");
+    for name in ["base.knot", "helper.knot", "main.knot"] {
+        let content =
+            fs::read_to_string(stage_a_fixture_dir("multi-sc").join(name)).expect("fixture");
+        fs::write(work.join(name), content).expect("copy fixture");
+    }
+    let main = work.join("main.knot").to_string_lossy().into_owned();
+    let out = work.join("out.lbm02sc");
+    let bin = out.to_string_lossy().into_owned();
+
+    let (ok, first, stderr) = run(&[
+        "build", "--target", "lbm02-sc", "--json", "--out", &bin, &main,
+    ]);
+    assert!(ok, "stage A multi-module build failed: {stderr}");
+    let first: serde_json::Value = serde_json::from_str(&first).expect("valid JSON");
+    assert_eq!(first["abi_version"], 2);
+    assert_eq!(first["verified"], true);
+    let first_bytes = fs::read(&out).expect("first binary");
+
+    let (ok, second, stderr) = run(&[
+        "build", "--target", "lbm02-sc", "--json", "--out", &bin, &main,
+    ]);
+    assert!(ok, "second stage A multi-module build failed: {stderr}");
+    let second: serde_json::Value = serde_json::from_str(&second).expect("valid JSON");
+    assert_eq!(first["binary_hash"], second["binary_hash"]);
+    assert_eq!(first["source_hash"], second["source_hash"]);
+    assert_eq!(first["ksir_hash"], second["ksir_hash"]);
+    assert_eq!(
+        first["semantic_contract_hash"],
+        second["semantic_contract_hash"]
+    );
+    assert_eq!(first_bytes, fs::read(&out).expect("second binary"));
+
+    let (ok, stdout, stderr) = run(&[
+        "run", "--target", "lbm02-sc", "--json", "--input", "7", &bin,
+    ]);
+    assert!(ok, "stage A multi-module run failed: {stderr}");
+    let executed: serde_json::Value = serde_json::from_str(&stdout).expect("valid JSON");
+    assert_eq!(executed["outputs"], serde_json::json!([2063]));
+    assert_eq!(executed["evidence"]["abi_version"], 2);
+    assert_eq!(executed["evidence"]["module_hash"], first["binary_hash"]);
+    assert_eq!(
+        executed["evidence"]["semantic_contract_hash"],
+        first["semantic_contract_hash"]
+    );
+
+    // Changing a transitive dependency must change the source, KSIR and
+    // semantic contract hashes of the linked Stage A module.
+    let base = work.join("base.knot");
+    let updated = fs::read_to_string(&base)
+        .expect("base")
+        .replace("y: x + 1", "y: x + 2");
+    assert_ne!(updated, fs::read_to_string(&base).expect("base original"));
+    fs::write(&base, updated).expect("update dependency");
+    let (ok, third, stderr) = run(&[
+        "build", "--target", "lbm02-sc", "--json", "--out", &bin, &main,
+    ]);
+    assert!(ok, "stage A multi-module rebuild failed: {stderr}");
+    let third: serde_json::Value = serde_json::from_str(&third).expect("valid JSON");
+    assert_ne!(first["source_hash"], third["source_hash"]);
+    assert_ne!(first["ksir_hash"], third["ksir_hash"]);
+    assert_ne!(first["binary_hash"], third["binary_hash"]);
+    assert_ne!(
+        first["semantic_contract_hash"],
+        third["semantic_contract_hash"]
+    );
+
+    let (ok, stdout, stderr) = run(&[
+        "run", "--target", "lbm02-sc", "--json", "--input", "7", &bin,
+    ]);
+    assert!(
+        ok,
+        "stage A multi-module run after dependency change failed: {stderr}"
+    );
+    let executed: serde_json::Value = serde_json::from_str(&stdout).expect("valid JSON");
+    assert_eq!(executed["outputs"], serde_json::json!([2064]));
+
+    let _ = fs::remove_dir_all(&work);
 }

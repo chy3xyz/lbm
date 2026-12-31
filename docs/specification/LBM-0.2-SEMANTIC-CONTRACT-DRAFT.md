@@ -266,8 +266,8 @@ Independent 0.2 Verifier → Interpreter → Evidence`
    use `struct`, `enum`, tuple, fixed array and `Option`/`Result`; dynamic
    `Vector` and `Reference` require a separate ownership/borrow decision.
 5. **Fuzz / review scope (Q5): production gate unchanged.** Stage A adds
-   `lbm_sc_decode` and `lbm_sc_verify` cargo-fuzz targets with committed
-   seeds and 0.2 golden vectors. External security review (ADR-020) and a
+   `lbm_sc_decode`, `lbm_sc_verify` and `lbm_sc_run` cargo-fuzz targets with
+   committed seeds and 0.2 golden vectors. External security review (ADR-020) and a
    72-hour fuzz campaign (ADR-023) covering the new verifier and
    structured-value interpreter remain required before production promotion.
 6. **KSIR versioning (Q6): append-only discriminants.** The ten Stage A
@@ -285,7 +285,7 @@ Independent 0.2 Verifier → Interpreter → Evidence`
   ABI 1); `lbm-sc-cli verify|inspect|run` enforces cross-ABI rejection.
 * Vectors/fuzz: `tests/vectors/knotlang-0.2.json` (schema
   `knot-vectors-0.2/1`) with independent verifier + interpreter replay;
-  `lbm_sc_decode` and `lbm_sc_verify` cargo-fuzz targets;
+  `lbm_sc_decode`, `lbm_sc_verify` and `lbm_sc_run` cargo-fuzz targets;
   `lbm-compat` section/magic classification without mutating 0.1 files.
 * Production status: **`pilot ready` / `production blocked`** unchanged. 0.1
   remains the sole production ABI until external security review, 72-hour

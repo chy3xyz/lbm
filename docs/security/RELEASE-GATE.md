@@ -87,11 +87,11 @@ evidence `-`); for the other three an absent report leaves the check `Open`.
 ([FUZZ-CAMPAIGN.md](FUZZ-CAMPAIGN.md)). The gate ignores the report's own
 `gate.pass` flag and recomputes from the per-target records:
 
-* `targets` is non-empty and covers all ten required targets: the five frozen
+* `targets` is non-empty and covers all eleven required targets: the five frozen
   0.1 TCB targets (`parser`, `verifier`, `runtime`, `capsule`, `registry`) plus
-  the five KnotLang / LBM 0.2 Stage A targets required by ADR-034 D9
+  the six KnotLang / LBM 0.2 Stage A targets required by ADR-034 D9
   (`knot_parse`, `knot_ksir_decode`, `knot_compile_pipeline`, `lbm_sc_decode`,
-  `lbm_sc_verify`);
+  `lbm_sc_verify`, `lbm_sc_run`);
 * every target record has `status == "pass"`, `exit_code == 0`, `clean == true`,
   `artifact_count == 0`, `stats.number_of_crashes == 0`,
   `requested_seconds >= 259200` and `actual_seconds + 60 >= 259200` (the 60 s

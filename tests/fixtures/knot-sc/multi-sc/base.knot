@@ -1,0 +1,35 @@
+module "base";
+effect PURE;
+
+type Point {
+    property x: u64;
+    property y: u64;
+}
+
+material Counter {
+    property value: u64;
+    state Ready;
+    effect PURE;
+}
+
+symbol CountView {
+    representation Scalar;
+    source Counter;
+}
+
+meaning Compute {
+    intent "compute deterministic result";
+    scope Counter;
+    priority 1;
+    authority Declared;
+    evidence PURE;
+    condition "pure state";
+}
+
+fn base_number() -> u64 {
+    return 1024;
+}
+
+fn make_point(x: u64) -> Point {
+    return Point { x: x, y: x + 1 };
+}

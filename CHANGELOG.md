@@ -19,9 +19,17 @@ with every entry.
   evidence digests only). Add `tests/suite/tests/knotlang_sc_differential.rs`
   (8 cases over structured values, control flow and stable traps against an
   independent Rust oracle). `lbm-release-gate`, `scripts/fuzz-campaign.sh` and
-  `scripts/fuzz_report.py` now require the five 0.2/KnotLang fuzz targets and
+  `scripts/fuzz_report.py` now require the six 0.2/KnotLang fuzz targets and
   the five 0.2 TCB crates in external review evidence alongside the frozen 0.1
-  requirements. 784 tests total; `pilot ready / production blocked` unchanged.
+  requirements. A new `lbm_sc_run` cargo-fuzz target exercises the 0.2
+  deterministic interpreter only through a `VerifiedModule` token with
+  well-typed synthesized inputs, asserting evidence/metering determinism;
+  twelve cargo-fuzz targets in total. Add the `tests/fixtures/knot-sc/multi-sc`
+  fixture and CLI
+  regression test covering cross-module `Point` struct types, deterministic
+  rebuilds and dependency-change hash propagation under `--target lbm02-sc`.
+  785 tests total;
+  `pilot ready / production blocked` unchanged.
 
 - **LBM 0.2 Semantic Contract Stage A (ADR-034 accepted).** Additive
   `LBM02SC\0` / ABI 2 format for value-level `struct`/`enum`/tuple/fixed-array/

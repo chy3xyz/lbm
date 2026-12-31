@@ -56,10 +56,10 @@
 //!   change, and a malformed report there is a `Fail`. Per ADR-034 D9, both
 //!   reports must also cover the accepted LBM 0.2 Semantic Contract Stage A
 //!   TCB (`lbm-sc-core`, `lbm-sc-verifier`, `lbm-sc-runtime`, `knot-sc-lower`,
-//!   `knot-compiler`) and the five additional cargo-fuzz targets
+//!   `knot-compiler`) and the six additional cargo-fuzz targets
 //!   (`knot_parse`, `knot_ksir_decode`, `knot_compile_pipeline`,
-//!   `lbm_sc_decode`, `lbm_sc_verify`); the frozen 0.1 gate requirements are
-//!   unchanged.
+//!   `lbm_sc_decode`, `lbm_sc_verify`, `lbm_sc_run`); the frozen 0.1 gate
+//!   requirements are unchanged.
 //! * **Open items** (any optional evidence check not yet promoted, plus
 //!   shadow/canary/GA rollout which has no local evidence producer) are
 //!   recorded as `Open` checks. They never block a pilot decision but must be
@@ -118,9 +118,9 @@ pub const FUZZ_CAMPAIGN_MIN_SECONDS: u64 = 259_200;
 pub const FUZZ_CAMPAIGN_DURATION_TOLERANCE_SECONDS: u64 = 60;
 
 /// cargo-fuzz targets that a complete campaign report must cover: the five
-/// frozen 0.1 TCB targets plus the five KnotLang / LBM 0.2 Stage A targets
+/// frozen 0.1 TCB targets plus the six KnotLang / LBM 0.2 Stage A targets
 /// required by ADR-034 D9.
-pub const FUZZ_CAMPAIGN_REQUIRED_TARGETS: [&str; 10] = [
+pub const FUZZ_CAMPAIGN_REQUIRED_TARGETS: [&str; 11] = [
     "parser",
     "verifier",
     "runtime",
@@ -131,6 +131,7 @@ pub const FUZZ_CAMPAIGN_REQUIRED_TARGETS: [&str; 10] = [
     "knot_compile_pipeline",
     "lbm_sc_decode",
     "lbm_sc_verify",
+    "lbm_sc_run",
 ];
 
 /// Schema identifier of the optional independent security-review report that

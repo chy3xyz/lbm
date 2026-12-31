@@ -19,7 +19,7 @@ from typing import Any, Callable
 SCHEMA = "lbm-fuzz-campaign/1"
 GATE_SECONDS = 72 * 60 * 60
 DURATION_TOLERANCE_SECONDS = 60
-# Five frozen 0.1 TCB targets plus the five KnotLang / LBM 0.2 Stage A targets
+# Five frozen 0.1 TCB targets plus the six KnotLang / LBM 0.2 Stage A targets
 # required by ADR-034 D9.
 REQUIRED_TARGETS = (
     "parser",
@@ -32,6 +32,7 @@ REQUIRED_TARGETS = (
     "knot_compile_pipeline",
     "lbm_sc_decode",
     "lbm_sc_verify",
+    "lbm_sc_run",
 )
 
 MANIFEST_COLUMNS = (

@@ -371,12 +371,16 @@ Stage A is covered by `tests/vectors/knotlang-0.2.json` (`knot-vectors-0.2/1`,
 24 vectors, checked and replayed at the end of `scripts/check.sh`),
 `tests/suite/tests/knotlang_sc_differential.rs` (8 structured-value,
 control-flow and trap cases against an independent Rust oracle), the
-`lbm_sc_decode` and `lbm_sc_verify` `cargo-fuzz` targets (11 targets total in
-`scripts/fuzz-targets.sh`) and `crates/lbm-compat` unit tests. `LBM02SC` opcodes
-33/34 (`LOAD_LOCAL`/`STORE_LOCAL`, up to 256 local slots) allow any parameter
-and `let` binding to be read at any stack depth; all 0.2 evidence uses the one
-canonical `lbm_sc_core::digest_outputs` definition. The aggregated
-`lbm-release-gate` and `scripts/fuzz-campaign.sh` now require the five 0.2 /
-KnotLang fuzz targets and the five 0.2 TCB crates in external review scope
+`lbm_sc_decode`, `lbm_sc_verify` and `lbm_sc_run` `cargo-fuzz` targets
+(12 targets total in `scripts/fuzz-targets.sh`) and `crates/lbm-compat` unit
+tests. Multi-file `--module-path` linking also works under `--target lbm02-sc`
+(`tests/fixtures/knot-sc/multi-sc/`): cross-module struct types and functions are
+lowered into a single `SEMANTIC_CONTRACT`, and any dependency change alters
+`source_hash`, `ksir_hash`, `module_hash` and `semantic_contract_hash`.
+`LBM02SC` opcodes 33/34 (`LOAD_LOCAL`/`STORE_LOCAL`, up to 256 local
+slots) allow any parameter and `let` binding to be read at any stack depth; all
+0.2 evidence uses the one canonical `lbm_sc_core::digest_outputs` definition.
+The aggregated `lbm-release-gate` and `scripts/fuzz-campaign.sh` now require
+the six 0.2 / KnotLang fuzz targets and the five 0.2 TCB crates in external review scope
 alongside the frozen 0.1 requirements (ADR-034 D9). This is the 0.2 Stage A
 implementation; the frozen 0.1 production gate remains unchanged.
