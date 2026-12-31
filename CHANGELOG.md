@@ -10,6 +10,26 @@ with every entry.
 
 ### Added
 
+- **Runnable KnotLang examples and full example acceptance suite.** New
+  `examples/knotlang/` with five scenario-focused examples covering KnotLang's
+  strengths: `01-harmony-ledger` (three-source H1–H7 Harmony + pure
+  deterministic computation), `02-capability-authority` (deny-by-default,
+  capability grant and `DenyAllHost`), `03-multi-module` (topological link and
+  transitive dependency hash binding), `04-structured-domain` (0.2 Stage A
+  struct/enum/array, typed JSON inputs, functional `array_set`, `case_of` /
+  `payload_of`, independent TCB cross-check and `SC-T005` trap), and
+  `05-fail-closed` (K301/ADR-034, Undetermined Harmony, K601). New
+  `scripts/examples.sh` runs every example against independent Python oracles,
+  checks build/evidence determinism, cross-ABI and mutation rejection, and is
+  wired into `scripts/check.sh` and `docs/guide/EXAMPLES.md`. Fixed two real
+  defects found while authoring the examples: Stage A `let` statements now
+  preserve the parser's structured `TypeExpression` so declared types inside
+  composites (`[Receipt; 2]`) resolve correctly, and `knot run --target
+  lbm02-sc` now exits 1 on `ok:false` trap envelopes while preserving the full
+  evidence object. 808 tests total; frozen 0.1 vectors (`ca646fdb…`), 0.2
+  vectors (`6ef3738f…`) and pilot snapshot (`a21a745d…`) unchanged;
+  `pilot ready / production blocked` unchanged.
+
 - **Typed JSON entry inputs and V3 CFG fixpoint repair (ADR-034 Stage A).**
   `lbm_sc_core::parse_typed_inputs` decodes a canonical JSON array against
   `main`'s declared parameters (`unit`, `bool`, `u64`, `bytes`, `hash256`,
@@ -37,7 +57,7 @@ with every entry.
   rejection. New `lbm-sc-bench` crate (`lbm-sc-bench/1`, 6 metrics),
   `bench/sc-baseline.json` and `scripts/bench-sc.sh`; CI `bench` job now runs
   both stacks. `scripts/check.sh` runs the functional and security demos.
-  805 tests total; frozen 0.1 vectors (`ca646fdb…`) and 0.2 vectors
+  800 tests total; frozen 0.1 vectors (`ca646fdb…`) and 0.2 vectors
   (`6ef3738f…`) unchanged; `pilot ready / production blocked` unchanged.
 
 - **Graded rollout evidence producer and gate reader (ADR-031).** New

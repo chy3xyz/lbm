@@ -224,13 +224,16 @@ impl<'a> FunctionChecker<'a> {
 
     fn resolve_local_type(&mut self, expr: &TypeExpr) -> Option<Type> {
         if self.target_abi == 2 {
-            // Legacy `TypeExpr.name` carries the canonical structured spelling
-            // produced by `canonical_type_name` in the parser.
-            let canonical = knot_ast::StructuredType::Base(expr.name.clone());
-            let type_expr = knot_ast::TypeExpression {
-                kind: canonical,
-                span: expr.span,
-            };
+            // Parser preserves the exact structured type expression so that
+            // declared types inside composites (`[Receipt; 2]`, `Option<Point>`)
+            // resolve against the same declaration table as parameters.
+            let type_expr = expr.structured.clone().unwrap_or_else(|| {
+                let canonical = knot_ast::StructuredType::Base(expr.name.clone());
+                knot_ast::TypeExpression {
+                    kind: canonical,
+                    span: expr.span,
+                }
+            });
             return resolve_type_expr_with(
                 &type_expr,
                 self.declared,

@@ -1,0 +1,11 @@
+// Scenario: multi-file module linking (entry: imports math -> policy)
+// Target: frozen LBM 0.1 (ABI 1)
+// Run: scripts/examples.sh --example multi-module
+module "knot.examples.multi_module";
+import "math";
+effect PURE;
+
+fn main(amount: u64) -> u64 {
+    let net: u64 = apply_fee(amount);
+    return net + fee_bps();
+}

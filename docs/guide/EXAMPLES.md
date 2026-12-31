@@ -1,0 +1,48 @@
+# KnotLang Examples
+
+`examples/knotlang/` contains runnable examples organized around the things
+KnotLang does best: three-source Harmony evidence, deny-by-default capability
+authority, deterministic multi-file linking, Stage A structured values, and
+fail-closed rejection of unsound programs.
+
+Run the entire suite with independent oracles and determinism checks:
+
+```bash
+./scripts/examples.sh
+```
+
+Or run one example:
+
+```bash
+./scripts/examples.sh --example harmony-ledger
+./scripts/examples.sh --example capability-authority
+./scripts/examples.sh --example multi-module
+./scripts/examples.sh --example structured-domain
+./scripts/examples.sh --example fail-closed
+```
+
+Artifacts are written to `target/examples/` (override with `EXAMPLES_OUT`).
+The suite is also part of `./scripts/check.sh` and CI.
+
+| Example | Target | What it demonstrates | What the suite verifies |
+|---|---|---|---|
+| `01-harmony-ledger` | LBM 0.1 | Three-source `material`/`symbol`/`meaning` + H1–H7 Harmony relations, `provenance`/`authorized_by`, short-circuit divisor guard, helper-first function layout | `check`/`explain`/`inspect` H1–H7 all `Valid`; 2 identical builds; independent 0.1 verifier; 7 input vectors against a Python oracle including overflow trap `TRAPPED(1)`; `module_hash` and `verifier_version` bound in evidence |
+| `02-capability-authority` | LBM 0.1 | `effect FS_READ`, `capability "reader" FILE_READ ... authorized_by`, `cap(0, ...)` | `check` succeeds (semantics valid) but default deny-by-default policy fails `build` with `K1001` (`EffectNotAllowed`, `CapabilityNotAllowed`); explicit `--effect`/`--grant` builds and verifies; `verify` without grant fails `K1001`; `run` is refused by `DenyAllHost` with `CAPABILITY_DENIED` |
+| `03-multi-module` | LBM 0.1 | `import "math"` → `import "policy"` topological link, cross-module functions and three-source declarations | DFS module order `policy → math → main`; 2 identical builds; 6 oracle inputs including overflow trap; editing transitive `policy.knot` changes `source_hash`, `ksir_hash` and `binary_hash`; import cycle rejected |
+| `04-structured-domain` | LBM 0.2 Stage A | `struct`, `enum`, fixed arrays, typed JSON entry inputs, functional `array_set`, `case_of`/`payload_of`, stable trap classification | 2 identical builds; `knot verify --target lbm02-sc` and independent `lbm-sc-cli verify/inspect/run` agree on `module_hash` / `semantic_contract_hash` / `evidence_digest`; 7 typed-JSON inputs against a Python oracle; `SC-T005` trap; malformed input, explicit cross-ABI mismatch and mutated binary all fail closed |
+| `05-fail-closed` | LBM 0.1 / 0.2 | Structured syntax under 0.1, external material effects, `authority Verified` | `K301` + `ADR-034` + `--target lbm02-sc`; H1–H7 `Undetermined` never promoted (`K401`/`K701`–`K704`); `K601` refuses compiler-minted `Verified` authority |
+
+## Notes
+
+* `knot verify` dispatches by binary magic when `--target` is omitted:
+  `LBM0` goes to the frozen 0.1 verifier and `LBM02SC\0` goes to the 0.2
+  verifier. Cross-ABI rejection (`unsupported-format`) happens when an explicit
+  `--target` mismatches the binary magic.
+* Under 0.1, `run` reports a trap as `ok: true` with
+  `status: Trapped(TrapCode(1))`. Under 0.2, a trap produces
+  `ok: false` with `evidence.status: TRAPPED(SC-Tnnn)` and exit code 1,
+  preserving the full evidence envelope.
+* These examples are capability demos, not production evidence. They do not
+  replace ADR-020 external security review, ADR-023 / ADR-034 D9 72-hour fuzz
+  campaigns, or real production rollout records. `pilot ready / production
+  blocked` remains unchanged.

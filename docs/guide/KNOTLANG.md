@@ -439,3 +439,27 @@ the inlined callee environment resolve to the caller's runtime argument slot
 before `LoadLocal`, avoiding self-referential expansion (`K301`) and preserving
 argument order. Covered by
 `differential_same_named_helper_parameters_match_rust_reference`.
+
+## Runnable examples
+
+`examples/knotlang/` provides five scenario-oriented examples with a dedicated
+acceptance runner (`./scripts/examples.sh`, documented in
+`docs/guide/EXAMPLES.md`):
+
+1. `01-harmony-ledger` — 0.1 three-source Harmony (H1–H7 all `Valid`),
+   short-circuit and helper-first entry layout; 7 oracle inputs including
+   overflow trap.
+2. `02-capability-authority` — deny-by-default `K1001`, explicit
+   `--effect`/`--grant` authorization and `DenyAllHost` `CAPABILITY_DENIED`.
+3. `03-multi-module` — topological `import` linking, deterministic builds and
+   transitive dependency hash binding.
+4. `04-structured-domain` — 0.2 Stage A `struct`/`enum`/array values, typed
+   JSON entry inputs, functional `array_set`, `case_of`/`payload_of`,
+   independent `lbm-sc-cli` evidence agreement and `SC-T005` trap.
+5. `05-fail-closed` — `K301`/`ADR-034`, `Undetermined` Harmony and `K601`
+   forged `Verified` authority.
+
+`scripts/check.sh` runs the full example suite on every CI job. Under 0.2, a
+trap envelope reports `ok: false` with `evidence.status: TRAPPED(SC-Tnnn)` and
+exit code 1; under frozen 0.1 a trap is reported as `ok: true` with
+`status: Trapped(TrapCode(1))`.

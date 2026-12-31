@@ -1627,7 +1627,7 @@ fn production_evidence_tooling_is_recorded() {
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("ADR-031"));
     assert!(roadmap.contains("Production validation evidence tooling (ADR-031)"));
-    assert!(roadmap.contains("805 passing"));
+    assert!(roadmap.contains("808 passing"));
     let gate_doc = read("docs/security/RELEASE-GATE.md");
     for needle in [
         "Optional evidence promotion",
@@ -1766,13 +1766,13 @@ fn trust_hardening_batch_is_recorded() {
 
     let readme = read("README.md");
     assert!(readme.contains("ADR-032"));
-    assert!(readme.contains("805 tests"));
+    assert!(readme.contains("808 tests"));
     let changelog = read("CHANGELOG.md");
     assert!(changelog.contains("0.1.1 trust-hardening batch (ADR-032)"));
     assert!(changelog.contains("431 total"));
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("0.1.1 trust-hardening batch (ADR-032)"));
-    assert!(roadmap.contains("805 passing"));
+    assert!(roadmap.contains("808 passing"));
 }
 
 #[test]
@@ -1860,13 +1860,13 @@ fn capability_demo_scenarios_and_sc_benchmark_gate() {
 
     let readme = read("README.md");
     assert!(readme.contains("docs/guide/DEMO-SCENARIOS.md"));
-    assert!(readme.contains("805 tests"));
+    assert!(readme.contains("808 tests"));
     assert!(readme.contains("./scripts/bench-sc.sh 2.0"));
     let changelog = read("CHANGELOG.md");
     assert!(changelog.contains("lbm-sc-bench"));
     assert!(changelog.contains("Stage A same-named and permuted helper parameters"));
     let roadmap = read("docs/ROADMAP-production.md");
-    assert!(roadmap.contains("805 passing"));
+    assert!(roadmap.contains("808 passing"));
     assert!(roadmap.contains("Capability demo scenarios"));
     assert!(
         read("docs/guide/KNOTLANG.md").contains("Capability demos and 0.2 performance baseline")
@@ -1896,4 +1896,37 @@ fn stage_a_typed_inputs_and_v3_local_slot_fixpoint() {
             .contains("parse_typed_inputs")
     );
     assert!(read("docs/guide/KNOTLANG.md").contains("Typed JSON entry inputs"));
+}
+
+#[test]
+fn knotlang_examples_suite_and_stage_a_local_type_repair() {
+    for path in [
+        "scripts/examples.sh",
+        "docs/guide/EXAMPLES.md",
+        "examples/knotlang/01-harmony-ledger/main.knot",
+        "examples/knotlang/02-capability-authority/main.knot",
+        "examples/knotlang/03-multi-module/main.knot",
+        "examples/knotlang/03-multi-module/math.knot",
+        "examples/knotlang/03-multi-module/policy.knot",
+        "examples/knotlang/04-structured-domain/main.knot",
+        "examples/knotlang/05-fail-closed/deferred_structured.knot",
+        "examples/knotlang/05-fail-closed/undetermined_harmony.knot",
+        "examples/knotlang/05-fail-closed/unverified_authority.knot",
+    ] {
+        assert!(read(path).len() > 32, "example artifact missing: {path}");
+    }
+    assert!(read("scripts/check.sh").contains("./scripts/examples.sh"));
+    assert!(
+        read("knotlang/knot-ast/src/lib.rs").contains("pub structured: Option<TypeExpression>")
+    );
+    assert!(read("knotlang/knot-sema/src/expr.rs").contains("expr.structured.clone()"));
+    assert!(
+        read("tests/suite/tests/knotlang_sc_differential.rs")
+            .contains("stage_a_local_composite_types_resolve_declared_elements")
+    );
+    assert!(
+        read("knotlang/knot-cli/tests/cli.rs")
+            .contains("stage_a_trap_envelope_exits_nonzero_with_evidence")
+    );
+    assert!(read("knotlang/knot-cli/src/main.rs").contains("std::process::exit(1)"));
 }

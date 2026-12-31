@@ -669,6 +669,7 @@ impl Parser<'_> {
         let expr = self.parse_type_expression()?;
         let legacy = TypeExpr {
             name: canonical_type_name(&expr),
+            structured: Some(expr.clone()),
             span: expr.span,
         };
         Some((legacy, expr))
@@ -1223,6 +1224,7 @@ impl Parser<'_> {
                 (
                     TypeExpr {
                         name: "unit".into(),
+                        structured: None,
                         span: fn_span,
                     },
                     None,

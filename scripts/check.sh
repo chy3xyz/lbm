@@ -48,3 +48,6 @@ cargo run -q -p knot-vectors -- --target lbm02-sc --root . --check --replay
 echo "==> capability demo scenarios (functional + security)"
 ./scripts/demo-scenarios.sh --scenario functional
 ./scripts/demo-scenarios.sh --scenario security
+
+echo "==> knotlang examples (functional + fail-closed)"
+./scripts/examples.sh

@@ -1,0 +1,27 @@
+// Scenario: multi-file module linking (layer 1: shared policy + three-source root)
+module "policy";
+effect PURE;
+
+material LedgerEntry {
+    property amount: u64;
+    state Ready;
+    effect PURE;
+}
+
+symbol AmountView {
+    representation Scalar;
+    source LedgerEntry;
+}
+
+meaning Compute {
+    intent "deterministic fee calculation";
+    scope LedgerEntry;
+    priority 1;
+    authority Declared;
+    evidence PURE;
+    condition "state = Ready";
+}
+
+fn fee_bps() -> u64 {
+    return 25;
+}

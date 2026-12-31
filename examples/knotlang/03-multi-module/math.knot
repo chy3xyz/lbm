@@ -1,0 +1,12 @@
+// Scenario: multi-file module linking (layer 2: transitive import + Harmony)
+module "math";
+import "policy";
+effect PURE;
+
+harmony material_symbol LedgerEntry -> AmountView { mapping "scalar projection"; }
+harmony symbol_meaning AmountView -> Compute { condition "declared intent"; }
+harmony material_meaning LedgerEntry -> Compute { condition "state = Ready"; }
+
+fn apply_fee(amount: u64) -> u64 {
+    return amount * fee_bps() / 10000;
+}

@@ -1183,3 +1183,45 @@ fn stage_a_run_accepts_typed_json_inputs_and_rejects_malformed() {
     let _ = fs::remove_file(&source);
     let _ = fs::remove_file(&binary);
 }
+
+#[test]
+fn stage_a_trap_envelope_exits_nonzero_with_evidence() {
+    let source = temp_file(
+        "stage-a-trap.knot",
+        br#"module "knot.cli.stage_a.trap";
+effect PURE;
+budget fuel 100000 memory 65536 timeout 1000 input 4096 output 4096 capcalls 0;
+material Counter { property value: u64; state Ready; effect PURE; }
+symbol CountView { representation Scalar; source Counter; }
+meaning Compute { intent "trap"; scope Counter; priority 1; authority Declared; evidence PURE; condition "pure"; }
+harmony material_symbol Counter -> CountView { mapping "scalar"; }
+harmony symbol_meaning CountView -> Compute { condition "declared"; }
+harmony material_meaning Counter -> Compute { condition "pure"; }
+type Status { Ok(u64); Rejected; }
+fn main() -> u64 {
+    let rejected: Status = Status::Rejected;
+    return payload_of(rejected, Status::Ok);
+}
+"#,
+    );
+    let binary = temp_file("stage-a-trap.lbm02sc", b"");
+    let src = source.to_string_lossy().into_owned();
+    let bin = binary.to_string_lossy().into_owned();
+    let (ok, stdout, stderr) = run(&[
+        "build", "--target", "lbm02-sc", "--json", "--out", &bin, &src,
+    ]);
+    assert!(ok, "trap program build failed: {stdout} {stderr}");
+
+    let (code, stdout, _) = run_with_code(&[
+        "run", "--target", "lbm02-sc", "--json", "--input", "[]", &bin,
+    ]);
+    assert_eq!(code, 1, "ok:false must imply exit code 1");
+    let json: serde_json::Value = serde_json::from_str(&stdout).expect("valid envelope");
+    assert_eq!(json["ok"], false);
+    assert_eq!(json["evidence"]["status"], "TRAPPED(SC-T005)");
+    assert_eq!(json["evidence"]["abi_version"], 2);
+    assert!(json["evidence_digest"].as_str().is_some());
+
+    let _ = fs::remove_file(&source);
+    let _ = fs::remove_file(&binary);
+}

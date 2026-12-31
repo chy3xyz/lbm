@@ -1,0 +1,23 @@
+// Negative example: source text must never assert `Verified` authority.
+// Expected: K601 (compiler refuses to mint verified authority).
+module "knot.examples.fail_closed.unverified_authority";
+effect PURE;
+budget fuel 100000 memory 65536 timeout 1000 input 4096 output 4096 capcalls 2;
+
+material Counter { property value: u64; state Ready; effect PURE; }
+symbol CountView { representation Scalar; source Counter; }
+meaning ForgedAuthority {
+    intent "forged verified authority";
+    scope Counter;
+    priority 1;
+    authority Verified;
+    evidence PURE;
+    condition "state = Ready";
+}
+harmony material_symbol Counter -> CountView { mapping "scalar projection"; }
+harmony symbol_meaning CountView -> ForgedAuthority { condition "declared intent"; }
+harmony material_meaning Counter -> ForgedAuthority { condition "state = Ready"; }
+
+fn main() -> u64 {
+    return 1;
+}

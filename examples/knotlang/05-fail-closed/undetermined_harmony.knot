@@ -1,0 +1,29 @@
+// Negative example: external material effects keep Harmony Undetermined.
+// Expected: H1-H7 never promoted to Valid; lowering rejects with K801.
+module "knot.examples.fail_closed.undetermined_harmony";
+effect PURE;
+effect FS_READ;
+capability "reader" FILE_READ "example.txt" quota 1;
+budget fuel 100000 memory 65536 timeout 1000 input 4096 output 4096 capcalls 2;
+
+material ExternalFile { property size: u64; state Ready; effect FS_READ; }
+symbol FileView { representation Scalar; source ExternalFile; }
+meaning ReadExternal {
+    intent "read external file";
+    scope ExternalFile;
+    priority 1;
+    authority Declared;
+    evidence FS_READ;
+    condition "state = Ready";
+}
+harmony material_symbol ExternalFile -> FileView { mapping "scalar projection"; }
+harmony symbol_meaning FileView -> ReadExternal { condition "declared intent"; }
+harmony material_meaning ExternalFile -> ReadExternal { condition "state = Ready"; }
+
+fn main() -> u64 {
+    let payload = cap(0, b"example.txt");
+    if hash(payload) == hash(b"example.txt") {
+        return 1;
+    }
+    return 0;
+}

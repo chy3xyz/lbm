@@ -27,6 +27,7 @@ fn word(text: &str) -> Word {
 fn legacy_type(name: &str) -> TypeExpr {
     TypeExpr {
         name: name.into(),
+        structured: None,
         span: span(0, 0),
     }
 }

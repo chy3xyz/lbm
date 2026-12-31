@@ -1,0 +1,338 @@
+#!/usr/bin/env bash
+# Reproducible KnotLang example suite: compiles, independently verifies,
+# executes against independent oracles, checks determinism and fail-closed
+# boundaries for each example under `examples/knotlang/`.
+#
+# Usage: scripts/examples.sh [--example <name>|all] [--out <dir>]
+# Examples: harmony-ledger, capability-authority, multi-module,
+#           structured-domain, fail-closed
+#
+# All generated artifacts stay under target/examples (or EXAMPLES_OUT).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+EXAMPLE="all"
+OUT="${EXAMPLES_OUT:-target/examples}"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --example)
+      EXAMPLE="${2:-}"
+      shift 2
+      ;;
+    --out)
+      OUT="${2:-}"
+      shift 2
+      ;;
+    --help | -h)
+      sed -n '2,13p' "$0"
+      exit 0
+      ;;
+    *)
+      echo "examples: unknown argument $1" >&2
+      exit 2
+      ;;
+  esac
+done
+case "$EXAMPLE" in
+  all | harmony-ledger | capability-authority | multi-module | structured-domain | fail-closed) ;;
+  *) echo "examples: unknown example $EXAMPLE" >&2; exit 2 ;;
+esac
+
+mkdir -p "$OUT"
+KNOT="$PWD/target/debug/knot"
+SC_CLI="$PWD/target/debug/lbm-sc-cli"
+ROOT="$PWD/examples/knotlang"
+
+echo "==> building example binaries"
+cargo build -q -p knot-cli -p lbm-sc-cli
+
+# uniform JSON envelope + deterministic exit code check
+expect_ok() {
+  local out="$1"
+  shift
+  "$KNOT" "$@" --json > "$out"
+  python3 - "$out" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d.get("ok") is True, d
+PY
+}
+
+expect_fail() {
+  local out="$1"
+  shift
+  set +e
+  "$KNOT" "$@" --json > "$out"
+  local rc=$?
+  set -e
+  [ "$rc" -eq 1 ] || { echo "expected failure but got rc=$rc: $*" >&2; exit 1; }
+  python3 - "$out" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d.get("ok") is False, d
+PY
+}
+
+harmony_ledger() {
+  echo
+  echo "=== E1 harmony-ledger: three-source Harmony + pure deterministic computation ==="
+  local dir="$OUT/harmony-ledger"
+  local src="$ROOT/01-harmony-ledger/main.knot"
+  mkdir -p "$dir"
+  expect_ok "$dir/check.json" check "$src"
+  expect_ok "$dir/explain.json" explain "$src"
+  expect_ok "$dir/inspect.json" inspect "$src"
+  expect_ok "$dir/build-a.json" build "$src" --out "$dir/a.lbm"
+  expect_ok "$dir/build-b.json" build "$src" --out "$dir/b.lbm"
+  expect_ok "$dir/verify.json" verify "$dir/a.lbm"
+  local matrix=("13,20" "13,0" "7,7" "100,9" "0,0" "0,5" "18446744073709551615,18446744073709551615")
+  for pair in "${matrix[@]}"; do
+    expect_ok "$dir/run-${pair//,/-}.json" run "$dir/a.lbm" --input "$pair"
+  done
+  expect_fail "$dir/bad-input.json" run "$dir/a.lbm" --input "not-a-number"
+  python3 - "$dir" "${matrix[@]}" <<'PY'
+import json, pathlib, sys
+d = pathlib.Path(sys.argv[1])
+load = lambda n: json.loads((d / n).read_text())
+c, e, a, b, v = (load(n) for n in ("check.json", "explain.json", "build-a.json", "build-b.json", "verify.json"))
+assert len(c["harmony"]) == 7 and all(h["status"] == "Valid" for h in c["harmony"]), c["harmony"]
+assert a["binary_hash"] == b["binary_hash"] and a["ksir_hash"] == b["ksir_hash"]
+assert a["harmony_passed"] and a["verified"] and v["ok"] and v["module_hash"] == a["binary_hash"]
+assert "H1_material_validity" in json.dumps(e), "explain must expose H1-H7"
+for pair in sys.argv[2:]:
+    x, lim = (int(p) for p in pair.split(","))
+    bounded = min(x, lim)
+    safe = lim != 0 and bounded // lim <= 1
+    expected = (bounded + lim if safe else bounded)
+    overflow = expected > 2**64 - 1
+    r = load(f"run-{pair.replace(',', '-')}.json")
+    assert r["ok"], (pair, r)
+    if overflow:
+        assert r["evidence"]["status"] == "TRAPPED(1)" and r["outputs"] == [], (pair, r)
+    else:
+        assert r["outputs"] == [f"U64({expected})"], (pair, r)
+    assert r["evidence"]["module_hash"] == a["binary_hash"]
+    assert r["evidence"]["verifier_version"] == "lbm-verifier/0.1.0"
+assert "input" in load("bad-input.json")["error"]
+print("  E1: H1-H7 Valid; 7 oracle inputs; 0.1 module_hash + evidence bound")
+PY
+}
+
+capability_authority() {
+  echo
+  echo "=== E2 capability-authority: deny-by-default, capability grant, DenyAllHost ==="
+  local dir="$OUT/capability-authority"
+  local src="$ROOT/02-capability-authority/main.knot"
+  mkdir -p "$dir"
+  expect_ok "$dir/default-check.json" check "$src"
+  expect_fail "$dir/default-build.json" build "$src" --out "$dir/default.lbm"
+  expect_ok "$dir/authorized-build.json" build "$src" \
+    --effect FS_READ --grant FILE_READ:rev-1:1 --out "$dir/authorized.lbm"
+  expect_ok "$dir/authorized-verify.json" verify "$dir/authorized.lbm" \
+    --effect FS_READ --grant FILE_READ:rev-1:1
+  expect_fail "$dir/verify-without-grant.json" verify "$dir/authorized.lbm"
+  set +e
+  "$KNOT" run "$dir/authorized.lbm" --effect FS_READ --grant FILE_READ:rev-1:1 --json > "$dir/run.json"
+  local rc=$?
+  set -e
+  [ "$rc" -eq 1 ] || { echo "DenyAllHost did not refuse cap call" >&2; exit 1; }
+  python3 - "$dir" <<'PY'
+import json, pathlib, sys
+d = pathlib.Path(sys.argv[1])
+load = lambda n: json.loads((d / n).read_text())
+dc, db = load("default-check.json"), load("default-build.json")
+ab, av, vg, run = (load(n) for n in ("authorized-build.json", "authorized-verify.json", "verify-without-grant.json", "run.json"))
+default_text = json.dumps(db)
+assert dc["ok"] and all(h["status"] == "Valid" for h in dc["harmony"])
+assert "K1001" in default_text and "EffectNotAllowed" in default_text and "CapabilityNotAllowed" in default_text
+assert ab["ok"] and ab["verified"] and av["ok"] and av["module_hash"] == ab["binary_hash"]
+assert vg["ok"] is False and "K1001" in json.dumps(vg)
+assert run["ok"] is False and "CAPABILITY_DENIED" in run["error"], run
+print("  E2: policy grants verify K1001 -> authorized build; DenyAllHost refuses FILE_READ")
+PY
+}
+
+multi_module() {
+  echo
+  echo "=== E3 multi-module: topological linking + transitive dependency hash binding ==="
+  local dir="$OUT/multi-module"
+  local src="$ROOT/03-multi-module/main.knot"
+  local modpath="$ROOT/03-multi-module"
+  mkdir -p "$dir"
+  expect_ok "$dir/check.json" check "$src" --module-path "$modpath"
+  expect_ok "$dir/build-a.json" build "$src" --module-path "$modpath" --out "$dir/a.lbm"
+  expect_ok "$dir/build-b.json" build "$src" --module-path "$modpath" --out "$dir/b.lbm"
+  expect_ok "$dir/verify.json" verify "$dir/a.lbm"
+  local matrix=("0" "4000000" "9999" "12345678" "100000000" "18446744073709551615")
+  for amount in "${matrix[@]}"; do
+    expect_ok "$dir/run-$amount.json" run "$dir/a.lbm" --input "$amount"
+  done
+  # Copy the module graph and mutate a transitive dependency (`policy.knot`).
+  local copy="$dir/copy"
+  mkdir -p "$copy"
+  cp "$ROOT/03-multi-module/"*.knot "$copy/"
+  python3 - "$copy/policy.knot" <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+p.write_text(p.read_text().replace("return 25;", "return 30;"))
+PY
+  expect_ok "$dir/changed.json" build "$copy/main.knot" --module-path "$copy" --out "$dir/changed.lbm"
+  expect_fail "$dir/cycle.json" check "$ROOT/../tests/fixtures/knot/errors/cycle_a.knot"
+  python3 - "$dir" "${matrix[@]}" <<'PY'
+import json, pathlib, sys
+d = pathlib.Path(sys.argv[1])
+load = lambda n: json.loads((d / n).read_text())
+c, a, b, v, changed = (load(n) for n in ("check.json", "build-a.json", "build-b.json", "verify.json", "changed.json"))
+assert len(c["modules"]) == 3, c["modules"]
+assert c["modules"] == ["policy", "math", "knot.examples.multi_module"], c["modules"]
+assert a["binary_hash"] == b["binary_hash"] and a["source_hash"] == b["source_hash"]
+assert a["harmony_passed"] and a["verified"] and v["ok"] and v["module_hash"] == a["binary_hash"]
+for field in ("source_hash", "ksir_hash", "binary_hash"):
+    assert changed[field] != a[field], f"transitive dependency change did not affect {field}"
+for amount in sys.argv[2:]:
+    x = int(amount)
+    expected = (x * 25 // 10000) + 25
+    overflow = x * 25 > 2**64 - 1
+    r = load(f"run-{amount}.json")
+    assert r["ok"], (amount, r)
+    if overflow:
+        assert r["evidence"]["status"] == "TRAPPED(1)" and r["outputs"] == [], (amount, r)
+    else:
+        assert r["outputs"] == [f"U64({expected})"], (amount, r)
+assert load("cycle.json")["ok"] is False
+print("  E3: 3-module DFS order; 6 oracle inputs; transitive edit changes all hashes")
+PY
+}
+
+structured_domain() {
+  echo
+  echo "=== E4 structured-domain: 0.2 Stage A, typed JSON inputs, independent TCB ==="
+  local dir="$OUT/structured-domain"
+  local src="$ROOT/04-structured-domain/main.knot"
+  mkdir -p "$dir"
+  expect_ok "$dir/check.json" check --target lbm02-sc "$src"
+  expect_ok "$dir/explain.json" explain --target lbm02-sc "$src"
+  expect_ok "$dir/inspect.json" inspect --target lbm02-sc "$src"
+  expect_ok "$dir/build-a.json" build --target lbm02-sc "$src" --out "$dir/a.lbm02sc"
+  expect_ok "$dir/build-b.json" build --target lbm02-sc "$src" --out "$dir/b.lbm02sc"
+  expect_ok "$dir/verify.json" verify --target lbm02-sc "$dir/a.lbm02sc"
+  "$SC_CLI" verify "$dir/a.lbm02sc" > "$dir/sc-verify.json"
+  "$SC_CLI" inspect "$dir/a.lbm02sc" > "$dir/sc-inspect.json"
+  local inputs=(
+    '[{"x":3,"y":4},[{"id":9,"amount":10},{"id":8,"amount":20}],true]'
+    '[{"x":3,"y":4},[{"id":9,"amount":10},{"id":8,"amount":20}],false]'
+    '[{"x":0,"y":0},[{"id":0,"amount":0},{"id":0,"amount":0}],true]'
+    '[{"x":100,"y":250},[{"id":2,"amount":7},{"id":3,"amount":11}],false]'
+    '[{"x":7,"y":11},[{"id":5,"amount":13},{"id":6,"amount":17}],true]'
+    '[{"x":64,"y":64},[{"id":1,"amount":1},{"id":2,"amount":2}],false]'
+    '[{"x":9000,"y":1000},[{"id":1,"amount":2},{"id":3,"amount":4}],true]'
+  )
+  local i=0
+  for input in "${inputs[@]}"; do
+    expect_ok "$dir/run-$i.json" run --target lbm02-sc "$dir/a.lbm02sc" --input "$input"
+    "$SC_CLI" run "$dir/a.lbm02sc" --input "$input" > "$dir/sc-run-$i.json"
+    i=$((i + 1))
+  done
+  expect_fail "$dir/bad-input.json" run --target lbm02-sc "$dir/a.lbm02sc" \
+    --input '[{"x":3},[{"id":9,"amount":10},{"id":8,"amount":20}],true]'
+  # Build a dedicated trap demo: `payload_of` on a non-matching enum variant
+  # must fail closed with the stable SC-T005 trap classification.
+  python3 - "$src" "$dir/trap.knot" <<'PY2'
+import pathlib, sys
+head = pathlib.Path(sys.argv[1]).read_text().split("type Point")[0]
+pathlib.Path(sys.argv[2]).write_text(head + """
+type Point { property x: u64; property y: u64; }
+type Receipt { property id: u64; property amount: u64; }
+type Status { Ok(u64); Rejected; }
+fn main(p: Point, receipts: [Receipt; 2], flag: bool) -> u64 {
+    let rejected: Status = Status::Rejected;
+    return payload_of(rejected, Status::Ok);
+}
+""")
+PY2
+  expect_ok "$dir/trap-build.json" build --target lbm02-sc "$dir/trap.knot" --out "$dir/trap.lbm02sc"
+  expect_fail "$dir/trap.json" run --target lbm02-sc "$dir/trap.lbm02sc" \
+    --input '[{"x":3,"y":4},[{"id":9,"amount":10},{"id":8,"amount":20}],true]'
+  expect_ok "$dir/legacy-build.json" build "$ROOT/01-harmony-ledger/main.knot" --out "$dir/legacy.lbm"
+  expect_fail "$dir/cross-abi-01.json" verify --target lbm01 "$dir/a.lbm02sc"
+  expect_fail "$dir/cross-abi-02.json" verify --target lbm02-sc "$dir/legacy.lbm"
+  # Mutated binary must fail closed in both the KnotLang CLI and the 0.2 TCB CLI.
+  python3 - "$dir/a.lbm02sc" "$dir/mutated.lbm02sc" <<'PY'
+import pathlib, sys
+raw = pathlib.Path(sys.argv[1]).read_bytes()
+assert raw.startswith(b"LBM02SC\0")
+pathlib.Path(sys.argv[2]).write_bytes(raw[:-1] + bytes([raw[-1] ^ 1]))
+PY
+  expect_fail "$dir/mutated-verify.json" verify --target lbm02-sc "$dir/mutated.lbm02sc"
+  python3 - "$dir" "${inputs[@]}" <<'PY'
+import json, pathlib, sys
+d = pathlib.Path(sys.argv[1])
+load = lambda n: json.loads((d / n).read_text())
+a, b, v, sv, si = (load(n) for n in ("build-a.json", "build-b.json", "verify.json", "sc-verify.json", "sc-inspect.json"))
+for field in ("abi_version", "module_hash", "semantic_contract_hash", "binary_hash", "source_hash", "ksir_hash"):
+    assert a[field] == b[field], field
+assert a["abi_version"] == 2 and a["verified"]
+assert v["ok"] and v["module_hash"] == a["module_hash"] == sv["module_hash"]
+assert a["semantic_contract_hash"] == v["semantic_contract_hash"] == sv["semantic_contract_hash"]
+assert si["module_hash"] == a["module_hash"]
+for i, raw in enumerate(sys.argv[2:]):
+    p, receipts, flag = json.loads(raw)
+    orig = receipts[0]["amount"] + receipts[1]["amount"]
+    first = {"id": 1, "amount": p["x"] + p["y"]}  # array_set is functional
+    expected = orig + first["id"] + (0 if flag else 1) + (first["amount"] if flag else 0)
+    r, sc = load(f"run-{i}.json"), load(f"sc-run-{i}.json")
+    assert r["ok"] and r["outputs"] == [expected], (raw, r)
+    assert sc["ok"] and sc["outputs"] == [expected], (raw, sc)
+    assert r["evidence_digest"] == sc["evidence_digest"], "independent TCB evidence diverges"
+    ev = r["evidence"]
+    assert ev["abi_version"] == 2 and ev["status"] == "RETURNED" and ev["timestamp"] == 0
+    assert ev["module_hash"] == a["module_hash"] and ev["semantic_contract_hash"] == a["semantic_contract_hash"]
+for name in ("bad-input.json", "trap.json", "cross-abi-01.json", "cross-abi-02.json", "mutated-verify.json"):
+    assert load(name)["ok"] is False, name
+assert load("trap.json")["evidence"]["status"] == "TRAPPED(SC-T005)"
+print("  E4: 7 typed-JSON oracle inputs; 0.2 TCB cross-check; cross-ABI + mutation rejected")
+PY
+}
+
+fail_closed() {
+  echo
+  echo "=== E5 fail-closed: K301/ADR-034, Undetermined Harmony, K601 Verified authority ==="
+  local dir="$OUT/fail-closed"
+  local root="$ROOT/05-fail-closed"
+  mkdir -p "$dir"
+  expect_fail "$dir/deferred.json" check "$root/deferred_structured.knot"
+  expect_fail "$dir/undetermined.json" check "$root/undetermined_harmony.knot"
+  expect_fail "$dir/authority.json" check "$root/unverified_authority.knot"
+  python3 - "$dir" <<'PY'
+import json, pathlib, sys
+d = pathlib.Path(sys.argv[1])
+load = lambda n: json.loads((d / n).read_text())
+def codes(n):
+    return {x["code"] for x in load(n).get("diagnostics", [])}
+deferred = json.dumps(load("deferred.json"))
+assert "K301" in codes("deferred.json") and "ADR-034" in deferred and "lbm02-sc" in deferred
+und = json.dumps(load("undetermined.json"))
+assert {"K401", "K701", "K702", "K703", "K704"}.issubset(codes("undetermined.json"))
+assert "Undetermined" in und, "external facts must remain Undetermined"
+assert "K601" in codes("authority.json"), "Verified authority must be rejected"
+print("  E5: K301+ADR-034, H1-H7 Undetermined (no promotion), K601 Verified authority")
+PY
+}
+
+case "$EXAMPLE" in
+  all)
+    harmony_ledger
+    capability_authority
+    multi_module
+    structured_domain
+    fail_closed
+    ;;
+  harmony-ledger) harmony_ledger ;;
+  capability-authority) capability_authority ;;
+  multi-module) multi_module ;;
+  structured-domain) structured_domain ;;
+  fail-closed) fail_closed ;;
+esac
+
+echo
+echo "examples: $EXAMPLE OK"

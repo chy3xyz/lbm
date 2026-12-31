@@ -395,3 +395,45 @@ fn main(p: Point, s: Shape, a: [u64; 2], t: (u64, bool), b: bytes, h: hash256) -
         );
     }
 }
+
+#[test]
+fn stage_a_local_composite_types_resolve_declared_elements() {
+    use lbm_sc_core::{ScValue, parse_typed_inputs};
+
+    let source = program(
+        r#"type Point { property x: u64; property y: u64; }
+type Receipt { property id: u64; property amount: u64; }
+
+fn main(p: Point, receipts: [Receipt; 2]) -> u64 {
+    let patch: Receipt = Receipt { id: 1, amount: p.x + p.y };
+    let updated: [Receipt; 2] = array_set(receipts, 0, patch);
+    let first: Receipt = updated[0];
+    return receipts[0].amount + receipts[1].amount + first.id + first.amount;
+}"#,
+    );
+    let config = config();
+    let artifact = compile(&source, &config).expect("local composite types compile");
+    let verified = verify(&artifact.binary, &sc_policy_from(&config.policy))
+        .expect("independent 0.2 verifier accepts local composite types");
+    let ph = policy_hash(&config);
+    for &(x, y, a0, a1) in &[(0, 0, 0, 0), (3, 4, 10, 20), (7, 11, 13, 17)] {
+        let json = serde_json::json!([
+            {"x": x, "y": y},
+            [{"id": 9, "amount": a0}, {"id": 8, "amount": a1}]
+        ])
+        .to_string();
+        let inputs = parse_typed_inputs(&json, verified.module()).expect("typed inputs decode");
+        let mut host = DenyAllHost;
+        let outcome = run(&verified, &inputs, &mut host, ph);
+        assert_eq!(
+            outcome.result.status,
+            RunStatus::Returned,
+            "input JSON: {json}"
+        );
+        assert_eq!(
+            outcome.result.outputs,
+            vec![ScValue::U64(a0 + a1 + 1 + x + y)],
+            "differential divergence for input JSON: {json}"
+        );
+    }
+}

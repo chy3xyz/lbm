@@ -1,0 +1,50 @@
+// Scenario: three-source Harmony evidence chain + deterministic pure computation
+// Target: frozen LBM 0.1 (ABI 1)
+// Run: scripts/examples.sh --example harmony-ledger
+module "knot.examples.harmony_ledger";
+effect PURE;
+budget fuel 100000 memory 65536 timeout 1000 input 4096 output 4096 capcalls 2;
+
+material LedgerEntry {
+    property amount: u64;
+    state Ready;
+    effect PURE;
+}
+
+symbol AmountView {
+    representation Scalar;
+    source LedgerEntry;
+    property amount: u64;
+}
+
+meaning Settle {
+    intent "compute deterministic net settlement";
+    scope LedgerEntry;
+    priority 1;
+    authority Declared;
+    authorized_by "ops-review-2026";
+    evidence PURE;
+    condition "state = Ready";
+}
+
+harmony material_symbol LedgerEntry -> AmountView { mapping "scalar projection"; }
+harmony symbol_meaning AmountView -> Settle { condition "declared intent"; }
+harmony material_meaning LedgerEntry -> Settle { condition "state = Ready"; }
+
+fn clamp(v: u64, limit: u64) -> u64 {
+    if v < limit {
+        return v;
+    } else {
+        return limit;
+    }
+}
+
+fn main(amount: u64, limit: u64) -> u64 {
+    let bounded: u64 = clamp(amount, limit);
+    // Short-circuit protects the divisor when `limit == 0`.
+    let safe_divisor: bool = limit != 0 && bounded / limit <= 1;
+    if safe_divisor {
+        return bounded + limit;
+    }
+    return bounded;
+}

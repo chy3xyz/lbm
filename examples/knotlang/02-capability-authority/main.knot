@@ -1,0 +1,41 @@
+// Scenario: deny-by-default capability authority chain
+// Target: frozen LBM 0.1 (ABI 1)
+// Without --effect FS_READ --grant FILE_READ:rev-1:1 this module is rejected.
+// Even with policy grants, `run` binds DenyAllHost so side effects stay denied.
+module "knot.examples.capability_authority";
+effect PURE;
+effect FS_READ;
+capability "reader" FILE_READ "example.txt" quota 1 scope "data"
+    revocation_id "rev-1" authorized_by "ops-approver";
+budget fuel 100000 memory 65536 timeout 1000 input 4096 output 4096 capcalls 2;
+
+material EvidenceFile {
+    property size: u64;
+    state Ready;
+    effect PURE;
+}
+
+symbol EvidenceView {
+    representation Scalar;
+    source EvidenceFile;
+}
+
+meaning Attest {
+    intent "attest approved evidence read";
+    scope EvidenceFile;
+    priority 1;
+    authority Declared;
+    evidence PURE;
+    condition "state = Ready";
+}
+
+harmony material_symbol EvidenceFile -> EvidenceView { mapping "scalar projection"; }
+harmony symbol_meaning EvidenceView -> Attest { condition "declared intent"; }
+harmony material_meaning EvidenceFile -> Attest { condition "state = Ready"; }
+
+fn main() -> u64 {
+    // The capability call is authorized by the host policy; runtime side
+    // effects stay denied by DenyAllHost (no actual file access occurs).
+    let payload = cap(0, b"example.txt");
+    return 4096;
+}

@@ -268,6 +268,9 @@ pub struct HarmonyDecl {
 pub struct TypeExpr {
     /// Spelled type, e.g. `u64` or `bytes`.
     pub name: String,
+    /// Structured form preserved for Stage A local bindings (ABI 2).
+    /// `None` for legacy constructors; ABI 1 always uses `name` verbatim.
+    pub structured: Option<TypeExpression>,
     /// Source span.
     pub span: Span,
 }

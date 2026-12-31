@@ -1351,6 +1351,7 @@ fn cmd_run(args: &[String], json: bool) -> CliResult {
         .map_err(|error| CliError::new("run", error))?;
         let mut body = sc_run_verified(&verified, &policy, &inputs);
         body["file"] = json!(path);
+        let trapped = body["ok"] == false;
         if json {
             emit(body);
         } else {
@@ -1363,6 +1364,14 @@ fn cmd_run(args: &[String], json: bool) -> CliResult {
             println!("policy_hash:     {}", body["evidence"]["policy_hash"]);
             println!("outputs_digest:  {}", body["evidence"]["outputs_digest"]);
             println!("verifier:        {}", body["evidence"]["verifier_version"]);
+            if trapped {
+                eprintln!("knot: 0.2 execution trapped");
+            }
+        }
+        // Uniform envelope contract: `ok:false` must imply exit code 1 while
+        // preserving the full structured evidence and trap classification.
+        if trapped {
+            std::process::exit(1);
         }
         return Ok(());
     }
