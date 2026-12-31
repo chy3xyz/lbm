@@ -6,19 +6,22 @@ use knot_diagnostics::{DiagnosticCode, Span};
 use knot_ksir::{KsirBinaryOp, KsirExpr, KsirFunction, KsirStmt, KsirUnaryOp};
 use knot_types::{PrimitiveType, Type};
 use lbm_sc_core::{
-    MAX_CONSTANT_BYTES, MAX_INSTRUCTIONS, MAX_LOCAL_SLOTS, ScBlock, ScFunction, ScInstr, ScOp,
-    ScSpan, ScType, ScValue, TypeDescriptor, encode_value,
+    MAX_ARRAY_LEN, MAX_BLOCKS, MAX_CONSTANT_BYTES, MAX_INSTRUCTIONS, MAX_LOCAL_SLOTS, ScBlock,
+    ScFunction, ScInstr, ScOp, ScSpan, ScType, ScValue, TypeDescriptor, encode_value,
 };
 
 use crate::Lowerer;
 
 const MAX_INLINE_DEPTH: usize = 64;
+const MAX_CODEGEN_FIELDS: usize = 1024;
 
 /// Function-local CFG builder. `Jump`/`BranchIf` targets are block indices.
 struct BlockBuilder {
     blocks: Vec<ScBlock>,
     current: usize,
-    base_stack: Vec<ScType>,
+    /// Static operand stack types at `current`, used as `input_types` for every
+    /// newly created block and to preserve the stack across inlined CFG calls.
+    stack: Vec<ScType>,
 }
 
 impl BlockBuilder {
@@ -29,15 +32,16 @@ impl BlockBuilder {
                 instructions: Vec::new(),
             }],
             current: 0,
-            base_stack: params,
+            stack: params,
         }
     }
 
-    fn emit(&mut self, op: ScOp, span: Option<Span>) {
+    fn emit_raw(&mut self, op: ScOp, span: Option<Span>, stack: Vec<ScType>) {
         self.blocks[self.current].instructions.push(ScInstr {
             op,
             span: span.and_then(sc_span),
         });
+        self.stack = stack;
     }
 
     fn new_block(&mut self, input_types: Vec<ScType>) -> usize {
@@ -50,11 +54,12 @@ impl BlockBuilder {
     }
 
     fn clear_base(&mut self) {
-        self.base_stack.clear();
+        self.stack.clear();
     }
 
     fn set_current(&mut self, index: usize) {
         self.current = index;
+        self.stack = self.blocks[index].input_types.clone();
     }
 
     /// Back-patch a placeholder `Jump`/`BranchIf` target once its block exists.
@@ -191,12 +196,15 @@ impl Lowerer {
         self.codegen_local_slots = Some(BTreeMap::new());
         self.codegen_next_local = params.len();
         self.codegen_terminated = false;
+        self.codegen_local_types = vec![None; MAX_LOCAL_SLOTS];
+        self.codegen_return_keeps_stack = false;
         // Move the entry stack (params in declaration order) into local slots
         // 0..params.len(). Popping from the top assigns slot `index` exactly
         // its corresponding parameter, so later expressions can read any
         // parameter with `LoadLocal` without stack permutation.
         for index in (0..params.len()).rev() {
-            builder.emit(
+            self.emit_op(
+                &mut builder,
                 ScOp::StoreLocal {
                     index: u32::try_from(index).unwrap_or(u32::MAX),
                 },
@@ -289,7 +297,8 @@ impl Lowerer {
                 }
                 self.codegen_next_local += 1;
                 self.emit_expr(value, env, builder, depth + 1)?;
-                builder.emit(
+                self.emit_op(
+                    builder,
                     ScOp::StoreLocal {
                         index: u32::try_from(index).unwrap_or(u32::MAX),
                     },
@@ -301,19 +310,26 @@ impl Lowerer {
                 Ok(())
             }
             KsirStmt::Return { value, span } => {
-                let base_len = builder.base_stack.len();
+                let base_len = builder.stack.len();
+                // An inlined CFG callee preserves the caller's incoming stack
+                // underneath its own return value so the join block can carry
+                // `incoming + [ret_ty]`; a top-level function drops any leftover
+                // entry stack below its return value.
+                let drop_base = base_len > 0 && !self.codegen_return_keeps_stack;
                 if let Some(expr) = value {
                     self.emit_expr(expr, env, builder, depth + 1)?;
-                    if base_len > 0 {
+                    if drop_base {
                         // Drop the untouched parameter stack below the return
                         // value by packing and selecting its last element.
-                        builder.emit(
+                        self.emit_op(
+                            builder,
                             ScOp::TuplePack {
                                 count: u32::try_from(base_len + 1).map_err(|_| ())?,
                             },
                             Some(*span),
                         );
-                        builder.emit(
+                        self.emit_op(
+                            builder,
                             ScOp::TupleGet {
                                 index: u32::try_from(base_len).map_err(|_| ())?,
                             },
@@ -321,19 +337,20 @@ impl Lowerer {
                         );
                     }
                 } else {
-                    if base_len > 0 {
-                        builder.emit(
+                    if drop_base {
+                        self.emit_op(
+                            builder,
                             ScOp::TuplePack {
                                 count: u32::try_from(base_len).map_err(|_| ())?,
                             },
                             Some(*span),
                         );
-                        builder.emit(ScOp::Pop, Some(*span));
+                        self.emit_op(builder, ScOp::Pop, Some(*span));
                     }
                     let index = self.const_value(ScValue::Unit, Some(*span))?;
-                    builder.emit(ScOp::Const { index }, Some(*span));
+                    self.emit_op(builder, ScOp::Const { index }, Some(*span));
                 }
-                builder.emit(ScOp::Return, Some(*span));
+                self.emit_op(builder, ScOp::Return, Some(*span));
                 self.codegen_terminated = true;
                 Ok(())
             }
@@ -343,14 +360,14 @@ impl Lowerer {
                 else_body,
                 span,
             } => {
+                let base = builder.stack.clone();
                 self.emit_expr(condition, env, builder, depth + 1)?;
-                let base = builder.base_stack.clone();
                 // V3 CFG contract: `BranchIf` fallthrough is `block_index + 1`.
                 // Create the else block immediately after the branch block and
                 // defer `then`/`join` until the else body is generated, so nested
                 // branches still keep their own fallthrough adjacent.
                 let branch_block = builder.current;
-                builder.emit(ScOp::BranchIf { target: 0 }, Some(*span));
+                self.emit_op(builder, ScOp::BranchIf { target: 0 }, Some(*span));
                 let branch_instr = builder.blocks[branch_block].instructions.len() - 1;
                 let else_idx = builder.new_block(base.clone());
                 let both_return = always_returns(then_body) && always_returns(else_body);
@@ -361,7 +378,7 @@ impl Lowerer {
                 self.lower_stmts(else_body, &mut else_env, builder, depth + 1)?;
                 let mut else_jump = None;
                 if !both_return && !self.codegen_terminated {
-                    builder.emit(ScOp::Jump { target: 0 }, Some(*span));
+                    self.emit_op(builder, ScOp::Jump { target: 0 }, Some(*span));
                     let b = builder.current;
                     else_jump = Some((b, builder.blocks[b].instructions.len() - 1));
                 }
@@ -374,7 +391,7 @@ impl Lowerer {
                 self.lower_stmts(then_body, &mut then_env, builder, depth + 1)?;
                 let mut then_jump = None;
                 if !both_return && !self.codegen_terminated {
-                    builder.emit(ScOp::Jump { target: 0 }, Some(*span));
+                    self.emit_op(builder, ScOp::Jump { target: 0 }, Some(*span));
                     let b = builder.current;
                     then_jump = Some((b, builder.blocks[b].instructions.len() - 1));
                 }
@@ -429,7 +446,7 @@ impl Lowerer {
         span: Option<Span>,
     ) -> Result<(), ()> {
         let index = self.const_value(value, span)?;
-        builder.emit(ScOp::Const { index }, span);
+        self.emit_op(builder, ScOp::Const { index }, span);
         Ok(())
     }
 
@@ -441,6 +458,282 @@ impl Lowerer {
                 span,
             );
             return Err(());
+        }
+        Ok(())
+    }
+
+    fn resolved_type(&self, index: u32) -> Result<ScType, String> {
+        match self.types.descriptor(index) {
+            Some(TypeDescriptor::Struct { .. }) => Ok(ScType::Struct(index)),
+            Some(TypeDescriptor::Enum { .. }) => Ok(ScType::Enum(index)),
+            Some(TypeDescriptor::Alias { ty, .. }) => Ok(ty.clone()),
+            None => Err(format!("invalid type index {index}")),
+        }
+    }
+
+    fn type_of_const(&self, value: &ScValue) -> Result<ScType, String> {
+        Ok(match value {
+            ScValue::Unit => ScType::Unit,
+            ScValue::Bool(_) => ScType::Bool,
+            ScValue::U64(_) => ScType::U64,
+            ScValue::Bytes(_) => ScType::Bytes,
+            ScValue::Hash256(_) => ScType::Hash256,
+            ScValue::Struct(index, _) => self.resolved_type(*index)?,
+            ScValue::Enum(index, _, _) => self.resolved_type(*index)?,
+            ScValue::Tuple(elems) => {
+                if elems.len() > MAX_CODEGEN_FIELDS {
+                    return Err("tuple constant exceeds field limit".to_string());
+                }
+                let mut tys = Vec::with_capacity(elems.len());
+                for elem in elems {
+                    tys.push(self.type_of_const(elem)?);
+                }
+                ScType::Tuple(tys)
+            }
+            ScValue::Array(elem_index, elems) => {
+                if elems.len() as u64 > MAX_ARRAY_LEN {
+                    return Err("array constant exceeds length limit".to_string());
+                }
+                ScType::Array(
+                    Box::new(self.resolved_type(*elem_index)?),
+                    elems.len() as u64,
+                )
+            }
+        })
+    }
+
+    fn pop_exact(stack: &mut Vec<ScType>, expected: &ScType) -> Result<(), String> {
+        match stack.pop() {
+            Some(actual) if &actual == expected => Ok(()),
+            Some(actual) => Err(format!("expected {expected:?}, got {actual:?}")),
+            None => Err("stack underflow".to_string()),
+        }
+    }
+
+    fn pop_any(stack: &mut Vec<ScType>) -> Result<ScType, String> {
+        stack.pop().ok_or_else(|| "stack underflow".to_string())
+    }
+
+    /// Emit one instruction while tracking the exact static operand stack types
+    /// so nested CFG calls preserve surrounding expression operands.
+    fn emit_op(&mut self, builder: &mut BlockBuilder, op: ScOp, span: Option<Span>) {
+        let mut stack = builder.stack.clone();
+        if let Err(reason) = self.stack_effect(&op, &mut stack) {
+            self.reject(
+                DiagnosticCode::K301,
+                format!("Stage A codegen stack error on {op:?}: {reason}"),
+                span,
+            );
+            return;
+        }
+        builder.emit_raw(op, span, stack);
+    }
+
+    fn stack_effect(&mut self, op: &ScOp, stack: &mut Vec<ScType>) -> Result<(), String> {
+        match op {
+            ScOp::Const { index } => {
+                let value = self
+                    .constant_pool
+                    .get(usize::try_from(*index).map_err(|_| "constant index overflow")?)
+                    .ok_or_else(|| "out-of-bounds constant pool index".to_string())?;
+                let ty = self.type_of_const(value)?;
+                stack.push(ty);
+            }
+            ScOp::Pop => {
+                Self::pop_any(stack)?;
+            }
+            ScOp::Dup => {
+                let ty = Self::pop_any(stack)?;
+                stack.push(ty.clone());
+                stack.push(ty);
+            }
+            ScOp::AddU64
+            | ScOp::SubU64
+            | ScOp::MulU64
+            | ScOp::DivU64
+            | ScOp::RemU64
+            | ScOp::LtU64
+            | ScOp::LeU64
+            | ScOp::GtU64
+            | ScOp::GeU64 => {
+                Self::pop_exact(stack, &ScType::U64)?;
+                Self::pop_exact(stack, &ScType::U64)?;
+                stack.push(
+                    if matches!(
+                        op,
+                        ScOp::AddU64 | ScOp::SubU64 | ScOp::MulU64 | ScOp::DivU64 | ScOp::RemU64
+                    ) {
+                        ScType::U64
+                    } else {
+                        ScType::Bool
+                    },
+                );
+            }
+            ScOp::Eq | ScOp::Ne => {
+                let lhs = Self::pop_any(stack)?;
+                Self::pop_exact(stack, &lhs)?;
+                stack.push(ScType::Bool);
+            }
+            ScOp::AndBool | ScOp::OrBool => {
+                Self::pop_exact(stack, &ScType::Bool)?;
+                Self::pop_exact(stack, &ScType::Bool)?;
+                stack.push(ScType::Bool);
+            }
+            ScOp::NotBool => {
+                Self::pop_exact(stack, &ScType::Bool)?;
+                stack.push(ScType::Bool);
+            }
+            ScOp::HashSha256 => {
+                Self::pop_exact(stack, &ScType::Bytes)?;
+                stack.push(ScType::Hash256);
+            }
+            ScOp::CapCall { .. } => {
+                Self::pop_exact(stack, &ScType::Bytes)?;
+                stack.push(ScType::Bytes);
+            }
+            ScOp::StructPack { type_index } => {
+                match self.types.descriptor(*type_index) {
+                    Some(TypeDescriptor::Struct { fields, .. }) => {
+                        for (_, field_ty) in fields.iter().rev() {
+                            Self::pop_exact(stack, field_ty)?;
+                        }
+                    }
+                    _ => return Err(format!("invalid struct descriptor {type_index}")),
+                }
+                stack.push(ScType::Struct(*type_index));
+            }
+            ScOp::StructGet {
+                type_index,
+                field_index,
+            } => {
+                Self::pop_exact(stack, &ScType::Struct(*type_index))?;
+                let fields = match self.types.descriptor(*type_index) {
+                    Some(TypeDescriptor::Struct { fields, .. }) => fields,
+                    _ => return Err(format!("invalid struct descriptor {type_index}")),
+                };
+                let field = fields
+                    .get(usize::try_from(*field_index).map_err(|_| "field index overflow")?)
+                    .ok_or_else(|| "out-of-bounds field index".to_string())?;
+                stack.push(field.1.clone());
+            }
+            ScOp::EnumMake {
+                type_index,
+                variant_index,
+            } => {
+                let variants = match self.types.descriptor(*type_index) {
+                    Some(TypeDescriptor::Enum { variants, .. }) => variants,
+                    _ => return Err(format!("invalid enum descriptor {type_index}")),
+                };
+                let payload = variants
+                    .get(usize::try_from(*variant_index).map_err(|_| "variant index overflow")?)
+                    .ok_or_else(|| "out-of-bounds variant index".to_string())?
+                    .1
+                    .clone();
+                if let Some(ty) = payload {
+                    Self::pop_exact(stack, &ty)?;
+                }
+                stack.push(ScType::Enum(*type_index));
+            }
+            ScOp::EnumCase { type_index } => {
+                Self::pop_exact(stack, &ScType::Enum(*type_index))?;
+                stack.push(ScType::Enum(*type_index));
+                stack.push(ScType::U64);
+            }
+            ScOp::EnumPayload {
+                type_index,
+                variant_index,
+            } => {
+                Self::pop_exact(stack, &ScType::Enum(*type_index))?;
+                let variants = match self.types.descriptor(*type_index) {
+                    Some(TypeDescriptor::Enum { variants, .. }) => variants,
+                    _ => return Err(format!("invalid enum descriptor {type_index}")),
+                };
+                let payload = variants
+                    .get(usize::try_from(*variant_index).map_err(|_| "variant index overflow")?)
+                    .ok_or_else(|| "out-of-bounds variant index".to_string())?
+                    .1
+                    .as_ref()
+                    .ok_or_else(|| "unit enum variant has no payload".to_string())?;
+                stack.push(payload.clone());
+            }
+            ScOp::TuplePack { count } => {
+                let n = usize::try_from(*count).map_err(|_| "tuple count overflow")?;
+                if n > MAX_CODEGEN_FIELDS {
+                    return Err("tuple exceeds field limit".to_string());
+                }
+                let mut elems = Vec::with_capacity(n);
+                for _ in 0..n {
+                    elems.push(Self::pop_any(stack)?);
+                }
+                elems.reverse();
+                stack.push(ScType::Tuple(elems));
+            }
+            ScOp::TupleGet { index } => match Self::pop_any(stack)? {
+                ScType::Tuple(elems) => {
+                    let elem = elems
+                        .get(usize::try_from(*index).map_err(|_| "tuple index overflow")?)
+                        .ok_or_else(|| "out-of-bounds tuple index".to_string())?;
+                    stack.push(elem.clone());
+                }
+                other => return Err(format!("expected Tuple on stack, got {other:?}")),
+            },
+            ScOp::ArrayNew {
+                elem_type_index,
+                len,
+            } => {
+                if *len > MAX_ARRAY_LEN {
+                    return Err("array length exceeds limit".to_string());
+                }
+                let elem_ty = self.resolved_type(*elem_type_index)?;
+                for _ in 0..*len {
+                    Self::pop_exact(stack, &elem_ty)?;
+                }
+                stack.push(ScType::Array(Box::new(elem_ty), *len));
+            }
+            ScOp::ArrayGet { elem_type_index } => {
+                let expected = self.resolved_type(*elem_type_index)?;
+                Self::pop_exact(stack, &ScType::U64)?;
+                match Self::pop_any(stack)? {
+                    ScType::Array(elem, _) if *elem == expected => stack.push(expected),
+                    other => return Err(format!("expected Array({expected:?}), got {other:?}")),
+                }
+            }
+            ScOp::ArraySet { elem_type_index } => {
+                let expected = self.resolved_type(*elem_type_index)?;
+                Self::pop_exact(stack, &expected)?;
+                Self::pop_exact(stack, &ScType::U64)?;
+                match Self::pop_any(stack)? {
+                    ScType::Array(elem, len) if *elem == expected => {
+                        stack.push(ScType::Array(elem, len));
+                    }
+                    other => return Err(format!("expected Array({expected:?}), got {other:?}")),
+                }
+            }
+            ScOp::Jump { .. } => {}
+            ScOp::BranchIf { .. } => {
+                Self::pop_exact(stack, &ScType::Bool)?;
+            }
+            ScOp::LoadLocal { index } => {
+                let slot = self
+                    .codegen_local_types
+                    .get(usize::try_from(*index).map_err(|_| "local slot overflow")?);
+                match slot.and_then(|ty| ty.clone()) {
+                    Some(ty) => stack.push(ty),
+                    None => return Err(format!("local slot {index} has no static type")),
+                }
+            }
+            ScOp::StoreLocal { index } => {
+                let ty = Self::pop_any(stack)?;
+                let idx = usize::try_from(*index).map_err(|_| "local slot overflow")?;
+                if idx >= MAX_LOCAL_SLOTS {
+                    return Err("local slot exceeds limit".to_string());
+                }
+                if self.codegen_local_types.len() < MAX_LOCAL_SLOTS {
+                    self.codegen_local_types.resize(MAX_LOCAL_SLOTS, None);
+                }
+                self.codegen_local_types[idx] = Some(ty);
+            }
+            ScOp::Return => {}
         }
         Ok(())
     }
@@ -555,7 +848,8 @@ impl Lowerer {
                         );
                         return Err(());
                     }
-                    builder.emit(
+                    self.emit_op(
+                        builder,
                         ScOp::LoadLocal {
                             index: u32::try_from(index).unwrap_or(u32::MAX),
                         },
@@ -573,7 +867,7 @@ impl Lowerer {
             KsirExpr::Unary { op, expr, .. } => {
                 self.emit_expr(expr, env, builder, depth + 1)?;
                 match op {
-                    KsirUnaryOp::Not => builder.emit(ScOp::NotBool, span),
+                    KsirUnaryOp::Not => self.emit_op(builder, ScOp::NotBool, span),
                 }
                 Ok(())
             }
@@ -597,18 +891,18 @@ impl Lowerer {
                         KsirBinaryOp::Ge => ScOp::GeU64,
                         KsirBinaryOp::And | KsirBinaryOp::Or => unreachable!(),
                     };
-                    builder.emit(sc_op, span);
+                    self.emit_op(builder, sc_op, span);
                     Ok(())
                 }
             },
             KsirExpr::Hash(inner, _, _) => {
                 self.emit_expr(inner, env, builder, depth + 1)?;
-                builder.emit(ScOp::HashSha256, span);
+                self.emit_op(builder, ScOp::HashSha256, span);
                 Ok(())
             }
             KsirExpr::CapCall { index, arg, .. } => {
                 self.emit_expr(arg, env, builder, depth + 1)?;
-                builder.emit(ScOp::CapCall { index: *index }, span);
+                self.emit_op(builder, ScOp::CapCall { index: *index }, span);
                 Ok(())
             }
             KsirExpr::Call {
@@ -647,7 +941,7 @@ impl Lowerer {
                     };
                     self.emit_expr(value, env, builder, depth + 1)?;
                 }
-                builder.emit(ScOp::StructPack { type_index }, span);
+                self.emit_op(builder, ScOp::StructPack { type_index }, span);
                 Ok(())
             }
             KsirExpr::StructGet(inner, field, _, _) => {
@@ -676,7 +970,8 @@ impl Lowerer {
                     return Err(());
                 };
                 self.emit_expr(inner, env, builder, depth + 1)?;
-                builder.emit(
+                self.emit_op(
+                    builder,
                     ScOp::StructGet {
                         type_index,
                         field_index: u32::try_from(field_index).map_err(|_| ())?,
@@ -712,7 +1007,8 @@ impl Lowerer {
                 if let Some(payload) = payload {
                     self.emit_expr(payload, env, builder, depth + 1)?;
                 }
-                builder.emit(
+                self.emit_op(
+                    builder,
                     ScOp::EnumMake {
                         type_index,
                         variant_index: u32::try_from(variant_index).map_err(|_| ())?,
@@ -733,11 +1029,11 @@ impl Lowerer {
                     return Err(());
                 };
                 self.emit_expr(inner, env, builder, depth + 1)?;
-                builder.emit(ScOp::EnumCase { type_index }, span);
+                self.emit_op(builder, ScOp::EnumCase { type_index }, span);
                 // EnumCase leaves [enum, u64]; select the u64 without stack
                 // permutation by packing and projecting.
-                builder.emit(ScOp::TuplePack { count: 2 }, span);
-                builder.emit(ScOp::TupleGet { index: 1 }, span);
+                self.emit_op(builder, ScOp::TuplePack { count: 2 }, span);
+                self.emit_op(builder, ScOp::TupleGet { index: 1 }, span);
                 Ok(())
             }
             KsirExpr::EnumPayload(inner, enum_name, variant, _, _) => {
@@ -766,7 +1062,8 @@ impl Lowerer {
                     return Err(());
                 };
                 self.emit_expr(inner, env, builder, depth + 1)?;
-                builder.emit(
+                self.emit_op(
+                    builder,
                     ScOp::EnumPayload {
                         type_index,
                         variant_index: u32::try_from(variant_index).map_err(|_| ())?,
@@ -779,7 +1076,8 @@ impl Lowerer {
                 for item in items {
                     self.emit_expr(item, env, builder, depth + 1)?;
                 }
-                builder.emit(
+                self.emit_op(
+                    builder,
                     ScOp::TuplePack {
                         count: u32::try_from(items.len()).map_err(|_| ())?,
                     },
@@ -789,7 +1087,7 @@ impl Lowerer {
             }
             KsirExpr::TupleGet(inner, index, _, _) => {
                 self.emit_expr(inner, env, builder, depth + 1)?;
-                builder.emit(ScOp::TupleGet { index: *index }, span);
+                self.emit_op(builder, ScOp::TupleGet { index: *index }, span);
                 Ok(())
             }
             KsirExpr::ArrayNew(items, ty, _) => {
@@ -826,7 +1124,8 @@ impl Lowerer {
                 for item in items {
                     self.emit_expr(item, env, builder, depth + 1)?;
                 }
-                builder.emit(
+                self.emit_op(
+                    builder,
                     ScOp::ArrayNew {
                         elem_type_index,
                         len: sc_len,
@@ -839,7 +1138,7 @@ impl Lowerer {
                 let elem_type_index = self.array_elem_alias(array.ty(), span)?;
                 self.emit_expr(array, env, builder, depth + 1)?;
                 self.emit_expr(index, env, builder, depth + 1)?;
-                builder.emit(ScOp::ArrayGet { elem_type_index }, span);
+                self.emit_op(builder, ScOp::ArrayGet { elem_type_index }, span);
                 Ok(())
             }
             KsirExpr::ArraySet(array, index, value, _, _) => {
@@ -847,7 +1146,7 @@ impl Lowerer {
                 self.emit_expr(array, env, builder, depth + 1)?;
                 self.emit_expr(index, env, builder, depth + 1)?;
                 self.emit_expr(value, env, builder, depth + 1)?;
-                builder.emit(ScOp::ArraySet { elem_type_index }, span);
+                self.emit_op(builder, ScOp::ArraySet { elem_type_index }, span);
                 Ok(())
             }
         }
@@ -878,40 +1177,40 @@ impl Lowerer {
         depth: usize,
     ) -> Result<(), ()> {
         let span = Some(lhs.span());
-        let mut input_with_bool = builder.base_stack.clone();
+        let mut input_with_bool = builder.stack.clone();
         input_with_bool.push(ScType::Bool);
         self.emit_expr(lhs, env, builder, depth + 1)?;
         // V3 CFG contract: `BranchIf` fallthrough is `block_index + 1`, so the
         // fallthrough block is created immediately after the branch and nested
         // short-circuit blocks are appended only after it is emitted.
         let branch_block = builder.current;
-        builder.emit(ScOp::Dup, span);
-        builder.emit(ScOp::BranchIf { target: 0 }, span);
+        self.emit_op(builder, ScOp::Dup, span);
+        self.emit_op(builder, ScOp::BranchIf { target: 0 }, span);
         let branch_instr = builder.blocks[branch_block].instructions.len() - 1;
         let fallthrough = builder.new_block(input_with_bool.clone());
 
         // `false` lhs path (fallthrough).
         builder.set_current(fallthrough);
-        builder.emit(ScOp::Pop, span);
+        self.emit_op(builder, ScOp::Pop, span);
         if op == KsirBinaryOp::And {
             self.emit_const(ScValue::Bool(false), builder, Some(rhs.span()))?;
         } else {
             self.emit_expr(rhs, env, builder, depth + 1)?;
         }
-        builder.emit(ScOp::Jump { target: 0 }, Some(rhs.span()));
+        self.emit_op(builder, ScOp::Jump { target: 0 }, Some(rhs.span()));
         let fallthrough_jump_block = builder.current;
 
         // `true` lhs path (branch target).
         let rhs_block = builder.new_block(input_with_bool.clone());
         builder.patch_target(branch_block, branch_instr, rhs_block)?;
         builder.set_current(rhs_block);
-        builder.emit(ScOp::Pop, span);
+        self.emit_op(builder, ScOp::Pop, span);
         if op == KsirBinaryOp::Or {
             self.emit_const(ScValue::Bool(true), builder, Some(rhs.span()))?;
         } else {
             self.emit_expr(rhs, env, builder, depth + 1)?;
         }
-        builder.emit(ScOp::Jump { target: 0 }, Some(rhs.span()));
+        self.emit_op(builder, ScOp::Jump { target: 0 }, Some(rhs.span()));
         let rhs_jump_block = builder.current;
         let rhs_jump_instr = builder.blocks[rhs_jump_block].instructions.len() - 1;
 
@@ -923,8 +1222,9 @@ impl Lowerer {
         Ok(())
     }
 
-    /// `ScOp` has no call instruction; inline pure KSIR calls by substituting
-    /// arguments into the callee's single-return body.
+    /// `ScOp` has no call instruction; inline pure single-return callees by
+    /// expression substitution and dispatch callees with `if` control flow to
+    /// [`Self::emit_cfg_call`].
     fn emit_call(
         &mut self,
         name: &str,
@@ -958,6 +1258,13 @@ impl Lowerer {
                 span,
             );
             return Err(());
+        }
+        if callee
+            .body
+            .iter()
+            .any(|stmt| matches!(stmt, KsirStmt::If { .. }))
+        {
+            return self.emit_cfg_call(&callee, args, env, builder, depth, span);
         }
         let mut callee_env: BTreeMap<String, KsirExpr> = BTreeMap::new();
         for (param, arg) in callee.params.iter().zip(args.iter()) {
@@ -996,6 +1303,207 @@ impl Lowerer {
             span,
         );
         Err(())
+    }
+
+    /// Inline a callee with control flow by splicing its basic-block CFG into
+    /// the caller's block list.
+    ///
+    /// Callee parameters and `let` bindings live in fresh local slots allocated
+    /// from the caller's `codegen_next_local`, so caller and callee names can
+    /// collide without capture. Blocks are spliced contiguously so the V3
+    /// `BranchIf` fallthrough contract (`block_index + 1`) stays intact, and all
+    /// callee `Return` instructions jump to a single typed join block.
+    fn emit_cfg_call(
+        &mut self,
+        callee: &KsirFunction,
+        args: &[KsirExpr],
+        env: &BTreeMap<String, KsirExpr>,
+        builder: &mut BlockBuilder,
+        depth: usize,
+        span: Option<Span>,
+    ) -> Result<(), ()> {
+        if self
+            .codegen_call_stack
+            .iter()
+            .any(|name| name == &callee.name)
+        {
+            self.reject(
+                DiagnosticCode::K301,
+                format!(
+                    "recursive call to `{}` cannot be inlined into Stage A",
+                    callee.name
+                ),
+                span,
+            );
+            return Err(());
+        }
+        // The operand stack already held at the call site must be preserved
+        // underneath the call's result: every spliced block declares it as
+        // `input_types`, and each callee `Return` jumps to a join expecting
+        // `incoming + [ret_ty]`.
+        let incoming = builder.stack.clone();
+        if callee.returns.len() > 1 {
+            self.reject(
+                DiagnosticCode::K301,
+                format!(
+                    "function `{}` declares {} return values; Stage A functions return at most one",
+                    callee.name,
+                    callee.returns.len()
+                ),
+                span,
+            );
+            return Err(());
+        }
+        let ret_ty = match callee.returns.first() {
+            Some(ty) => self.lower_type(ty, 1, &mut Vec::new(), span)?,
+            None => ScType::Unit,
+        };
+        let slot_base = self.codegen_next_local;
+        if slot_base
+            .checked_add(callee.params.len())
+            .is_none_or(|end| end > MAX_LOCAL_SLOTS)
+        {
+            self.reject(
+                DiagnosticCode::K301,
+                format!(
+                    "inlined call to `{}` exceeds Stage A local slot limit ({MAX_LOCAL_SLOTS})",
+                    callee.name
+                ),
+                span,
+            );
+            return Err(());
+        }
+        for (index, (param, arg)) in callee.params.iter().zip(args.iter()).enumerate() {
+            if *arg.ty() != param.ty {
+                self.reject(
+                    DiagnosticCode::K301,
+                    format!(
+                        "call to `{}` argument {} declares {} but value has {}",
+                        callee.name,
+                        index,
+                        param.ty.display(),
+                        arg.ty().display()
+                    ),
+                    span,
+                );
+                return Err(());
+            }
+            self.emit_expr(arg, env, builder, depth + 1)?;
+        }
+        for index in (0..args.len()).rev() {
+            self.emit_op(
+                builder,
+                ScOp::StoreLocal {
+                    index: u32::try_from(slot_base + index).map_err(|_| ())?,
+                },
+                span,
+            );
+        }
+
+        let mut param_names = BTreeMap::new();
+        for (index, param) in callee.params.iter().enumerate() {
+            param_names.insert(param.name.clone(), slot_base + index);
+        }
+        let saved_param_names = self.codegen_param_names.replace(param_names);
+        let saved_local_slots = self.codegen_local_slots.replace(BTreeMap::new());
+        let saved_next_local = self.codegen_next_local;
+        let saved_terminated = self.codegen_terminated;
+        let saved_return_keeps_stack = self.codegen_return_keeps_stack;
+        self.codegen_next_local = slot_base + callee.params.len();
+        self.codegen_terminated = false;
+        self.codegen_return_keeps_stack = true;
+        self.codegen_call_stack.push(callee.name.clone());
+
+        let mut callee_builder = BlockBuilder::new(incoming.clone());
+        let result = self.lower_stmts(
+            &callee.body,
+            &mut BTreeMap::new(),
+            &mut callee_builder,
+            depth + 1,
+        );
+
+        self.codegen_param_names = saved_param_names;
+        self.codegen_local_slots = saved_local_slots;
+        self.codegen_next_local = saved_next_local;
+        self.codegen_terminated = saved_terminated;
+        self.codegen_return_keeps_stack = saved_return_keeps_stack;
+        self.codegen_call_stack.pop();
+        result?;
+        if !callee_builder.is_terminated() {
+            self.reject(
+                DiagnosticCode::K301,
+                format!(
+                    "function `{}` does not return on all paths; Stage A requires explicit returns",
+                    callee.name
+                ),
+                span,
+            );
+            return Err(());
+        }
+        let callee_blocks = callee_builder.blocks;
+        if callee_blocks.is_empty()
+            || matches!(
+                callee_blocks
+                    .last()
+                    .and_then(|block| block.instructions.last())
+                    .map(|instr| &instr.op),
+                Some(ScOp::BranchIf { .. })
+            )
+        {
+            self.reject(
+                DiagnosticCode::K301,
+                format!("callee `{}` produces a malformed Stage A CFG", callee.name),
+                span,
+            );
+            return Err(());
+        }
+        let start = builder.blocks.len();
+        let count = callee_blocks.len();
+        if start
+            .checked_add(count)
+            .and_then(|end| end.checked_add(1))
+            .is_none_or(|end| end > MAX_BLOCKS)
+        {
+            self.reject(
+                DiagnosticCode::K301,
+                format!("inlined Stage A CFG exceeds MAX_BLOCKS ({MAX_BLOCKS})"),
+                span,
+            );
+            return Err(());
+        }
+        self.emit_op(
+            builder,
+            ScOp::Jump {
+                target: u32::try_from(start).map_err(|_| ())?,
+            },
+            span,
+        );
+        let join = start + count;
+        for block in callee_blocks {
+            let mut block = block;
+            for instr in &mut block.instructions {
+                match instr.op {
+                    ScOp::Jump { ref mut target } | ScOp::BranchIf { ref mut target } => {
+                        *target = target
+                            .checked_add(u32::try_from(start).map_err(|_| ())?)
+                            .ok_or(())?;
+                    }
+                    ScOp::Return => {
+                        instr.op = ScOp::Jump {
+                            target: u32::try_from(join).map_err(|_| ())?,
+                        };
+                    }
+                    _ => {}
+                }
+            }
+            builder.blocks.push(block);
+        }
+        let mut join_input = incoming;
+        join_input.push(ret_ty);
+        builder.new_block(join_input);
+        builder.set_current(join);
+        self.codegen_terminated = false;
+        self.check_budget(builder, span)
     }
 
     /// Substitute caller-local `Var` references with their defining expressions

@@ -10,6 +10,23 @@ with every entry.
 
 ### Added
 
+- **Stage A CFG-inlined branch helpers, exact stack-type tracking and E7
+  example.** `knot-sc-lower` now lowers helper functions containing `if` /
+  `return` by contiguous basic-block CFG splicing into fresh local slots rather
+  than rejecting them with `K301`: callee parameters are written into caller-
+  allocated slots, caller jumps to the callee entry block, every callee `Return`
+  jumps to a single typed join block, and every spliced block declares the
+  caller's incoming operand stack as `input_types`. Contiguous placement
+  preserves the V3 `BranchIf` fallthrough contract; direct and mutual recursion
+  are rejected fail-closed with `K301`. `BlockBuilder` now tracks exact static
+  operand stack types through every `ScOp`, enabling nested CFG calls inside
+  compound and structured expressions without stack permutation. New E7
+  `examples/knotlang/07-branch-helpers/` with 144 oracle inputs, deterministic
+  build check, independent `lbm-sc-cli` evidence agreement and recursion
+  negative; three new differential tests in `knotlang_sc_differential.rs`;
+  spec §4 and example/governance docs updated. 814 tests total; 0.1 and 0.2
+  golden vector digests (`ca646fdb…` / `3abb2343…`) unchanged.
+
 - **Deterministic Snake step kernel example (`06-snake-kernel`) and Stage A
   CFG / local-slot / substitution repairs.** New `examples/knotlang/06-snake-kernel/`
   implements a pure, verifiable per-tick Snake transition in 0.2 Stage A

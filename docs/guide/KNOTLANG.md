@@ -463,6 +463,10 @@ acceptance runner (`./scripts/examples.sh`, documented in
    collision and deterministic food respawn; `play.py` drives the frame loop,
    keyboard and ASCII rendering and checks every step against an independent
    Python oracle.
+7. `07-branch-helpers` — Stage A helper functions with `if`/`return` control
+   flow, nested branch calls, short-circuit conditions and structured `Pair`
+   parameters/returns; 144 oracle inputs, deterministic build and independent
+   TCB evidence agreement, plus `K301` recursion rejection.
 
 Stage A rejects unbounded loops, mutable locals and I/O (§6 V8), so
 interactive programs follow this split: KnotLang compiles, independently
@@ -473,7 +477,10 @@ rendering and runtime state. `let` bindings are materialised into
 `STORE_LOCAL`/`LOAD_LOCAL` slots and every `BranchIf` fallthrough is the
 immediately following block so nested short-circuit chains pass V3; caller
 runtime parameter and local slot names are never captured by callee
-substitution.
+substitution. Helper functions with `if`/`return` are lowered by contiguous
+CFG splicing into fresh local slots, preserving the caller's operand stack
+across the call; recursion (direct or mutual) is rejected with `K301` because
+Stage A has no `CALL` opcode.
 
 `scripts/check.sh` runs the full example suite on every CI job. Under 0.2, a
 trap envelope reports `ok: false` with `evidence.status: TRAPPED(SC-Tnnn)` and

@@ -1,0 +1,72 @@
+// Scenario: LBM 0.2 Stage A CFG-inlined helpers with branch control flow
+// Target: --target lbm02-sc (ABI 2), typed JSON entry inputs
+// Run: scripts/examples.sh --example branch-helpers
+module "knot.examples.branch_helpers";
+effect PURE;
+budget fuel 100000 memory 65536 timeout 1000 input 4096 output 4096 capcalls 0;
+
+material ScoreRow {
+    property value: u64;
+    state Ready;
+    effect PURE;
+}
+symbol ScoreView {
+    representation Scalar;
+    source ScoreRow;
+}
+meaning ScoreGoal {
+    intent "evaluate branch helpers with structured values deterministically";
+    scope ScoreRow;
+    priority 1;
+    authority Declared;
+    evidence PURE;
+    condition "state = Ready";
+}
+harmony material_symbol ScoreRow -> ScoreView { mapping "scalar projection"; }
+harmony symbol_meaning ScoreView -> ScoreGoal { condition "declared intent"; }
+harmony material_meaning ScoreRow -> ScoreGoal { condition "state = Ready"; }
+
+type Pair { property x: u64; property y: u64; }
+
+fn clamp(v: u64, lo: u64, hi: u64) -> u64 {
+    if v < lo {
+        return lo;
+    }
+    if v > hi {
+        return hi;
+    }
+    return v;
+}
+
+fn gt(a: u64, b: u64) -> bool {
+    if a > b {
+        return true;
+    }
+    return false;
+}
+
+fn choose(a: u64, b: u64, flag: bool) -> Pair {
+    if flag {
+        return Pair { x: a, y: b };
+    }
+    return Pair { x: b, y: a };
+}
+
+fn score(p: Pair, limit: u64) -> u64 {
+    let c: u64 = clamp(p.x, 2, limit);
+    if gt(c, limit) && gt(p.y, 3) {
+        let boosted: u64 = c + p.y;
+        return boosted;
+    }
+    if p.x == p.y || p.y >= limit {
+        return clamp(p.y + 1, 0, limit);
+    }
+    return c + p.y;
+}
+
+fn main(a: u64, b: u64, limit: u64) -> u64 {
+    let p: Pair = choose(a, b, gt(a, b));
+    let s: u64 = score(p, limit);
+    let t: u64 = score(Pair { x: b, y: a }, limit);
+    return clamp(s + t + choose(limit, 0, true).x, 0, 1000);
+}

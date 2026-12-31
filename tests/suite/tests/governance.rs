@@ -1627,7 +1627,7 @@ fn production_evidence_tooling_is_recorded() {
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("ADR-031"));
     assert!(roadmap.contains("Production validation evidence tooling (ADR-031)"));
-    assert!(roadmap.contains("809 passing"));
+    assert!(roadmap.contains("814 passing"));
     let gate_doc = read("docs/security/RELEASE-GATE.md");
     for needle in [
         "Optional evidence promotion",
@@ -1766,13 +1766,13 @@ fn trust_hardening_batch_is_recorded() {
 
     let readme = read("README.md");
     assert!(readme.contains("ADR-032"));
-    assert!(readme.contains("809 tests"));
+    assert!(readme.contains("814 tests"));
     let changelog = read("CHANGELOG.md");
     assert!(changelog.contains("0.1.1 trust-hardening batch (ADR-032)"));
     assert!(changelog.contains("431 total"));
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("0.1.1 trust-hardening batch (ADR-032)"));
-    assert!(roadmap.contains("809 passing"));
+    assert!(roadmap.contains("814 passing"));
 }
 
 #[test]
@@ -1860,13 +1860,13 @@ fn capability_demo_scenarios_and_sc_benchmark_gate() {
 
     let readme = read("README.md");
     assert!(readme.contains("docs/guide/DEMO-SCENARIOS.md"));
-    assert!(readme.contains("809 tests"));
+    assert!(readme.contains("814 tests"));
     assert!(readme.contains("./scripts/bench-sc.sh 2.0"));
     let changelog = read("CHANGELOG.md");
     assert!(changelog.contains("lbm-sc-bench"));
     assert!(changelog.contains("Stage A same-named and permuted helper parameters"));
     let roadmap = read("docs/ROADMAP-production.md");
-    assert!(roadmap.contains("809 passing"));
+    assert!(roadmap.contains("814 passing"));
     assert!(roadmap.contains("Capability demo scenarios"));
     assert!(
         read("docs/guide/KNOTLANG.md").contains("Capability demos and 0.2 performance baseline")
@@ -1974,4 +1974,46 @@ fn snake_kernel_example_and_stage_a_cfg_local_slot_repair() {
     );
     assert!(read("README.md").contains("snake-kernel"));
     assert!(read("CHANGELOG.md").contains("snake-kernel"));
+}
+
+#[test]
+fn branch_helper_cfg_splicing_and_stage_a_stack_tracking() {
+    let read = |rel: &str| {
+        fs::read_to_string(repo_root().join(rel))
+            .unwrap_or_else(|e| panic!("cannot read {rel}: {e}"))
+    };
+    for path in [
+        "examples/knotlang/07-branch-helpers/main.knot",
+        "examples/knotlang/07-branch-helpers/recursive.knot",
+        "examples/knotlang/07-branch-helpers/verify.py",
+    ] {
+        assert!(
+            read(path).len() > 100,
+            "branch-helpers artifact missing: {path}"
+        );
+    }
+    let examples = read("scripts/examples.sh");
+    assert!(examples.contains("branch-helpers"));
+    assert!(examples.contains("07-branch-helpers/verify.py"));
+    assert!(read("docs/guide/EXAMPLES.md").contains("07-branch-helpers"));
+    assert!(read("docs/guide/KNOTLANG.md").contains("07-branch-helpers"));
+    assert!(read("README.md").contains("branch-helpers"));
+    assert!(read("CHANGELOG.md").contains("branch-helpers"));
+
+    let codegen = read("knotlang/knot-sc-lower/src/codegen.rs");
+    assert!(codegen.contains("fn emit_cfg_call"));
+    assert!(codegen.contains("fn stack_effect"));
+    assert!(codegen.contains("codegen_return_keeps_stack"));
+    assert!(codegen.contains("inlined Stage A CFG exceeds MAX_BLOCKS"));
+    assert!(codegen.contains("recursive call to `{}` cannot be inlined into Stage A"));
+    assert!(read("knotlang/knot-sc-lower/src/lib.rs").contains("codegen_call_stack"));
+    assert!(read("knotlang/knot-sc-lower/src/lib.rs").contains("codegen_local_types"));
+    assert!(read("docs/specification/LBM-0.2-SEMANTIC-CONTRACT-DRAFT.md").contains("CFG splicing"));
+
+    let differential = read("tests/suite/tests/knotlang_sc_differential.rs");
+    assert!(differential.contains("stage_a_cfg_inlined_helpers_match_rust_reference"));
+    assert!(differential.contains("stage_a_cfg_inlining_rejects_recursion_and_missing_returns"));
+    assert!(
+        differential.contains("stage_a_cfg_helpers_return_structured_values_inside_expressions")
+    );
 }

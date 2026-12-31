@@ -65,6 +65,9 @@ pub(crate) struct Lowerer {
     codegen_local_slots: Option<BTreeMap<String, usize>>,
     codegen_next_local: usize,
     codegen_terminated: bool,
+    codegen_call_stack: Vec<String>,
+    codegen_local_types: Vec<Option<lbm_sc_core::ScType>>,
+    codegen_return_keeps_stack: bool,
 }
 
 /// Lower `ksir` and its `harmony` evidence into a verified `LBM02SC` binary.
@@ -90,6 +93,9 @@ pub fn lower_stage_a(
         codegen_local_slots: None,
         codegen_next_local: 0,
         codegen_terminated: false,
+        codegen_call_stack: Vec::new(),
+        codegen_local_types: Vec::new(),
+        codegen_return_keeps_stack: false,
     };
 
     if ksir.header.target_abi != ABI_VERSION {

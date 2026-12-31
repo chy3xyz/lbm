@@ -100,7 +100,7 @@ ship AI-produced programs inside a real trust boundary.
   `gh attestation verify` for a tagged release; the release gate promotes a
   check only from valid evidence at threshold, and an external-review package
   plus pilot rollout playbook are ready (ADR-031).
-* 🧪 **Batteries included** — 809 tests, twelve cargo-fuzz targets, CI on
+* 🧪 **Batteries included** — 814 tests, twelve cargo-fuzz targets, CI on
   Linux/macOS/Windows × stable/1.85, audit/deny/SBOM gates.
 * ⚡ **Cheap to verify** — parse, verify and execute a module in single-digit
   µs; see the [honest performance vs productivity comparison](docs/guide/performance-productivity.md).
@@ -620,7 +620,7 @@ dependency to `lbm-verifier`, `lbm-ir` or `lbm-interpreter`.
 | `docs/guide/LIVE-RELEASE-TRUST.md` | live release trust evidence: `cosign verify-blob` + `gh attestation verify` capture for a real tagged release, report schema and `stage3-live-release-trust` rule |
 | `docs/guide/commit-zone-demo.md` | reproducible agent commit-zone demo: injected note → rejected plan → verify/prove → broker audit → signed evidence |
 | `docs/guide/DEMO-SCENARIOS.md` | three capability demos (`scripts/demo-scenarios.sh`): 0.1/0.2 functional determinism, dual-stack performance baselines and fail-closed security boundaries |
-| `docs/guide/EXAMPLES.md` | runnable KnotLang examples (`examples/knotlang/`, `scripts/examples.sh`): Harmony ledger, capability authority, multi-file linking, 0.2 structured values, deterministic Snake step kernel and fail-closed cases |
+| `docs/guide/EXAMPLES.md` | runnable KnotLang examples (`examples/knotlang/`, `scripts/examples.sh`): Harmony ledger, capability authority, multi-file linking, 0.2 structured values, CFG-inlined branch helpers, deterministic Snake step kernel and fail-closed cases |
 | `docs/guide/differential-oracle.md` | Stage 1 oracle: generated plan corpus, native/interpreter/WASM cross-checks and canonical/hash/verdict invariants |
 | `docs/security/RED-TEAM-CORPUS.md` | deterministic prompt-injection plan corpus: ten attack families, deny-all gateway rejection, benign control and triage |
 | `docs/security/CHAOS-CAMPAIGN.md` | Stage 2 fault injection: 13 fail-closed cases across binary/capsule/registry/capability/deadline boundaries, report and triage |
@@ -746,6 +746,9 @@ python3 scripts/sbom.py --check > /dev/null
 # play a Snake-style deterministic Kernel verified by KnotLang / LBM02SC
 python3 examples/knotlang/06-snake-kernel/play.py --interactive
 
+# Stage A CFG-inlined branch helpers with structured values
+./scripts/examples.sh --example branch-helpers
+
 # coverage-guided fuzzing (needs nightly + `cargo install cargo-fuzz --locked`)
 ./scripts/fuzz-targets.sh 10
 ```
@@ -765,7 +768,7 @@ pure-Rust structural checks.
 
 ## Testing
 
-`cargo test --workspace` runs 809 tests: crate unit/integration tests (including
+`cargo test --workspace` runs 814 tests: crate unit/integration tests (including
 15 MCP protocol/round-trip tests, 4 KnotLang parser corpus tests, 18 Harmony H1–H7 tests, 11 KnotLang sema tests, KSIR codec
 round-trip/untrusted-input tests, Harmony Sema H1–H7 tests, KSIR→BSIR lowering
 rejection/determinism tests and `knot-cli` end-to-end tests) plus

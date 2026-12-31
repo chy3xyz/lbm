@@ -1,0 +1,22 @@
+// Negative case: recursive CFG helpers cannot be inlined into Stage A.
+module "knot.examples.branch_helpers.recursive";
+effect PURE;
+budget fuel 100000 memory 65536 timeout 1000 input 4096 output 4096 capcalls 0;
+
+material Row { property value: u64; state Ready; effect PURE; }
+symbol View { representation Scalar; source Row; }
+meaning Goal { intent "reject recursion"; scope Row; priority 1; authority Declared; evidence PURE; condition "state = Ready"; }
+harmony material_symbol Row -> View { mapping "scalar projection"; }
+harmony symbol_meaning View -> Goal { condition "declared intent"; }
+harmony material_meaning Row -> Goal { condition "state = Ready"; }
+
+fn countdown(n: u64) -> u64 {
+    if n > 0 {
+        return countdown(n - 1);
+    }
+    return 0;
+}
+
+fn main(n: u64) -> u64 {
+    return countdown(n);
+}

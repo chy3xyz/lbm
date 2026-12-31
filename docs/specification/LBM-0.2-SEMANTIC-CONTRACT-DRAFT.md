@@ -143,6 +143,15 @@ read at any stack depth without stack permutation. V3 computes a monotone
 CFG fixpoint of local slot types and rejects any `LOAD_LOCAL` whose slot is not
 initialized with the same type on every reaching path.
 
+KnotLang helper functions containing `if`/`return` are lowered by contiguous
+CFG splicing rather than expression substitution: callee parameters are written
+into freshly allocated local slots from the caller's slot namespace, the caller
+jumps to the callee entry block, every callee `Return` jumps to a single join
+block, and every spliced block declares the caller's incoming operand stack as
+`input_types` with the call's result appended at the join. Contiguous placement
+preserves the V3 `BranchIf` fallthrough contract; direct and mutual recursion
+are rejected with `K301` because the ABI has no `CALL` instruction.
+
 `Option` / `Result` operations lower to `ENUM_*` instructions. Branch joins
 carry statically identical types; there is no type-width subtyping and no
 union of unrelated structured types. Structured values are freely duplicable

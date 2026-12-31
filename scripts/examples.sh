@@ -5,7 +5,7 @@
 #
 # Usage: scripts/examples.sh [--example <name>|all] [--out <dir>]
 # Examples: harmony-ledger, capability-authority, multi-module,
-#           structured-domain, fail-closed, snake-kernel
+#           structured-domain, fail-closed, snake-kernel, branch-helpers
 #
 # All generated artifacts stay under target/examples (or EXAMPLES_OUT).
 set -euo pipefail
@@ -34,7 +34,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 case "$EXAMPLE" in
-  all | harmony-ledger | capability-authority | multi-module | structured-domain | fail-closed | snake-kernel) ;;
+  all | harmony-ledger | capability-authority | multi-module | structured-domain | fail-closed | snake-kernel | branch-helpers) ;;
   *) echo "examples: unknown example $EXAMPLE" >&2; exit 2 ;;
 esac
 
@@ -352,6 +352,15 @@ print("  E6: 7 oracle steps, 6 fail-closed cases, deterministic evidence, indepe
 PY
 }
 
+branch_helpers() {
+  echo
+  echo "=== E7 branch-helpers: 0.2 CFG-inlined helpers + structured values ==="
+  python3 "$ROOT/07-branch-helpers/verify.py" \
+    --knot "$KNOT" --sc-cli "$SC_CLI" --dir "$OUT/branch-helpers" \
+    --source "$ROOT/07-branch-helpers/main.knot" \
+    --recursive "$ROOT/07-branch-helpers/recursive.knot"
+}
+
 case "$EXAMPLE" in
   all)
     harmony_ledger
@@ -360,6 +369,7 @@ case "$EXAMPLE" in
     structured_domain
     fail_closed
     snake_kernel
+    branch_helpers
     ;;
   harmony-ledger) harmony_ledger ;;
   capability-authority) capability_authority ;;
@@ -367,6 +377,7 @@ case "$EXAMPLE" in
   structured-domain) structured_domain ;;
   fail-closed) fail_closed ;;
   snake-kernel) snake_kernel ;;
+  branch-helpers) branch_helpers ;;
 esac
 
 echo

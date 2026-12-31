@@ -544,3 +544,227 @@ fn main(dir: u64, turn: u64, f: Flags) -> u64 {
         }
     }
 }
+
+/// CFG-spliced helper calls must preserve surrounding operand stack values,
+/// short-circuit conditions, structured arguments and local-slot isolation.
+#[test]
+fn stage_a_cfg_inlined_helpers_match_rust_reference() {
+    use lbm_sc_core::{ScValue, parse_typed_inputs};
+
+    let source = program(
+        r#"type Pair { property x: u64; property y: u64; }
+
+fn clamp(v: u64, lo: u64, hi: u64) -> u64 {
+    if v < lo {
+        return lo;
+    }
+    if v > hi {
+        return hi;
+    }
+    return v;
+}
+
+fn gt(a: u64, b: u64) -> bool {
+    if a > b {
+        return true;
+    }
+    return false;
+}
+
+fn score(p: Pair, limit: u64) -> u64 {
+    let c: u64 = clamp(p.x, 2, limit);
+    if gt(c, limit) && gt(p.y, 3) {
+        let boosted: u64 = c + p.y;
+        return boosted;
+    }
+    if p.x == p.y || p.y >= limit {
+        return clamp(p.y + 1, 0, limit);
+    }
+    return c + p.y;
+}
+
+fn main(a: u64, b: u64, limit: u64) -> u64 {
+    let p: Pair = Pair { x: a, y: b };
+    let s: u64 = score(p, limit);
+    let t: u64 = score(Pair { x: b, y: a }, limit);
+    return clamp(s + t + clamp(limit, 0, 20), 0, 1000);
+}"#,
+    );
+    let config = config();
+    let artifact = compile(&source, &config).expect("CFG-inlined helpers compile");
+    let verified = verify(&artifact.binary, &sc_policy_from(&config.policy))
+        .expect("independent 0.2 verifier accepts spliced CFG");
+    let decoded = decode_module(&artifact.binary).expect("canonical decode");
+    assert_eq!(
+        encode_module(&decoded).expect("canonical re-encode"),
+        artifact.binary
+    );
+    let ph = policy_hash(&config);
+
+    fn clamp(v: u64, lo: u64, hi: u64) -> u64 {
+        if v < lo {
+            lo
+        } else if v > hi {
+            hi
+        } else {
+            v
+        }
+    }
+    fn gt(a: u64, b: u64) -> bool {
+        a > b
+    }
+    fn score(x: u64, y: u64, limit: u64) -> u64 {
+        let c = clamp(x, 2, limit);
+        if gt(c, limit) && gt(y, 3) {
+            c + y
+        } else if x == y || y >= limit {
+            clamp(y + 1, 0, limit)
+        } else {
+            c + y
+        }
+    }
+    fn oracle(a: u64, b: u64, limit: u64) -> u64 {
+        clamp(
+            score(a, b, limit) + score(b, a, limit) + clamp(limit, 0, 20),
+            0,
+            1000,
+        )
+    }
+
+    for a in [0u64, 1, 2, 3, 7, 12] {
+        for b in [0u64, 1, 2, 3, 7, 12] {
+            for limit in [1u64, 3, 7, 10] {
+                let json = serde_json::json!([a, b, limit]).to_string();
+                let inputs = parse_typed_inputs(&json, verified.module()).expect("typed inputs");
+                let mut host = DenyAllHost;
+                let outcome = run(&verified, &inputs, &mut host, ph);
+                assert_eq!(outcome.result.status, RunStatus::Returned, "JSON: {json}");
+                assert_eq!(
+                    outcome.result.outputs,
+                    vec![ScValue::U64(oracle(a, b, limit))],
+                    "differential divergence for JSON: {json}"
+                );
+                assert_eq!(outcome.evidence.abi_version, 2);
+                assert_eq!(
+                    outcome.evidence.outputs_digest,
+                    digest_outputs(&outcome.result.outputs, &verified.module().type_table)
+                        .expect("outputs digest")
+                );
+                let mut host2 = DenyAllHost;
+                let again = run(&verified, &inputs, &mut host2, ph);
+                assert_eq!(
+                    evidence_digest(&again.evidence),
+                    evidence_digest(&outcome.evidence)
+                );
+            }
+        }
+    }
+}
+
+/// Recursive and non-returning CFG helpers must fail closed with K301 rather
+/// than looping or emitting unverified binaries.
+#[test]
+fn stage_a_cfg_inlining_rejects_recursion_and_missing_returns() {
+    use knot_compiler::CompilationError;
+    use knot_diagnostics::DiagnosticCode;
+
+    let cases = [
+        (
+            "direct recursion",
+            "fn f(x: u64) -> u64 { if x > 0 { return f(x - 1); } return x; }\n\
+             fn main(x: u64) -> u64 { return f(x); }",
+            "recursive call to `f`",
+        ),
+        (
+            "mutual recursion",
+            "fn f(x: u64) -> u64 { if x > 0 { return g(x - 1); } return x; }\n\
+             fn g(x: u64) -> u64 { if x > 0 { return f(x - 1); } return x; }\n\
+             fn main(x: u64) -> u64 { return f(x); }",
+            "recursive call to `f`",
+        ),
+        (
+            "missing return path",
+            "fn f(x: u64) -> u64 { if x > 0 { return x; } }\n\
+             fn main(x: u64) -> u64 { return f(x); }",
+            "every control-flow path",
+        ),
+    ];
+    for (name, body, expected) in cases {
+        let err = match compile(&program(body), &config()) {
+            Err(err) => err,
+            Ok(_) => panic!("{name} must be rejected"),
+        };
+        let CompilationError::Diagnostics(diagnostics) = err else {
+            panic!("{name} expected lowering diagnostics, got {err:?}");
+        };
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.code == DiagnosticCode::K301 && d.message.contains(expected)),
+            "{name}: unexpected diagnostics {diagnostics:?}"
+        );
+    }
+}
+
+/// CFG-spliced helpers returning structured values must work inside structured
+/// constructors and `array_set` expressions (non-empty incoming stack).
+#[test]
+fn stage_a_cfg_helpers_return_structured_values_inside_expressions() {
+    use lbm_sc_core::{ScValue, parse_typed_inputs};
+
+    let source = program(
+        r#"type Pair { property x: u64; property y: u64; }
+
+fn choose(a: u64, b: u64, flag: bool) -> Pair {
+    if flag {
+        return Pair { x: a, y: b };
+    }
+    return Pair { x: b, y: a };
+}
+
+fn add_pair(p: Pair, delta: u64) -> Pair {
+    if delta > 10 {
+        return Pair { x: p.x + delta, y: p.y };
+    }
+    return Pair { x: p.x, y: p.y + delta };
+}
+
+fn main(a: u64, b: u64, flag: bool) -> u64 {
+    let p: Pair = choose(a, b, flag);
+    let q: Pair = add_pair(p, a + b);
+    let arr: [Pair; 2] = [choose(a, b, flag), choose(b, a, !flag)];
+    let updated: [Pair; 2] = array_set(arr, 1, q);
+    return updated[0].x * 10 + updated[0].y + updated[1].x * 100 + updated[1].y;
+}"#,
+    );
+    let config = config();
+    let artifact = compile(&source, &config).expect("structured CFG helpers compile");
+    let verified = verify(&artifact.binary, &sc_policy_from(&config.policy))
+        .expect("independent 0.2 verifier accepts structured CFG");
+    let ph = policy_hash(&config);
+
+    for a in [0u64, 3, 9] {
+        for b in [0u64, 2, 7] {
+            for flag in [false, true] {
+                let json = serde_json::json!([a, b, flag]).to_string();
+                let inputs = parse_typed_inputs(&json, verified.module()).expect("typed inputs");
+                let mut host = DenyAllHost;
+                let outcome = run(&verified, &inputs, &mut host, ph);
+                let p0 = if flag { (a, b) } else { (b, a) };
+                let delta = a + b;
+                let q = if delta > 10 {
+                    (p0.0 + delta, p0.1)
+                } else {
+                    (p0.0, p0.1 + delta)
+                };
+                let expected = p0.0 * 10 + p0.1 + q.0 * 100 + q.1;
+                assert_eq!(outcome.result.status, RunStatus::Returned, "JSON: {json}");
+                assert_eq!(
+                    outcome.result.outputs,
+                    vec![ScValue::U64(expected)],
+                    "differential divergence for JSON: {json}"
+                );
+            }
+        }
+    }
+}
