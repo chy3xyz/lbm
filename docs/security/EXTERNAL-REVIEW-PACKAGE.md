@@ -357,7 +357,7 @@ performed:
 | 72-hour coverage-guided fuzz campaign | `stage0-72h-fuzz` | waived (ADR-023), not run | [FUZZ-CAMPAIGN.md](FUZZ-CAMPAIGN.md), `scripts/fuzz-campaign.sh` |
 | Sanitized real-traffic corpus | `stage1-real-traffic` | open; no captured corpus. The committed `tests/shadow/report.json` is a 40-record synthetic fixture (`captured_unique_plans: 0`, `sanitized: false`, `gate_eligible: false`) and keeps the check `Open` | `lbm-shadow`, [SHADOW-GATEWAY.md](../guide/SHADOW-GATEWAY.md) (format, invariants, sanitization checklist) |
 | 7×24 soak | `stage2-soak` | open; not run, no `tests/soak/report.json` | `lbm-soak`, [SOAK.md](../guide/SOAK.md) |
-| Shadow / canary / GA rollout | `stage3-rollout` | open; not started; no producer or reader for a rollout record | [PILOT-ROLLOUT.md](../operations/PILOT-ROLLOUT.md) |
+| Shadow / canary / GA rollout | `stage3-rollout` | open; not started; no `tests/rollout/report.json` | `lbm-rollout`, [ROLLOUT.md](../guide/ROLLOUT.md), [PILOT-ROLLOUT.md](../operations/PILOT-ROLLOUT.md) |
 | Live release-trust verification | `stage3-live-release-trust` | open; not run, no `tests/live-release-trust/report.json` | `lbm-live-trust`, [LIVE-RELEASE-TRUST.md](../guide/LIVE-RELEASE-TRUST.md) |
 
 ## 6. Review method

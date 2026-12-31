@@ -1457,17 +1457,43 @@ fn production_evidence_tooling_is_recorded() {
         "no live release-trust report may be committed without a real verified release"
     );
 
+    let rollout = read("crates/lbm-rollout/src/lib.rs");
+    for needle in [
+        "#![forbid(unsafe_code)]",
+        "#![deny(missing_docs)]",
+        "lbm-rollout-report/1",
+        "REQUIRED_PHASES",
+        "REQUIRED_EVIDENCE_PATHS",
+        "pub fn record_from_phases",
+        "pub fn evaluate_report",
+        "pub fn validate_report",
+        "pub fn check_report_file",
+    ] {
+        assert!(
+            rollout.contains(needle),
+            "lbm-rollout/src/lib.rs must cover {needle:?}"
+        );
+    }
+    assert!(
+        !repo_root().join("tests/rollout/report.json").exists(),
+        "no rollout report may be committed without a real graded rollout"
+    );
+
     let gate = read("crates/lbm-release-gate/src/lib.rs");
     for needle in [
         "tests/shadow/report.json",
         "tests/soak/report.json",
+        "tests/rollout/report.json",
         "tests/live-release-trust/report.json",
         "SHADOW_REPORT_SCHEMA",
         "SOAK_REPORT_SCHEMA",
+        "ROLLOUT_REPORT_SCHEMA",
+        "ROLLOUT_REQUIRED_PHASES",
         "LIVE_TRUST_REPORT_SCHEMA",
         "SHADOW_MIN_CAPTURED_PLANS",
         "SOAK_MIN_SECONDS",
         "LIVE_TRUST_MIN_ARCHIVES",
+        "fn evaluate_rollout",
         "fn optional_evidence_check",
     ] {
         assert!(
@@ -1514,6 +1540,16 @@ fn production_evidence_tooling_is_recorded() {
                 "gate_eligible",
                 "stage2-soak",
                 "scripts/soak.sh",
+            ],
+        ),
+        (
+            "docs/guide/ROLLOUT.md",
+            vec![
+                "lbm-rollout-report/1",
+                "gate_eligible",
+                "kill-switch",
+                "stage3-rollout",
+                "cargo run -p lbm-rollout -- record",
             ],
         ),
         (
@@ -1568,12 +1604,14 @@ fn production_evidence_tooling_is_recorded() {
     for needle in [
         "docs/guide/SHADOW-GATEWAY.md",
         "docs/guide/SOAK.md",
+        "docs/guide/ROLLOUT.md",
         "docs/guide/LIVE-RELEASE-TRUST.md",
         "docs/security/EXTERNAL-REVIEW-PACKAGE.md",
         "docs/operations/PILOT-ROLLOUT.md",
         "ADR-031",
         "lbm-shadow",
         "lbm-soak",
+        "lbm-rollout",
         "lbm-live-trust",
     ] {
         assert!(readme.contains(needle), "README.md must cover {needle:?}");
@@ -1584,12 +1622,13 @@ fn production_evidence_tooling_is_recorded() {
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("ADR-031"));
     assert!(roadmap.contains("Production validation evidence tooling (ADR-031)"));
-    assert!(roadmap.contains("785 passing"));
+    assert!(roadmap.contains("798 passing"));
     let gate_doc = read("docs/security/RELEASE-GATE.md");
     for needle in [
         "Optional evidence promotion",
         "tests/shadow/report.json",
         "tests/soak/report.json",
+        "tests/rollout/report.json",
         "tests/live-release-trust/report.json",
         "604800",
         "10000",
@@ -1722,11 +1761,11 @@ fn trust_hardening_batch_is_recorded() {
 
     let readme = read("README.md");
     assert!(readme.contains("ADR-032"));
-    assert!(readme.contains("785 tests"));
+    assert!(readme.contains("798 tests"));
     let changelog = read("CHANGELOG.md");
     assert!(changelog.contains("0.1.1 trust-hardening batch (ADR-032)"));
     assert!(changelog.contains("431 total"));
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("0.1.1 trust-hardening batch (ADR-032)"));
-    assert!(roadmap.contains("785 passing"));
+    assert!(roadmap.contains("798 passing"));
 }

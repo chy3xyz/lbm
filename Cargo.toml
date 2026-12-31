@@ -44,6 +44,7 @@ members = [
     "crates/lbm-shadow",
     "crates/lbm-soak",
     "crates/lbm-live-trust",
+    "crates/lbm-rollout",
     "crates/lbm-fuzz",
     "crates/lbm-bench",
     "crates/lbm-cli",

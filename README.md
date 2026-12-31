@@ -4,7 +4,7 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Rust 1.85+](https://img.shields.io/badge/rustc-1.85%2B-orange.svg)](https://www.rust-lang.org/)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
-[![Tests](https://img.shields.io/badge/tests-785%20passing-success)](#testing)
+[![Tests](https://img.shields.io/badge/tests-798%20passing-success)](#testing)
 
 ![LBM 30-second demo: build, verify, run and prove an arithmetic module](docs/assets/demo.gif)
 
@@ -92,12 +92,13 @@ ship AI-produced programs inside a real trust boundary.
 * 🤖 **Agent-ready** — an MCP server exposes `build/verify/run/prove` to AI
   agents over stdio (ADR-026).
 * 🛡️ **Production evidence pipeline** — `lbm-shadow` verifies untrusted agent
-  plans without executing, `lbm-soak` measures 7×24 RSS/latency/registry drift
-  and `lbm-live-trust` captures `cosign verify-blob` + `gh attestation verify`
-  for a tagged release; the release gate promotes a check only from valid
-  evidence at threshold, and an external-review package plus pilot rollout
-  playbook are ready (ADR-031).
-* 🧪 **Batteries included** — 785 tests, twelve cargo-fuzz targets, CI on
+  plans without executing, `lbm-soak` measures 7×24 RSS/latency/registry drift,
+  `lbm-rollout` aggregates sanitized shadow→canary→GA summaries and kill-switch
+  drills, and `lbm-live-trust` captures `cosign verify-blob` +
+  `gh attestation verify` for a tagged release; the release gate promotes a
+  check only from valid evidence at threshold, and an external-review package
+  plus pilot rollout playbook are ready (ADR-031).
+* 🧪 **Batteries included** — 798 tests, twelve cargo-fuzz targets, CI on
   Linux/macOS/Windows × stable/1.85, audit/deny/SBOM gates.
 * ⚡ **Cheap to verify** — parse, verify and execute a module in single-digit
   µs; see the [honest performance vs productivity comparison](docs/guide/performance-productivity.md).
@@ -359,6 +360,7 @@ separate cargo-fuzz crate under `fuzz/` (excluded from the workspace).
 | `lbm-capval` | non-normative 0.2 draft prototype: `cap<E>` capability values, affine ownership, `if`/bounded-loop control flow with branch result bindings (`yield`, capability-bound union joins), loop-carried bindings with `continue`, early loop exit with `break` and early `Return` from loops, hash-pinned cross-module components (imports/exports, transitive linking, shared lineage-root pools), static derivation with runtime fallback, prototype encodings (`LBM02PRT` modules, `LBM02LNK` components, ABI 6) 100-case module plus 21-case component campaigns and the exported `lbm-capval-diagnostics/1` catalog (`docs/specification/CAP-VALUES-0.2-DRAFT.md`, ADR-030, ADR-033) |
 | `lbm-shadow` | shadow verification gateway: runs untrusted `ProgramPlan` JSONL through the deny-all gateway path without executing (zero host calls), records acceptance/rejection, label errors, rejection-code histogram, latency percentiles and a computed `gate_eligible` flag for a sanitized captured corpus (`tests/shadow/report.json`, `docs/guide/SHADOW-GATEWAY.md`, ADR-031) |
 | `lbm-soak` | sustained soak harness: continuous verify/execute/registry workload with RSS, latency, cache and drift sampling; `gate_eligible` only at 604,800 measured seconds with clean drift and RSS growth inside the limit (`scripts/soak.sh`, `docs/guide/SOAK.md`, ADR-031) |
+| `lbm-rollout` | graded rollout evidence: aggregates sanitized shadow→canary→GA-10→GA-50→GA-100 phase summaries into `lbm-rollout-report/1` with computed companion SHA-256 digests, recomputes every SLO, kill-switch and tamper invariant, and exposes a `check` command (`docs/guide/ROLLOUT.md`, `docs/operations/PILOT-ROLLOUT.md`, ADR-031) |
 | `lbm-live-trust` | live release trust evidence: checksum verification plus `cosign verify-blob` and `gh attestation verify` for every signed artifact of a real tagged release, emitting `lbm-live-release-trust/1` (`scripts/live-release-trust.sh`, `docs/guide/LIVE-RELEASE-TRUST.md`, ADR-031) |
 | `lbm-fuzz` | deterministic fuzzing library + `lbm-fuzz` binary for module, capsule and registry byte boundaries, plus the `fuzz_*` entry points and corpus generator used by the cargo-fuzz targets in `fuzz/` |
 | `lbm-sdk` | facade re-exports (including SCP, `SignedPolicy`, registry, proof/certificates, verification cache, execution events and WASM types) and convenience helpers |
@@ -609,6 +611,7 @@ dependency to `lbm-verifier`, `lbm-ir` or `lbm-interpreter`.
 | `docs/guide/production-validation.md` | killer scenario (AI-agent commit-zone gateway) and a five-stage, gated path to production validation with concrete SLOs |
 | `docs/guide/SHADOW-GATEWAY.md` | shadow verification gateway: input records, never-execute boundary, sanitization runbook, `lbm-shadow-report/1` schema and `stage1-real-traffic` promotion rule |
 | `docs/guide/SOAK.md` | sustained soak harness: real workload, RSS/latency/registry/drift sampling, `lbm-soak-report/1` schema, 7×24 runbook and `stage2-soak` rule |
+| `docs/guide/ROLLOUT.md` | graded rollout evidence: sanitized phase records, `lbm-rollout-report/1` schema, `lbm-rollout record/check` and `stage3-rollout` promotion rule |
 | `docs/guide/LIVE-RELEASE-TRUST.md` | live release trust evidence: `cosign verify-blob` + `gh attestation verify` capture for a real tagged release, report schema and `stage3-live-release-trust` rule |
 | `docs/guide/commit-zone-demo.md` | reproducible agent commit-zone demo: injected note → rejected plan → verify/prove → broker audit → signed evidence |
 | `docs/guide/differential-oracle.md` | Stage 1 oracle: generated plan corpus, native/interpreter/WASM cross-checks and canonical/hash/verdict invariants |
@@ -742,7 +745,7 @@ pure-Rust structural checks.
 
 ## Testing
 
-`cargo test --workspace` runs 785 tests: crate unit/integration tests (including
+`cargo test --workspace` runs 798 tests: crate unit/integration tests (including
 15 MCP protocol/round-trip tests, 4 KnotLang parser corpus tests, 18 Harmony H1–H7 tests, 11 KnotLang sema tests, KSIR codec
 round-trip/untrusted-input tests, Harmony Sema H1–H7 tests, KSIR→BSIR lowering
 rejection/determinism tests and `knot-cli` end-to-end tests) plus
@@ -816,8 +819,10 @@ authentication, JSON envelopes and version/help output), plus unit tests in `lbm
 `invoke_within` default delegation) and `lbm-sdk`; `lbm-shadow` (28 tests:
 corpus counting/labels, CLI `run`/`check` and tamper rejection), `lbm-soak` (19
 tests: percentile and eligibility rules, report validation and a short live
-soak) and `lbm-live-trust` (23 tests: 13 cross-platform unit/integration
-checks and 10 unix-only fake-tool end-to-end cases).
+soak), `lbm-rollout` (12 tests: five-phase eligibility, threshold breaches,
+policy drift and tamper detection) and `lbm-live-trust` (23 tests: 13
+cross-platform unit/integration checks and 10 unix-only fake-tool end-to-end
+cases).
 
 Pinned example hashes (canonical bytes are byte-identical across processes
 and unchanged by the 0.1.1 extension):

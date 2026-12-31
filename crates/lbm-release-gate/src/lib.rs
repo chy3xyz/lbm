@@ -15,7 +15,7 @@
 //!   from the committed artifacts. A missing or unparseable report is a hard
 //!   evaluation error, and a well-formed report that fails its criteria is a
 //!   `Fail` that blocks the gate.
-//! * **Optional evidence-backed checks** close three formerly open items only
+//! * **Optional evidence-backed checks** close four formerly open items only
 //!   when a well-formed report with the expected schema is present under the
 //!   repository and meets every threshold. Flags such as `gate_eligible` are
 //!   recorded but never trusted on their own: the raw fields are re-checked.
@@ -37,6 +37,16 @@
 //!     (all with `cosign_ok` and `attestation_ok`), `archive_count` equal to
 //!     the number of archive artifacts, `checksums_verified`, `sbom_present`,
 //!     `all_verified` and `gate_eligible` true, and no failures.
+//!   * `tests/rollout/report.json` (schema `lbm-rollout-report/1`) drives
+//!     `stage3-rollout`: all five ordered phases (`shadow`, `canary`, `ga-10`,
+//!     `ga-50`, `ga-100`), a sanitized summary with consistent policy, signer
+//!     and broker state, references to the shadow/soak/live-trust reports with
+//!     SHA-256 digests, shadow >= 10,000 candidates, verification sample >=
+//!     1,000 and P99 < 1 ms, 100% evidence completeness, proof turnaround
+//!     within the agreed budget, zero capability escapes, residual
+//!     false-positive rate <= 1%, a passing kill-switch drill before canary
+//!     and every GA step, no unresolved rollback, no incidents and no open
+//!     items.
 //!
 //!   For every optional check: an absent report leaves the check in the
 //!   state declared by its spec — `Open` with evidence `-` for the optional
@@ -60,8 +70,7 @@
 //!   (`knot_parse`, `knot_ksir_decode`, `knot_compile_pipeline`,
 //!   `lbm_sc_decode`, `lbm_sc_verify`, `lbm_sc_run`); the frozen 0.1 gate
 //!   requirements are unchanged.
-//! * **Open items** (any optional evidence check not yet promoted, plus
-//!   shadow/canary/GA rollout which has no local evidence producer) are
+//! * **Open items** (any optional evidence check not yet promoted) are
 //!   recorded as `Open` checks. They never block a pilot decision but must be
 //!   closed for production.
 //!
@@ -160,8 +169,38 @@ pub const SECURITY_REVIEW_REQUIRED_SCOPE: [&str; 17] = [
     "knot-compiler",
 ];
 
+/// Schema identifier of the optional graded rollout report that can promote
+/// `stage3-rollout` to `Pass`.
+pub const ROLLOUT_REPORT_SCHEMA: &str = "lbm-rollout-report/1";
+
+/// Ordered phases required by `stage3-rollout`.
+pub const ROLLOUT_REQUIRED_PHASES: [&str; 5] = ["shadow", "canary", "ga-10", "ga-50", "ga-100"];
+
+/// Companion sanitized evidence reports referenced by a rollout report.
+pub const ROLLOUT_REQUIRED_EVIDENCE_PATHS: [&str; 3] = [
+    "tests/shadow/report.json",
+    "tests/soak/report.json",
+    "tests/live-release-trust/report.json",
+];
+
+/// Minimum candidate plans captured in the `shadow` rollout phase.
+pub const ROLLOUT_MIN_SHADOW_CANDIDATES: u64 = 10_000;
+
+/// Minimum verification sample size per rollout phase.
+pub const ROLLOUT_MIN_VERIFICATION_SAMPLE_SIZE: u64 = 1_000;
+
+/// Maximum accepted verification P99 in microseconds (strictly below 1 ms).
+pub const ROLLOUT_MAX_VERIFICATION_P99_MICROS: u64 = 999;
+
+/// Maximum accepted residual shadow false-positive rate in permille (<= 1%).
+pub const ROLLOUT_MAX_SHADOW_FALSE_POSITIVE_RATE_PERMILLE: u64 = 10;
+
+/// Maximum accepted kill-switch drill stop time in seconds.
+pub const ROLLOUT_MAX_KILL_SWITCH_STOP_SECONDS: u64 = 300;
+
 const SHADOW_REPORT_PATH: &str = "tests/shadow/report.json";
 const SOAK_REPORT_PATH: &str = "tests/soak/report.json";
+const ROLLOUT_REPORT_PATH: &str = "tests/rollout/report.json";
 const LIVE_TRUST_REPORT_PATH: &str = "tests/live-release-trust/report.json";
 const FUZZ_CAMPAIGN_REPORT_PATH: &str = "tests/fuzz-campaign/report.json";
 const SECURITY_REVIEW_REPORT_PATH: &str = "tests/security-review/report.json";
@@ -532,25 +571,6 @@ fn evidence_checks(root: &Path) -> Result<Vec<GateCheck>, GateError> {
     ));
 
     Ok(checks)
-}
-
-fn status_check(
-    id: &str,
-    stage: &str,
-    title: &str,
-    status: CheckStatus,
-    detail: &str,
-    reference: &str,
-) -> GateCheck {
-    GateCheck {
-        id: id.to_string(),
-        stage: stage.to_string(),
-        title: title.to_string(),
-        status,
-        evidence: "-".to_string(),
-        detail: detail.to_string(),
-        reference: Some(reference.to_string()),
-    }
 }
 
 /// Result of checking optional evidence against its contract.
@@ -1013,6 +1033,480 @@ fn is_iso_date(value: &str) -> bool {
         && bytes[8..10].iter().all(u8::is_ascii_digit)
 }
 
+fn is_safe_summary_text(value: &str) -> bool {
+    !value.is_empty()
+        && value.chars().count() <= 256
+        && value.chars().all(|character| !character.is_control())
+}
+
+fn require_safe_str<'a>(value: &'a serde_json::Value, field: &str) -> Result<&'a str, String> {
+    let text = require_str(value, field)?;
+    if !is_safe_summary_text(text) {
+        return Err(format!(
+            "field `{field}` is empty, too long or contains control characters"
+        ));
+    }
+    Ok(text)
+}
+
+fn is_safe_report_path(value: &str) -> bool {
+    is_safe_summary_text(value)
+        && !value.starts_with('/')
+        && !value.contains('\\')
+        && !value.split('/').any(|part| part == ".." || part.is_empty())
+}
+
+fn is_utc_timestamp(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() == 20
+        && bytes[10] == b'T'
+        && bytes[19] == b'Z'
+        && is_iso_date(&value[0..10])
+        && bytes[11..13].iter().all(u8::is_ascii_digit)
+        && bytes[14..16].iter().all(u8::is_ascii_digit)
+        && bytes[17..19].iter().all(u8::is_ascii_digit)
+        && value[11..13].parse::<u32>().unwrap_or(99) < 24
+        && value[14..16].parse::<u32>().unwrap_or(99) < 60
+        && value[17..19].parse::<u32>().unwrap_or(99) < 60
+}
+
+fn require_object_field<'a>(
+    value: &'a serde_json::Value,
+    field: &str,
+) -> Result<&'a serde_json::Value, String> {
+    let child = value
+        .get(field)
+        .ok_or_else(|| format!("field `{field}` is missing"))?;
+    require_object(child, field)?;
+    Ok(child)
+}
+
+fn validate_rollout_phase(
+    phase: &serde_json::Value,
+    index: usize,
+    root_policy_hash: &str,
+    root_policy_signer: &str,
+    root_evidence_signer: &str,
+    root_broker_digest: &str,
+) -> Result<String, String> {
+    let name = require_str(phase, "phase")?;
+    if index >= ROLLOUT_REQUIRED_PHASES.len() || name != ROLLOUT_REQUIRED_PHASES[index] {
+        return Err(format!(
+            "phase {index} is `{name}`, expected `{}`",
+            ROLLOUT_REQUIRED_PHASES
+                .get(index)
+                .copied()
+                .unwrap_or("no further phase")
+        ));
+    }
+    let start = require_str(phase, "date_start_utc")?;
+    let end = require_str(phase, "date_end_utc")?;
+    if !is_iso_date(start) || !is_iso_date(end) || start > end {
+        return Err(format!("phase `{name}` has an invalid UTC date range"));
+    }
+    require_safe_str(phase, "owner")?;
+    require_safe_str(phase, "pilot_lead_signoff")?;
+    require_safe_str(phase, "security_owner_signoff")?;
+    if require_str(phase, "policy_hash")? != root_policy_hash
+        || require_str(phase, "policy_signer_id")? != root_policy_signer
+        || require_str(phase, "evidence_signer_id")? != root_evidence_signer
+        || require_str(phase, "broker_config_digest")? != root_broker_digest
+    {
+        return Err(format!(
+            "phase `{name}` policy, signer or broker config drift"
+        ));
+    }
+    let traffic = require_object_field(phase, "traffic")?;
+    let captured = require_u64(traffic, "candidates_captured")?;
+    let verified = require_u64(traffic, "candidates_verified")?;
+    let accepted = require_u64(traffic, "candidates_accepted")?;
+    let rejected = require_u64(traffic, "candidates_rejected")?;
+    let executions = require_u64(traffic, "executions")?;
+    if require_u64(traffic, "distinct_agents_or_tasks")? == 0
+        || verified > captured
+        || accepted + rejected != verified
+        || executions > accepted
+    {
+        return Err(format!("phase `{name}` traffic counts are inconsistent"));
+    }
+    let verification = require_object_field(phase, "verification")?;
+    let codes = require_object(
+        require_object_field(verification, "rejections_by_code")?,
+        "rejections_by_code",
+    )?;
+    let mut code_sum = 0u64;
+    for (code, count) in codes {
+        if !is_safe_summary_text(code) {
+            return Err(format!("phase `{name}` contains an invalid rejection code"));
+        }
+        code_sum = code_sum
+            .checked_add(
+                count
+                    .as_u64()
+                    .ok_or_else(|| format!("phase `{name}` rejection count is not u64"))?,
+            )
+            .ok_or_else(|| format!("phase `{name}` rejection count overflow"))?;
+    }
+    if code_sum != rejected {
+        return Err(format!(
+            "phase `{name}` rejections_by_code sum {code_sum} != candidates_rejected {rejected}"
+        ));
+    }
+    require_u64(verification, "shadow_false_positive_labels")?;
+    if require_u64(verification, "shadow_false_positive_rate_permille")? > 1000 {
+        return Err(format!(
+            "phase `{name}` shadow_false_positive_rate_permille exceeds 1000"
+        ));
+    }
+    let slo = require_object_field(phase, "slo")?;
+    let p50 = require_u64(slo, "verification_p50_micros")?;
+    let p95 = require_u64(slo, "verification_p95_micros")?;
+    let p99 = require_u64(slo, "verification_p99_micros")?;
+    let max = require_u64(slo, "verification_max_micros")?;
+    if p50 > p95 || p95 > p99 || p99 > max {
+        return Err(format!(
+            "phase `{name}` verification percentiles are unordered"
+        ));
+    }
+    require_u64(slo, "verification_sample_size")?;
+    if require_u64(slo, "evidence_completeness_percent")? > 100 {
+        return Err(format!(
+            "phase `{name}` evidence_completeness_percent exceeds 100"
+        ));
+    }
+    require_u64(slo, "proof_turnaround_p99_micros")?;
+    require_u64(slo, "capability_escapes")?;
+    for property in require_strings(slo, "proof_property_mix")? {
+        if !is_safe_summary_text(property) {
+            return Err(format!(
+                "phase `{name}` proof_property_mix contains an invalid property name"
+            ));
+        }
+    }
+    match phase.get("kill_switch_drill") {
+        None | Some(serde_json::Value::Null) => {}
+        Some(drill) => {
+            require_object(drill, "kill_switch_drill")?;
+            if !is_iso_date(require_str(drill, "date_utc")?) {
+                return Err(format!(
+                    "phase `{name}` kill_switch_drill has an invalid date"
+                ));
+            }
+            require_safe_str(drill, "action")?;
+            require_safe_str(drill, "authoriser")?;
+            require_bool(drill, "passed")?;
+            if require_u64(drill, "time_to_restore_seconds")? == 0 {
+                return Err(format!(
+                    "phase `{name}` kill_switch_drill restore time must be positive"
+                ));
+            }
+            require_u64(drill, "time_to_stop_seconds")?;
+        }
+    }
+    for event in require_array(phase, "rollback_events")? {
+        require_object(event, "rollback_event")?;
+        if !is_utc_timestamp(require_str(event, "timestamp_utc")?) {
+            return Err(format!("phase `{name}` has an invalid rollback timestamp"));
+        }
+        require_safe_str(event, "trigger")?;
+        require_safe_str(event, "action")?;
+        require_bool(event, "resolved")?;
+    }
+    for incident in require_array(phase, "incidents")? {
+        require_object(incident, "incident")?;
+        require_safe_str(incident, "id")?;
+        require_safe_str(incident, "severity")?;
+        require_safe_str(incident, "status")?;
+        require_safe_str(incident, "link")?;
+    }
+    for item in require_array(phase, "open_items")? {
+        require_object(item, "open_item")?;
+        require_safe_str(item, "description")?;
+        require_safe_str(item, "accepted_by")?;
+        if !is_iso_date(require_str(item, "until_utc")?) {
+            return Err(format!("phase `{name}` has an invalid open_item until_utc"));
+        }
+    }
+    Ok(name.to_string())
+}
+
+struct RolloutFields<'a> {
+    schema: &'a str,
+    mode: &'a str,
+    sanitized: bool,
+    gate_eligible: bool,
+    proof_turnaround_budget_micros: u64,
+    failures_len: usize,
+    phases: &'a [serde_json::Value],
+    evidence_references: &'a [serde_json::Value],
+}
+
+fn parse_rollout(value: &serde_json::Value) -> Result<RolloutFields<'_>, String> {
+    require_object(value, "rollout report root")?;
+    let schema = require_str(value, "schema")?;
+    let mode = require_str(value, "mode")?;
+    if !release_tag_is_valid(require_str(value, "tag")?) {
+        return Err("field `tag` is invalid".to_string());
+    }
+    if !commit_is_full_lower_hex(require_str(value, "commit")?) {
+        return Err("field `commit` is invalid".to_string());
+    }
+    if require_u64(value, "recorded_at_unix")? == 0 {
+        return Err("field `recorded_at_unix` must be positive".to_string());
+    }
+    let policy_hash = require_str(value, "policy_hash")?;
+    if !is_lower_hex(policy_hash, 64) {
+        return Err("field `policy_hash` is not 64 lowercase hex characters".to_string());
+    }
+    let policy_signer = require_safe_str(value, "policy_signer_id")?;
+    let evidence_signer = require_safe_str(value, "evidence_signer_id")?;
+    let broker_digest = require_str(value, "broker_config_digest")?;
+    if broker_digest != "none" && !is_lower_hex(broker_digest, 64) {
+        return Err("field `broker_config_digest` is invalid".to_string());
+    }
+    let proof_budget = require_u64(value, "proof_turnaround_budget_micros")?;
+    if proof_budget == 0 {
+        return Err("field `proof_turnaround_budget_micros` must be positive".to_string());
+    }
+    let sanitized = require_bool(value, "sanitized")?;
+    let gate_eligible = require_bool(value, "gate_eligible")?;
+    let failures = require_array(value, "failures")?;
+    for failure in failures {
+        require_safe_str_value(failure)?;
+    }
+    let phases = require_array(value, "phases")?;
+    if phases.is_empty() {
+        return Err("field `phases` must not be empty".to_string());
+    }
+    let mut previous_end = "";
+    for (index, phase) in phases.iter().enumerate() {
+        require_object(phase, "rollout phase")?;
+        let name = validate_rollout_phase(
+            phase,
+            index,
+            policy_hash,
+            policy_signer,
+            evidence_signer,
+            broker_digest,
+        )?;
+        let start = require_str(phase, "date_start_utc")?;
+        if index > 0 && start < previous_end {
+            return Err(format!(
+                "phase `{name}` starts before the previous phase ends"
+            ));
+        }
+        previous_end = require_str(phase, "date_end_utc")?;
+    }
+    let evidence_references = require_array(value, "evidence_references")?;
+    let mut seen_paths = std::collections::BTreeSet::new();
+    for reference in evidence_references {
+        require_object(reference, "evidence_reference")?;
+        if !is_safe_report_path(require_str(reference, "path")?) {
+            return Err("evidence_reference path is unsafe or malformed".to_string());
+        }
+        if !is_lower_hex(require_str(reference, "sha256")?, 64) {
+            return Err("evidence_reference sha256 is not 64 lowercase hex".to_string());
+        }
+        if !seen_paths.insert(require_str(reference, "path")?) {
+            return Err("duplicate evidence_reference path".to_string());
+        }
+    }
+    Ok(RolloutFields {
+        schema,
+        mode,
+        sanitized,
+        gate_eligible,
+        proof_turnaround_budget_micros: proof_budget,
+        failures_len: failures.len(),
+        phases,
+        evidence_references,
+    })
+}
+
+fn require_safe_str_value(value: &serde_json::Value) -> Result<(), String> {
+    let text = value
+        .as_str()
+        .ok_or_else(|| "report `failures` entry is not a string".to_string())?;
+    if !is_safe_summary_text(text) {
+        return Err("report `failures` entry is empty or contains control characters".to_string());
+    }
+    Ok(())
+}
+
+fn rollout_threshold_failures(rollout: &RolloutFields<'_>) -> Vec<String> {
+    let mut failures = Vec::new();
+    if !rollout.sanitized {
+        failures.push("report is not marked sanitized".to_string());
+    }
+    if rollout.failures_len > 0 {
+        failures.push(format!(
+            "report records {} failure(s)",
+            rollout.failures_len
+        ));
+    }
+    if rollout.phases.len() != ROLLOUT_REQUIRED_PHASES.len() {
+        failures.push(format!(
+            "phases={} of required {} ({})",
+            rollout.phases.len(),
+            ROLLOUT_REQUIRED_PHASES.len(),
+            ROLLOUT_REQUIRED_PHASES.join(",")
+        ));
+    }
+    for path in ROLLOUT_REQUIRED_EVIDENCE_PATHS {
+        if !rollout.evidence_references.iter().any(|reference| {
+            reference.get("path").and_then(serde_json::Value::as_str) == Some(path)
+        }) {
+            failures.push(format!("missing companion evidence reference `{path}`"));
+        }
+    }
+    for (index, phase) in rollout.phases.iter().enumerate() {
+        let name = ROLLOUT_REQUIRED_PHASES
+            .get(index)
+            .copied()
+            .unwrap_or("unknown");
+        let prefix = format!("phase `{name}`");
+        let traffic = phase.get("traffic").expect("validated traffic object");
+        let verification = phase
+            .get("verification")
+            .expect("validated verification object");
+        let slo = phase.get("slo").expect("validated slo object");
+        let captured = require_u64(traffic, "candidates_captured").expect("validated u64");
+        let sample = require_u64(slo, "verification_sample_size").expect("validated u64");
+        let p99 = require_u64(slo, "verification_p99_micros").expect("validated u64");
+        let completeness =
+            require_u64(slo, "evidence_completeness_percent").expect("validated u64");
+        let proof_p99 = require_u64(slo, "proof_turnaround_p99_micros").expect("validated u64");
+        let escapes = require_u64(slo, "capability_escapes").expect("validated u64");
+        let false_positives = require_u64(verification, "shadow_false_positive_rate_permille")
+            .expect("validated u64");
+        if name == "shadow" && captured < ROLLOUT_MIN_SHADOW_CANDIDATES {
+            failures.push(format!(
+                "{prefix}: candidates_captured={captured} of required >= {ROLLOUT_MIN_SHADOW_CANDIDATES}"
+            ));
+        }
+        if captured == 0 {
+            failures.push(format!("{prefix}: no captured traffic"));
+        }
+        if sample < ROLLOUT_MIN_VERIFICATION_SAMPLE_SIZE {
+            failures.push(format!(
+                "{prefix}: verification_sample_size={sample} of required >= {ROLLOUT_MIN_VERIFICATION_SAMPLE_SIZE}"
+            ));
+        }
+        if p99 > ROLLOUT_MAX_VERIFICATION_P99_MICROS {
+            failures.push(format!(
+                "{prefix}: verification_p99_micros={p99} (required <= {ROLLOUT_MAX_VERIFICATION_P99_MICROS})"
+            ));
+        }
+        if completeness != 100 {
+            failures.push(format!(
+                "{prefix}: evidence_completeness_percent={completeness} (required 100)"
+            ));
+        }
+        if proof_p99 > rollout.proof_turnaround_budget_micros {
+            failures.push(format!(
+                "{prefix}: proof_turnaround_p99_micros={proof_p99} exceeds budget {}",
+                rollout.proof_turnaround_budget_micros
+            ));
+        }
+        if escapes != 0 {
+            failures.push(format!(
+                "{prefix}: capability_escapes={escapes} (required 0)"
+            ));
+        }
+        if false_positives > ROLLOUT_MAX_SHADOW_FALSE_POSITIVE_RATE_PERMILLE {
+            failures.push(format!(
+                "{prefix}: shadow_false_positive_rate_permille={false_positives} (required <= {ROLLOUT_MAX_SHADOW_FALSE_POSITIVE_RATE_PERMILLE})"
+            ));
+        }
+        if name != "shadow" {
+            match phase.get("kill_switch_drill") {
+                None | Some(serde_json::Value::Null) => {
+                    failures.push(format!("{prefix}: kill-switch drill is missing"))
+                }
+                Some(drill) => {
+                    let passed = require_bool(drill, "passed").expect("validated bool");
+                    let stop = require_u64(drill, "time_to_stop_seconds").expect("validated u64");
+                    if !passed || stop > ROLLOUT_MAX_KILL_SWITCH_STOP_SECONDS {
+                        failures.push(format!(
+                            "{prefix}: kill-switch drill failed (passed={passed}, time_to_stop_seconds={stop})"
+                        ));
+                    }
+                }
+            }
+        }
+        let rollbacks = require_array(phase, "rollback_events").expect("validated array");
+        if rollbacks
+            .iter()
+            .any(|event| !require_bool(event, "resolved").expect("validated bool"))
+        {
+            failures.push(format!("{prefix}: unresolved rollback event"));
+        }
+        let incidents = require_array(phase, "incidents").expect("validated array");
+        if !incidents.is_empty() {
+            failures.push(format!(
+                "{prefix}: {} incident(s) or finding(s) recorded",
+                incidents.len()
+            ));
+        }
+        let open_items = require_array(phase, "open_items").expect("validated array");
+        if !open_items.is_empty() {
+            failures.push(format!(
+                "{prefix}: {} open item(s) or deviation(s) recorded",
+                open_items.len()
+            ));
+        }
+    }
+    failures
+}
+
+fn evaluate_rollout(value: &serde_json::Value) -> EvidenceEvaluation {
+    let rollout = match parse_rollout(value) {
+        Ok(rollout) => rollout,
+        Err(reason) => return EvidenceEvaluation::Malformed(reason),
+    };
+    if rollout.schema != ROLLOUT_REPORT_SCHEMA {
+        return EvidenceEvaluation::Malformed(format!(
+            "unexpected schema `{}` (expected `{ROLLOUT_REPORT_SCHEMA}`)",
+            rollout.schema
+        ));
+    }
+    if rollout.mode != "rollout-evidence" {
+        return EvidenceEvaluation::Malformed(format!(
+            "unexpected mode `{}` (expected `rollout-evidence`)",
+            rollout.mode
+        ));
+    }
+    let failures = rollout_threshold_failures(&rollout);
+    if rollout.gate_eligible != failures.is_empty() {
+        return EvidenceEvaluation::Malformed(format!(
+            "gate_eligible={} does not match recomputed eligibility {}",
+            rollout.gate_eligible,
+            failures.is_empty()
+        ));
+    }
+    if failures.is_empty() {
+        EvidenceEvaluation::Satisfied(format!(
+            "evidence present: phases={} ({}); evidence_refs={}; sanitized=true; \
+             failures=0; capability_escapes=0; evidence_completeness_percent=100; \
+             kill_switch_drills=4/4; gate_eligible=true",
+            rollout.phases.len(),
+            ROLLOUT_REQUIRED_PHASES.join(","),
+            rollout.evidence_references.len()
+        ))
+    } else {
+        EvidenceEvaluation::BelowThreshold(format!(
+            "evidence present: phases={} of required {}; sanitized={}; failures={}; \
+             gate_eligible={}; unmet: {}",
+            rollout.phases.len(),
+            ROLLOUT_REQUIRED_PHASES.len(),
+            rollout.sanitized,
+            rollout.failures_len,
+            rollout.gate_eligible,
+            failures.join("; ")
+        ))
+    }
+}
+
 struct FuzzTarget<'a> {
     name: &'a str,
     requested_seconds: u64,
@@ -1338,6 +1832,17 @@ const SOAK_CHECK: OptionalCheckSpec = OptionalCheckSpec {
     absent_reference: "docs/guide/production-validation.md#stage-2",
 };
 
+const ROLLOUT_CHECK: OptionalCheckSpec = OptionalCheckSpec {
+    id: "stage3-rollout",
+    stage: "stage3",
+    title: "Shadow mode, canary and GA kill switch on real load",
+    path: ROLLOUT_REPORT_PATH,
+    reference: "docs/guide/ROLLOUT.md",
+    absent_detail: "SLO baseline is local and synthetic; no production rollout.",
+    absent_status: CheckStatus::Open,
+    absent_reference: "docs/guide/production-validation.md#stage-3",
+};
+
 const LIVE_TRUST_CHECK: OptionalCheckSpec = OptionalCheckSpec {
     id: "stage3-live-release-trust",
     stage: "stage3",
@@ -1377,14 +1882,7 @@ fn nonlocal_checks(root: &Path) -> Vec<GateCheck> {
         optional_evidence_check(root, &FUZZ_CAMPAIGN_CHECK, evaluate_fuzz_campaign),
         optional_evidence_check(root, &SHADOW_CHECK, evaluate_shadow),
         optional_evidence_check(root, &SOAK_CHECK, evaluate_soak),
-        status_check(
-            "stage3-rollout",
-            "stage3",
-            "Shadow mode, canary and GA kill switch on real load",
-            CheckStatus::Open,
-            "SLO baseline is local and synthetic; no production rollout.",
-            "docs/guide/production-validation.md#stage-3",
-        ),
+        optional_evidence_check(root, &ROLLOUT_CHECK, evaluate_rollout),
         optional_evidence_check(root, &LIVE_TRUST_CHECK, evaluate_live_trust),
     ]
 }

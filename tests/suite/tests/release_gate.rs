@@ -20,14 +20,16 @@ const REQUIRED_EVIDENCE: [&str; 6] = [
 
 /// Optional evidence-backed checks that may be `Pass` or `Open` when their
 /// report is present.
-const OPTIONAL_EVIDENCE_CHECKS: [&str; 3] = [
+const OPTIONAL_EVIDENCE_CHECKS: [&str; 4] = [
     "stage1-real-traffic",
     "stage2-soak",
+    "stage3-rollout",
     "stage3-live-release-trust",
 ];
 
 const SHADOW_PATH: &str = "tests/shadow/report.json";
 const SOAK_PATH: &str = "tests/soak/report.json";
+const ROLLOUT_PATH: &str = "tests/rollout/report.json";
 const LIVE_TRUST_PATH: &str = "tests/live-release-trust/report.json";
 const FUZZ_CAMPAIGN_PATH: &str = "tests/fuzz-campaign/report.json";
 const SECURITY_REVIEW_PATH: &str = "tests/security-review/report.json";
@@ -1556,5 +1558,204 @@ fn security_review_evidence_promotes_external_review_only_when_complete() {
         status_of(&restored, "stage0-external-review"),
         CheckStatus::Pass
     );
+    assert_eq!(restored.verdict, Verdict::Ready);
+}
+
+fn rollout_phase(name: &str, start: &str, end: &str) -> Value {
+    let shadow = name == "shadow";
+    let rejected = if shadow { 1_000 } else { 100 };
+    json!({
+        "phase": name,
+        "date_start_utc": start,
+        "date_end_utc": end,
+        "owner": "pilot operator",
+        "pilot_lead_signoff": "pilot lead 2026-12-31",
+        "security_owner_signoff": "security owner 2026-12-31",
+        "policy_hash": "1".repeat(64),
+        "policy_signer_id": "policy-signer-1",
+        "evidence_signer_id": "evidence-signer-1",
+        "broker_config_digest": "2".repeat(64),
+        "traffic": {
+            "candidates_captured": if shadow { 12_000 } else { 2_000 },
+            "candidates_verified": if shadow { 12_000 } else { 2_000 },
+            "candidates_accepted": if shadow { 11_000 } else { 1_900 },
+            "candidates_rejected": rejected,
+            "executions": if shadow { 0 } else { 1_900 },
+            "distinct_agents_or_tasks": 8
+        },
+        "verification": {
+            "rejections_by_code": { "K1001": rejected },
+            "shadow_false_positive_labels": 2,
+            "shadow_false_positive_rate_permille": 2
+        },
+        "slo": {
+            "verification_p50_micros": 120,
+            "verification_p95_micros": 320,
+            "verification_p99_micros": 550,
+            "verification_max_micros": 900,
+            "verification_sample_size": 2_000,
+            "evidence_completeness_percent": 100,
+            "proof_turnaround_p99_micros": 4_000,
+            "proof_property_mix": ["safety", "liveness"],
+            "capability_escapes": 0
+        },
+        "kill_switch_drill": if shadow {
+            Value::Null
+        } else {
+            json!({
+                "date_utc": start,
+                "action": "removed gate, flipped deny-all policy, restored previous pin",
+                "time_to_stop_seconds": 42,
+                "time_to_restore_seconds": 90,
+                "authoriser": "kill-switch owner",
+                "passed": true
+            })
+        },
+        "rollback_events": [],
+        "incidents": [],
+        "open_items": []
+    })
+}
+
+fn rollout_fixture() -> Value {
+    json!({
+        "schema": "lbm-rollout-report/1",
+        "mode": "rollout-evidence",
+        "sanitized": true,
+        "tag": "v0.1.1",
+        "commit": "a".repeat(40),
+        "recorded_at_unix": 1_700_000_000u64,
+        "policy_hash": "1".repeat(64),
+        "policy_signer_id": "policy-signer-1",
+        "evidence_signer_id": "evidence-signer-1",
+        "broker_config_digest": "2".repeat(64),
+        "proof_turnaround_budget_micros": 10_000u64,
+        "phases": [
+            rollout_phase("shadow", "2026-12-01", "2026-12-03"),
+            rollout_phase("canary", "2026-12-04", "2026-12-06"),
+            rollout_phase("ga-10", "2026-12-07", "2026-12-09"),
+            rollout_phase("ga-50", "2026-12-10", "2026-12-12"),
+            rollout_phase("ga-100", "2026-12-13", "2026-12-15")
+        ],
+        "evidence_references": [
+            { "path": "tests/shadow/report.json", "sha256": "3".repeat(64) },
+            { "path": "tests/soak/report.json", "sha256": "4".repeat(64) },
+            { "path": "tests/live-release-trust/report.json", "sha256": "5".repeat(64) }
+        ],
+        "failures": [],
+        "gate_eligible": true
+    })
+}
+
+#[test]
+fn rollout_evidence_promotes_stage3_rollout_only_when_clean() {
+    let scratch = Scratch::new("rollout");
+
+    // Absent report: the check stays Open without an evidence path.
+    let absent = scratch.evaluate(GateMode::Pilot);
+    let absent_check = check(&absent, "stage3-rollout");
+    assert_eq!(absent.verdict, Verdict::Ready);
+    assert_eq!(absent_check.status, CheckStatus::Open);
+    assert_eq!(absent_check.evidence, "-");
+    assert_eq!(absent_check.stage, "stage3");
+    assert_eq!(
+        absent_check.title,
+        "Shadow mode, canary and GA kill switch on real load"
+    );
+    assert_eq!(
+        absent_check.reference.as_deref(),
+        Some("docs/guide/production-validation.md#stage-3")
+    );
+    assert!(
+        absent_check
+            .detail
+            .contains("SLO baseline is local and synthetic")
+    );
+    assert_eq!(absent.summary.open, 4);
+
+    // Complete, consistent, five-phase rollout record: Pass.
+    scratch.write_json(ROLLOUT_PATH, &rollout_fixture());
+    let promoted = scratch.evaluate(GateMode::Pilot);
+    let promoted_check = check(&promoted, "stage3-rollout");
+    assert_eq!(promoted.verdict, Verdict::Ready);
+    assert_eq!(promoted_check.status, CheckStatus::Pass);
+    assert_eq!(promoted_check.evidence, ROLLOUT_PATH);
+    assert!(promoted_check.reference.is_none());
+    assert!(promoted_check.detail.contains("phases=5"));
+    assert!(promoted_check.detail.contains("kill_switch_drills=4/4"));
+    assert_eq!(promoted.summary.pass, 7);
+    assert_eq!(promoted.summary.open, 3);
+    // A passing rollout alone does not promote production.
+    assert_eq!(
+        scratch.evaluate(GateMode::Production).verdict,
+        Verdict::Blocked
+    );
+
+    // Well formed but below threshold: Open with the report path as evidence.
+    let mut escape = rollout_fixture();
+    escape["phases"][2]["slo"]["capability_escapes"] = json!(1);
+    escape["gate_eligible"] = json!(false);
+    scratch.write_json(ROLLOUT_PATH, &escape);
+    let below = scratch.evaluate(GateMode::Pilot);
+    let below_check = check(&below, "stage3-rollout");
+    assert_eq!(below.verdict, Verdict::Ready);
+    assert_eq!(below_check.status, CheckStatus::Open);
+    assert_eq!(below_check.evidence, ROLLOUT_PATH);
+    assert!(below_check.detail.contains("capability_escapes=1"));
+
+    // Tampering with gate_eligible or the raw fields fails closed even in pilot.
+    let mut forged = rollout_fixture();
+    forged["phases"][1]["slo"]["capability_escapes"] = json!(1);
+    scratch.write_json(ROLLOUT_PATH, &forged);
+    assert_malformed_blocks_pilot(&scratch, ROLLOUT_PATH, "stage3-rollout");
+
+    let mut wrong_schema = rollout_fixture();
+    wrong_schema["schema"] = json!("lbm-rollout-report/9");
+    scratch.write_json(ROLLOUT_PATH, &wrong_schema);
+    assert_malformed_blocks_pilot(&scratch, ROLLOUT_PATH, "stage3-rollout");
+
+    let mut wrong_mode = rollout_fixture();
+    wrong_mode["mode"] = json!("synthetic-rollout");
+    scratch.write_json(ROLLOUT_PATH, &wrong_mode);
+    assert_malformed_blocks_pilot(&scratch, ROLLOUT_PATH, "stage3-rollout");
+
+    let mut policy_drift = rollout_fixture();
+    policy_drift["phases"][3]["policy_hash"] = json!("9".repeat(64));
+    scratch.write_json(ROLLOUT_PATH, &policy_drift);
+    assert_malformed_blocks_pilot(&scratch, ROLLOUT_PATH, "stage3-rollout");
+
+    let mut bad_order = rollout_fixture();
+    bad_order["phases"][3]["date_start_utc"] = json!("2026-12-08");
+    scratch.write_json(ROLLOUT_PATH, &bad_order);
+    assert_malformed_blocks_pilot(&scratch, ROLLOUT_PATH, "stage3-rollout");
+
+    let mut bad_counts = rollout_fixture();
+    bad_counts["phases"][0]["traffic"]["candidates_rejected"] = json!(999);
+    scratch.write_json(ROLLOUT_PATH, &bad_counts);
+    assert_malformed_blocks_pilot(&scratch, ROLLOUT_PATH, "stage3-rollout");
+
+    let mut unsafe_ref = rollout_fixture();
+    unsafe_ref["evidence_references"][0]["path"] = json!("../secret");
+    scratch.write_json(ROLLOUT_PATH, &unsafe_ref);
+    assert_malformed_blocks_pilot(&scratch, ROLLOUT_PATH, "stage3-rollout");
+
+    let mut missing_field = rollout_fixture();
+    missing_field
+        .as_object_mut()
+        .expect("rollout fixture is an object")
+        .remove("proof_turnaround_budget_micros");
+    scratch.write_json(ROLLOUT_PATH, &missing_field);
+    assert_malformed_blocks_pilot(&scratch, ROLLOUT_PATH, "stage3-rollout");
+
+    scratch.write_text(ROLLOUT_PATH, "\"not a report\"");
+    assert_malformed_blocks_pilot(&scratch, ROLLOUT_PATH, "stage3-rollout");
+
+    scratch.write_json(ROLLOUT_PATH, &json!([]));
+    assert_malformed_blocks_pilot(&scratch, ROLLOUT_PATH, "stage3-rollout");
+
+    // Restoring valid evidence promotes the check again.
+    scratch.write_json(ROLLOUT_PATH, &rollout_fixture());
+    let restored = scratch.evaluate(GateMode::Pilot);
+    assert_eq!(status_of(&restored, "stage3-rollout"), CheckStatus::Pass);
     assert_eq!(restored.verdict, Verdict::Ready);
 }

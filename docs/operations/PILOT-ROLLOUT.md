@@ -16,8 +16,9 @@ Companion documents:
 * [EXTERNAL-REVIEW-PACKAGE.md](../security/EXTERNAL-REVIEW-PACKAGE.md) — the
   Stage 0 review package.
 * [SHADOW-GATEWAY.md](../guide/SHADOW-GATEWAY.md), [SOAK.md](../guide/SOAK.md),
+  [ROLLOUT.md](../guide/ROLLOUT.md),
   [LIVE-RELEASE-TRUST.md](../guide/LIVE-RELEASE-TRUST.md) — the canonical
-  tooling docs for the three evidence producers named below.
+  tooling docs for the four evidence producers named below.
 * [RELEASE-GATE.md](../security/RELEASE-GATE.md) — what the gate reads and how
   each check is judged.
 * [ADR-031](../decisions/ADR-031-production-evidence-tooling.md) — the
@@ -47,7 +48,7 @@ modules at scale.
 | 72-hour fuzz campaign (ADR-023) | waived; not run | [ADR-023](../decisions/ADR-023-fuzz-campaign-gate-waiver.md), [FUZZ-CAMPAIGN.md](../security/FUZZ-CAMPAIGN.md) |
 | `stage1-real-traffic` | open; `lbm-shadow` exists, but `tests/shadow/report.json` is a 40-record synthetic fixture (`captured_unique_plans: 0`, `gate_eligible: false`); no captured corpus | [SHADOW-GATEWAY.md](../guide/SHADOW-GATEWAY.md); `tests/shadow/` |
 | `stage2-soak` | open; `lbm-soak` harness exists, not run | `docs/guide/SOAK.md`; `tests/soak/` does not exist |
-| `stage3-rollout` | open; no producer or reader exists for a rollout record | §6.2 of this playbook |
+| `stage3-rollout` | open; `lbm-rollout` produces `lbm-rollout-report/1` and `lbm-release-gate` reads it, but no rollout report is committed | [ROLLOUT.md](../guide/ROLLOUT.md), §6.2 of this playbook |
 | `stage3-live-release-trust` | open; `lbm-live-trust` tooling exists, not run | `docs/guide/LIVE-RELEASE-TRUST.md`; `tests/live-release-trust/` does not exist |
 | Published tagged release | none in this snapshot; the release workflow is locally validated only | [RELEASE.md](../RELEASE.md) "Known gaps" |
 
@@ -408,12 +409,12 @@ with the same four SLOs measured the same way as §4.2.
 |----------|--------------------|--------|------------|--------------------|
 | Sanitized real-traffic corpus report | `cargo run -q -p lbm-shadow -- run --corpus <plans.jsonl> --sanitized --out tests/shadow --json` ([SHADOW-GATEWAY.md](../guide/SHADOW-GATEWAY.md)) | `tests/shadow/report.json`, schema `lbm-shadow-report/1`, mode `shadow-verification` | `stage1-real-traffic` | Read by `lbm-release-gate`. Promoted to `pass` only when the schema and mode match, every invariant holds, `sanitized` is true, `captured_unique_plans >= 10000`, malformed records/plans are 0, executions/host calls are 0, and `gate_eligible` is true. The committed 40-record synthetic fixture (`gate_eligible: false`) keeps it `open`. No captured corpus yet |
 | 7×24 soak report | `./scripts/soak.sh --hours 168 --out tests/soak` ([SOAK.md](../guide/SOAK.md)) | `tests/soak/report.json`, schema `lbm-soak-report/1` | `stage2-soak` | Read by `lbm-release-gate`. Promoted to `pass` only with schema `lbm-soak-report/1` + `gate_eligible` + `measured_seconds >= 604800` + `required_seconds >= 604800` + empty `failures` + RSS available with growth within limit + all three drift flags true + non-zero verifications and executions. Not run yet (`tests/soak/` absent) |
-| Shadow / canary / GA rollout records | **No committed producer and no gate reader exist yet** — the operator keeps the records defined in §6.2 | Operator record store `<path/TBD>` (not a committed report) | `stage3-rollout` | **Remains `Open`: no producer or reader exists yet for a rollout record.** The playbook defines what the operator must keep until one is added |
+| Shadow / canary / GA rollout records | `lbm-rollout record --records <phases.jsonl> ... --out tests/rollout/report.json` ([ROLLOUT.md](../guide/ROLLOUT.md)) from the sanitized summaries defined in §6.2; raw records stay in the restricted operator store | `tests/rollout/report.json`, schema `lbm-rollout-report/1` | `stage3-rollout` | Read by `lbm-release-gate`. Promoted to `pass` only with all five ordered phases, sanitized summary, consistent policy/signer/broker state, SHA-256 references to the shadow/soak/live-trust reports, shadow >= 10000 candidates, verification sample >= 1000 and P99 <= 999 µs, 100% evidence completeness, proof turnaround within budget, zero capability escapes, false-positive rate <= 10‰, passing kill-switch drills before canary and each GA step, and no incidents, open items or unresolved rollbacks. No report is committed; the check remains `open` |
 | Live release-trust report | `./scripts/live-release-trust.sh --tag vX.Y.Z --repo chy3xyz/lbm --commit <tagged sha> --out tests/live-release-trust` ([LIVE-RELEASE-TRUST.md](../guide/LIVE-RELEASE-TRUST.md)) | `tests/live-release-trust/report.json`, schema `lbm-live-release-trust/1` | `stage3-live-release-trust` | Read by `lbm-release-gate`. Promoted to `pass` only with schema `lbm-live-release-trust/1` + `gate_eligible` + `all_verified` + `checksums_verified` + `sbom_present` + empty `failures` + `v`-prefixed tag and 40-hex commit + `verified_at_unix > 0` + `archive_count >= 3` + at least 3 archive artifacts plus an SBOM and a checksums artifact, each verified via `cosign verify-blob` and `gh attestation verify` (`cosign_ok` and `attestation_ok`). Not run yet (`tests/live-release-trust/` absent); requires a real tagged release |
 | External security review | Engagement per [EXTERNAL-REVIEW-PACKAGE.md](../security/EXTERNAL-REVIEW-PACKAGE.md); signed report + findings register + dated ADR-020 addendum | Report reference in the addendum | `stage0-external-review` | `waived` (ADR-020). Flips only when the waiver is formally closed by the dated addendum **and** the gate's non-local check is updated to record it |
 | 72-hour coverage-guided fuzz campaign | `./scripts/fuzz-campaign.sh --parallel --out <run-dir>` ([FUZZ-CAMPAIGN.md](../security/FUZZ-CAMPAIGN.md)); dated ADR-023 addendum | `<run-dir>/report.json`, schema `lbm-fuzz-campaign/1` (not committed; linked from the addendum) | `stage0-72h-fuzz` | `waived` (ADR-023). Flips only after a clean run is linked from a dated addendum and the gate is updated |
 
-For the three optional reports the gate is fail-closed: an absent report leaves
+For the four optional reports the gate is fail-closed: an absent report leaves
 the check `Open` with no evidence path; a report that cannot be read, is
 invalid JSON, has the wrong schema or mode, or misses a required field is a
 `Fail` that blocks even the pilot verdict; a well-formed report that is below
@@ -434,14 +435,31 @@ recomputed from the raw fields on every check).
 report that merely says `pass: true` does not satisfy it
 ([RELEASE-GATE.md](../security/RELEASE-GATE.md)).
 
-### 6.2 Rollout records the operator must keep (manual, until a tool exists)
+### 6.2 Rollout records the operator must keep (sanitized summaries)
 
-`stage3-rollout` has no committed producer and no committed reader. Until a
-tool emits a rollout record and `lbm-release-gate` consumes it, keep one
-record per phase or ramp step (and per hold period) in the operator record
-store `<path/TBD>`, attach it to the pilot summary and link it from the
-transparency update. Do not put raw traffic or audit logs in the repository;
-the record is a sanitized summary.
+`lbm-rollout` is now the producer for `stage3-rollout`
+([ROLLOUT.md](../guide/ROLLOUT.md)) and `lbm-release-gate` is its reader. Keep
+one JSONL record per phase or ramp step (and per hold period) in the restricted
+operator record store `<path/TBD>`, then aggregate the sanitized summaries into
+`tests/rollout/report.json`:
+
+```sh
+cargo run -p lbm-rollout -- record --records <phases.jsonl> \
+  --tag vX.Y.Z --commit <tagged sha> --policy-hash <approved hash> \
+  --policy-signer <id> --evidence-signer <id> \
+  --broker-config-digest <digest or none> --proof-budget-micros <budget> \
+  --evidence-ref tests/shadow/report.json \
+  --evidence-ref tests/soak/report.json \
+  --evidence-ref tests/live-release-trust/report.json \
+  --out tests/rollout/report.json
+cargo run -p lbm-rollout -- check --report tests/rollout/report.json
+```
+
+`record` computes every companion SHA-256 from the referenced files and
+recomputes `gate_eligible`; the gate recomputes all thresholds from raw fields
+and fails closed on tampering. No `tests/rollout/report.json` is committed
+because no real rollout has been served. Do not put raw traffic, prompts or
+audit logs in the repository; the record is a sanitized summary.
 
 | Field | Content |
 |-------|---------|
@@ -603,12 +621,14 @@ anything is waived or open.
 * Not a replacement for the OS/container sandbox or for the tooling docs
   ([SHADOW-GATEWAY.md](../guide/SHADOW-GATEWAY.md),
   [SOAK.md](../guide/SOAK.md),
+  [ROLLOUT.md](../guide/ROLLOUT.md),
   [LIVE-RELEASE-TRUST.md](../guide/LIVE-RELEASE-TRUST.md)), which are the
   canonical source for the commands, flags and report schemas above.
-* Not a commitment that `lbm-release-gate` reads every record described here:
-  `stage3-rollout` has no producer or reader yet, while the shadow, soak and
-  live release-trust reports are consumed as optional evidence by the gate
-  ([ADR-031](../decisions/ADR-031-production-evidence-tooling.md)).
+* `lbm-release-gate` reads four optional evidence reports: the shadow, soak,
+  rollout and live release-trust reports
+  ([ADR-031](../decisions/ADR-031-production-evidence-tooling.md),
+  [RELEASE-GATE.md](../security/RELEASE-GATE.md)). Raw operator logs remain
+  outside the repository; only sanitized summaries are promoted.
 
 See also: [production-validation.md](../guide/production-validation.md),
 [RELEASE-GATE.md](../security/RELEASE-GATE.md),

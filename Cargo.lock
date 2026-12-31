@@ -895,6 +895,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "lbm-rollout"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror",
+]
+
+[[package]]
 name = "lbm-runtime"
 version = "0.1.0"
 dependencies = [

@@ -10,6 +10,19 @@ with every entry.
 
 ### Added
 
+- **Graded rollout evidence producer and gate reader (ADR-031).** New
+  `lbm-rollout` crate and CLI emit `lbm-rollout-report/1` from sanitized
+  shadow→canary→GA-10→GA-50→GA-100 phase summaries, computing companion
+  SHA-256 digests from the referenced shadow/soak/live-trust reports and
+  recomputing every SLO, kill-switch, policy-drift and count invariant.
+  `lbm-release-gate` now reads `tests/rollout/report.json` for `stage3-rollout`
+  instead of a hardcoded `Open` check, failing closed on malformed or tampered
+  evidence and never trusting `gate_eligible` without recomputation. Added
+  `docs/guide/ROLLOUT.md` and updated the release-gate, production-validation,
+  pilot-rollout and external-review-package docs. No eligible rollout report is
+  committed (no real rollout has been served); 798 tests total;
+  `pilot ready / production blocked` unchanged.
+
 - **Stage A usability and production-gate alignment (ADR-034 D9).** Append-only
   `LOAD_LOCAL` (33) / `STORE_LOCAL` (34) opcodes with `MAX_LOCAL_SLOTS = 256`
   and a monotone V3 CFG fixpoint allow multi-parameter structured Stage A

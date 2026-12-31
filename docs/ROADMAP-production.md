@@ -21,7 +21,7 @@ Effort figures are rough engineer-days (one engineer familiar with the code).
 | Area | State at snapshot |
 |------|-------------------|
 | Acceptance criteria | 26 rows in `LBM-0.1.md` §6: 23 MVP rows plus lifecycle (24, ADR-008), registry durability (25, ADR-009) and deterministic deadlines (26, ADR-010); security gate recorded in ADR-011 |
-| Tests | 785 passing, 0 failed (`cargo test --workspace`), green on stable and on MSRV Rust 1.85.0 |
+| Tests | 798 passing, 0 failed (`cargo test --workspace`), green on stable and on MSRV Rust 1.85.0 |
 | Quality gate | `./scripts/check.sh`: fmt, `clippy -D warnings`, workspace tests, 20k deterministic fuzz inputs; CI also runs rustdoc (`docs`) and benchmark regression (`bench`) jobs |
 | Pinned fixtures | 5 fixtures unchanged; pinned hashes in README |
 | Dependencies | `sha2` 0.10 (+ 0.11.0 pinned in `Cargo.lock` for the `ed25519-dalek` 3 chain), `serde`/`serde_json`, `thiserror`, `hex`, `ed25519-dalek` 3.0.0 (`curve25519-dalek` 5.1.0); no `unsafe` anywhere; `cargo audit` and `cargo deny check` clean |
@@ -67,19 +67,21 @@ external standardisation still outside repository control |
 
 ### Production validation evidence tooling (ADR-031)
 
-The machinery for the four open production-gate items is delivered without
+The machinery for all four open production-gate items is delivered without
 changing any 0.1 format: `lbm-shadow` verifies `ProgramPlan` JSONL in shadow
 mode without executing (`lbm-shadow-report/1`), `lbm-soak` runs a sustained
 verify/execute/registry workload with RSS/latency/registry/drift sampling
-(`lbm-soak-report/1`), and `lbm-live-trust` captures `cosign verify-blob` plus
-`gh attestation verify` for a real tagged release
+(`lbm-soak-report/1`), `lbm-rollout` aggregates sanitized
+shadow→canary→GA-10→GA-50→GA-100 summaries and kill-switch drills
+(`lbm-rollout-report/1`, `docs/guide/ROLLOUT.md`), and `lbm-live-trust` captures
+`cosign verify-blob` plus `gh attestation verify` for a real tagged release
 (`lbm-live-release-trust/1`). `lbm-release-gate` promotes `stage1-real-traffic`,
-`stage2-soak` and `stage3-live-release-trust` only when the optional evidence
-exists, is well formed and meets recomputed thresholds; malformed evidence
-fails closed. The committed shadow fixture (synthetic, 34 unique plans) and
-8-second soak smoke report stay below threshold (`gate_eligible: false`), no
-live release-trust report is committed, and `stage3-rollout` has no record
-producer or gate reader yet. The external-review package
+`stage2-soak`, `stage3-rollout` and `stage3-live-release-trust` only when the
+optional evidence exists, is well formed and meets recomputed thresholds;
+malformed evidence fails closed. The committed shadow fixture (synthetic, 34
+unique plans) and 8-second soak smoke report stay below threshold
+(`gate_eligible: false`), and no rollout, live release-trust, fuzz-campaign or
+security-review report is committed. The external-review package
 (`docs/security/EXTERNAL-REVIEW-PACKAGE.md`) and pilot rollout playbook
 (`docs/operations/PILOT-ROLLOUT.md`) are ready for human/organizational
 execution; ADR-020 and ADR-023 remain waivers until real evidence exists.

@@ -250,8 +250,10 @@ tagged release has been verified with `cosign`, so
 with `all_verified`, `checksums_verified`, `sbom_present`, at least three
 archive artifacts plus SBOM and checksums artifacts, every artifact verified,
 empty failures and a valid tag/commit/timestamp. The rollout itself (shadow →
-canary → GA, kill switch, SLO attainment) remains open with no committed
-record producer or gate reader yet; the operating procedure is
+canary → GA, kill switch, SLO attainment) remains open with no committed rollout
+report; its record producer is `lbm-rollout`
+([ROLLOUT.md](ROLLOUT.md), `lbm-rollout-report/1`) and `lbm-release-gate`
+recomputes every threshold from the raw fields. The operating procedure is
 [PILOT-ROLLOUT.md](../operations/PILOT-ROLLOUT.md).
 
 ### Stage 4 — Data flywheel
@@ -294,14 +296,15 @@ The gate fails closed on missing or tampered reports, so it is the check to run
 before tagging a release or reporting readiness. It is an evidence-consistency
 decision, not a campaign runner and not a safety guarantee.
 
-Three optional evidence artifacts now back open checks:
+Four optional evidence artifacts now back open checks:
 `tests/shadow/report.json` (`stage1-real-traffic`),
-`tests/soak/report.json` (`stage2-soak`) and
+`tests/soak/report.json` (`stage2-soak`),
+`tests/rollout/report.json` (`stage3-rollout`, produced by `lbm-rollout`) and
 `tests/live-release-trust/report.json` (`stage3-live-release-trust`). Missing
 evidence stays `Open`, malformed or schema-mismatched evidence is `Fail`,
 below-threshold or failed-verification evidence stays `Open`, and only
-recomputed thresholds promote to `Pass`; `stage3-rollout` has no producer yet
-and remains `Open`. Today's committed shadow and soak reports are
+recomputed thresholds promote to `Pass`; no rollout report is committed, so
+`stage3-rollout` remains `Open`. Today's committed shadow and soak reports are
 synthetic/short smoke evidence below threshold, so `pilot` is `ready` and
 `production` stays `blocked`. See
 [RELEASE-GATE.md](../security/RELEASE-GATE.md#optional-evidence-promotion).

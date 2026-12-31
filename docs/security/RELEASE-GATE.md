@@ -50,7 +50,7 @@ checkout:
 | `stage3-slo` | `tests/slo/report.json` | every enforced SLO passes |
 | `governance-evidence` | `tests/suite/tests/governance.rs` | all six campaign-record tests present |
 
-Non-local items are recorded but do not claim local proof. Five of them
+Non-local items are recorded but do not claim local proof. Six of them
 promote from optional committed evidence as described in the next section:
 
 | Check | Status | Reference |
@@ -59,18 +59,18 @@ promote from optional committed evidence as described in the next section:
 | `stage0-72h-fuzz` | waived (promotes from `tests/fuzz-campaign/report.json`) | [ADR-023](../decisions/ADR-023-fuzz-campaign-gate-waiver.md) |
 | `stage1-real-traffic` | open (promotes from `tests/shadow/report.json`) | [production-validation.md §Stage 1](../guide/production-validation.md#stage-1) |
 | `stage2-soak` | open (promotes from `tests/soak/report.json`) | [production-validation.md §Stage 2](../guide/production-validation.md#stage-2) |
-| `stage3-rollout` | open (no record producer yet) | [production-validation.md §Stage 3](../guide/production-validation.md#stage-3) |
+| `stage3-rollout` | open (promotes from `tests/rollout/report.json`) | [ROLLOUT.md](../guide/ROLLOUT.md) |
 | `stage3-live-release-trust` | open (promotes from `tests/live-release-trust/report.json`) | [RELEASE.md](../RELEASE.md) |
 
 ## Optional evidence promotion
 
-Five checks read an optional committed artifact and promote to `Pass` only
+Six checks read an optional committed artifact and promote to `Pass` only
 when it is present, well formed and meets every threshold. Each rule
 recomputes the condition from raw fields, so editing a report to claim
 `gate_eligible: true`, `gate.pass: true`, `all_verified: true` or
 `all_findings_resolved: true` without the underlying counts cannot pass. For
 the two waived Stage 0 checks an absent report keeps the ADR waiver (`Waived`,
-evidence `-`); for the other three an absent report leaves the check `Open`.
+evidence `-`); for the other four an absent report leaves the check `Open`.
 
 | Check | Artifact | Schema | Promotes to `Pass` only when |
 |-------|----------|--------|------------------------------|
@@ -78,7 +78,34 @@ evidence `-`); for the other three an absent report leaves the check `Open`.
 | `stage0-72h-fuzz` | `tests/fuzz-campaign/report.json` | `lbm-fuzz-campaign/1` | see [Fuzz campaign report](#fuzz-campaign-report) |
 | `stage1-real-traffic` | `tests/shadow/report.json` | `lbm-shadow-report/1` | mode `shadow-verification`, `sanitized`, `captured_unique_plans >= 10000`, zero malformed records/plans, zero executions/host calls, `gate_eligible` |
 | `stage2-soak` | `tests/soak/report.json` | `lbm-soak-report/1` | `gate_eligible`, `measured_seconds >= 604800`, `required_seconds >= 604800`, empty `failures`, `rss_available`, RSS growth within the limit, all three drift flags true, non-zero verifications/executions |
+| `stage3-rollout` | `tests/rollout/report.json` | `lbm-rollout-report/1` | see [Rollout report](#rollout-report) |
 | `stage3-live-release-trust` | `tests/live-release-trust/report.json` | `lbm-live-release-trust/1` | `gate_eligible`, `all_verified`, `checksums_verified`, `sbom_present`, empty `failures`, tag starting `v`, 40-hex commit, `verified_at_unix > 0`, `archive_count >= 3` matching at least three archive artifacts plus SBOM and checksums artifacts, every artifact `cosign_ok` and `attestation_ok` |
+
+### Rollout report
+
+`tests/rollout/report.json` is the `lbm-rollout-report/1` file written by
+`lbm-rollout record` from sanitized per-phase summaries defined in
+[ROLLOUT.md](../guide/ROLLOUT.md). The gate ignores the report's own
+`gate_eligible` flag unless it matches the recomputed result and checks:
+
+* `sanitized: true`, `failures: []`, mode `rollout-evidence`, valid tag/commit,
+  positive `recorded_at_unix` and `proof_turnaround_budget_micros`, consistent
+  policy hash, signer ids and broker config digest across all phases;
+* all five ordered phases (`shadow`, `canary`, `ga-10`, `ga-50`, `ga-100`) with
+  valid non-overlapping UTC date ranges, consistent traffic and rejection-code
+  counts, ordered verification percentiles and no policy/signer/broker drift;
+* SHA-256 references to `tests/shadow/report.json`, `tests/soak/report.json`
+  and `tests/live-release-trust/report.json`;
+* per phase: `verification_sample_size >= 1000`, `verification_p99_micros <=
+  999` (< 1 ms), `evidence_completeness_percent == 100`,
+  `proof_turnaround_p99_micros <= proof_turnaround_budget_micros`,
+  `capability_escapes == 0`, `shadow_false_positive_rate_permille <= 10`,
+  no incidents, no open items and no unresolved rollback event;
+* `shadow` phase `candidates_captured >= 10000`; every phase has captured
+  traffic; a passing kill-switch drill (`time_to_stop_seconds <= 300`) before
+  `canary` and before every GA step.
+
+No rollout report is committed because no real rollout has been performed.
 
 ### Fuzz campaign report
 
@@ -145,7 +172,7 @@ report is committed at this snapshot.
 Status semantics for these files:
 
 * **absent** — `Open` with evidence `-` and the original rationale for the
-  three optional evidence checks; `Waived` with evidence `-` and the ADR
+  four optional evidence checks; `Waived` with evidence `-` and the ADR
   reference for `stage0-external-review` (ADR-020) and `stage0-72h-fuzz`
   (ADR-023);
 * **unparseable JSON, wrong schema, missing/wrong-typed required field** —
@@ -159,10 +186,12 @@ The committed evidence today is a synthetic 34-unique-plan shadow report and an
 8-second soak smoke report, both `gate_eligible: false`; no live
 release-trust, fuzz-campaign or security-review report exists. Those checks
 therefore remain `Open` / `Waived` as recorded in the snapshot.
-`stage3-rollout` still has no evidence producer or reader and remains `Open`;
+`stage3-rollout` has a producer (`lbm-rollout`) and a gate reader, but no
+rollout report is committed, so it remains `Open` with evidence `-`;
 [PILOT-ROLLOUT.md](../operations/PILOT-ROLLOUT.md) defines the records an
-operator should retain until that contract is added. Producers and runbooks:
+operator must capture. Producers and runbooks:
 [SHADOW-GATEWAY.md](../guide/SHADOW-GATEWAY.md), [SOAK.md](../guide/SOAK.md),
+[ROLLOUT.md](../guide/ROLLOUT.md),
 [LIVE-RELEASE-TRUST.md](../guide/LIVE-RELEASE-TRUST.md),
 [FUZZ-CAMPAIGN.md](FUZZ-CAMPAIGN.md) and
 [ADR-031](../decisions/ADR-031-production-evidence-tooling.md).
