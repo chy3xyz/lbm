@@ -31,15 +31,21 @@ fn policy_hash(policy: &VerifyPolicy) -> ScHash {
     sha256_domain(POLICY_HASH_DOMAIN, &bytes)
 }
 
-fn parse_inputs(values: &[String]) -> Result<Vec<ScValue>, String> {
-    let mut inputs = Vec::with_capacity(values.len());
-    for value in values {
-        let parsed = value
-            .parse::<u64>()
-            .map_err(|_| format!("invalid --input value `{value}`: expected u64"))?;
-        inputs.push(ScValue::U64(parsed));
+fn parse_inputs(text: &str, module: &lbm_sc_core::ScModule) -> Result<Vec<ScValue>, String> {
+    if text.trim().starts_with('[') {
+        lbm_sc_core::parse_typed_inputs(text, module)
+    } else if text.trim().is_empty() {
+        Ok(Vec::new())
+    } else {
+        let mut inputs = Vec::new();
+        for value in text.split(',') {
+            let parsed = value.trim().parse::<u64>().map_err(|_| {
+                format!("invalid --input value `{value}`: expected u64 or JSON array")
+            })?;
+            inputs.push(ScValue::U64(parsed));
+        }
+        Ok(inputs)
     }
-    Ok(inputs)
 }
 
 fn default_policy() -> VerifyPolicy {
@@ -122,13 +128,9 @@ fn inspect_command(path: &str) -> Result<String, String> {
 fn run_command(path: &str, input: Option<&String>) -> Result<String, String> {
     let bytes = fs::read(path).map_err(|err| format!("cannot read {path}: {err}"))?;
     reject_legacy(&bytes)?;
-    let inputs = match input {
-        Some(value) if value.is_empty() => Vec::new(),
-        Some(value) => parse_inputs(&value.split(',').map(str::to_string).collect::<Vec<_>>())?,
-        None => Vec::new(),
-    };
     let policy = default_policy();
     let verified = verify(&bytes, &policy).map_err(|failures| failures.join("; "))?;
+    let inputs = parse_inputs(input.map(String::as_str).unwrap_or(""), verified.module())?;
     let p_hash = policy_hash(&policy);
     let mut host = DenyAllHost;
     let outcome = run(&verified, &inputs, &mut host, p_hash);
@@ -208,7 +210,7 @@ fn main() -> ExitCode {
                 if rest[index] == "--input" {
                     index += 1;
                     let Some(value) = rest.get(index) else {
-                        return fail("--input requires a comma-separated u64 list");
+                        return fail("--input requires a comma-separated u64 list or a JSON array");
                     };
                     input = Some(value.clone());
                 } else {
@@ -219,7 +221,8 @@ fn main() -> ExitCode {
             run_command(path, input.as_ref())
         }
         _ => Err(
-            "usage: lbm-sc-cli <verify|inspect|run> <file.lbm02sc> [--input <u64,..>]".to_string(),
+            "usage: lbm-sc-cli <verify|inspect|run> <file.lbm02sc> [--input <u64,..|[json]>]"
+                .to_string(),
         ),
     };
     match result {
@@ -253,11 +256,49 @@ mod tests {
 
     #[test]
     fn inputs_and_policy_hash_are_deterministic() {
+        let module = lbm_sc_core::ScModule {
+            header: lbm_sc_core::ScHeader {
+                module_name: "test".into(),
+                source_hash: [0; 32],
+                entry_function: 0,
+            },
+            type_table: Vec::new(),
+            constant_pool: Vec::new(),
+            functions: vec![lbm_sc_core::ScFunction {
+                name: "main".into(),
+                params: vec![lbm_sc_core::ScType::U64, lbm_sc_core::ScType::U64],
+                returns: vec![lbm_sc_core::ScType::U64],
+                blocks: Vec::new(),
+            }],
+            contract: lbm_sc_core::SemanticContract {
+                ksir_hash: [0; 32],
+                semantic_type_registry: Vec::new(),
+                harmony_relations: Vec::new(),
+                harmony_constraints: Vec::new(),
+                provenance: Vec::new(),
+                authority: Vec::new(),
+            },
+            budget: lbm_sc_core::ScBudget::default(),
+            effects: lbm_sc_core::ScEffectTable {
+                effects: 0,
+                grants: Vec::new(),
+            },
+            evidence_binding: lbm_sc_core::EvidenceBinding {
+                ksir_hash: [0; 32],
+                semantic_contract_hash: [0; 32],
+                module_hash: [0; 32],
+            },
+        };
         assert_eq!(
-            parse_inputs(&["3".to_string(), "42".to_string()]).unwrap(),
+            parse_inputs("3,42", &module).unwrap(),
             vec![ScValue::U64(3), ScValue::U64(42)]
         );
-        assert!(parse_inputs(&["nope".to_string()]).is_err());
+        assert_eq!(
+            parse_inputs("[3,42]", &module).unwrap(),
+            vec![ScValue::U64(3), ScValue::U64(42)]
+        );
+        assert!(parse_inputs("nope", &module).is_err());
+        assert!(parse_inputs("[3,42,7]", &module).is_err());
         let policy = default_policy();
         assert_eq!(policy_hash(&policy), policy_hash(&policy));
     }

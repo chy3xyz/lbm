@@ -842,3 +842,120 @@ fn local_slot_opcodes_roundtrip_and_unknown_opcode_rejected() {
     tampered[position] = 35;
     assert_eq!(decode_module(&tampered), Err(ScError::InvalidOpcode));
 }
+
+#[test]
+fn typed_inputs_decode_all_stage_a_shapes_and_reject_malformed() {
+    let mut module = sample_module();
+    module.type_table.push(TypeDescriptor::Alias {
+        name: "Elem_U64".into(),
+        ty: ScType::U64,
+    });
+    let elem_alias = u32::try_from(module.type_table.len() - 1).unwrap();
+    module.functions[0].blocks[0].instructions.insert(
+        0,
+        ScInstr {
+            op: ScOp::ArrayGet {
+                elem_type_index: elem_alias,
+            },
+            span: None,
+        },
+    );
+    module.functions[0].params = vec![
+        ScType::Unit,
+        ScType::Bool,
+        ScType::U64,
+        ScType::Bytes,
+        ScType::Hash256,
+        ScType::Struct(0),
+        ScType::Enum(1),
+        ScType::Tuple(vec![ScType::U64, ScType::Bool]),
+        ScType::Array(Box::new(ScType::U64), 2),
+    ];
+    let json = r#"[
+        null,
+        true,
+        18446744073709551615,
+        "0x00ff",
+        "0x5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+        {"y": "0x0102", "x": 7},
+        {"case": "Some", "payload": 42},
+        [3, false],
+        [10, 20]
+    ]"#;
+    let values = parse_typed_inputs(json, &module).expect("structured inputs decode");
+    assert_eq!(values[0], ScValue::Unit);
+    assert_eq!(values[1], ScValue::Bool(true));
+    assert_eq!(values[2], ScValue::U64(u64::MAX));
+    assert_eq!(values[3], ScValue::Bytes(vec![0x00, 0xff]));
+    assert_eq!(values[4], ScValue::Hash256([0x5a; 32]));
+    assert_eq!(
+        values[5],
+        ScValue::Struct(0, vec![ScValue::U64(7), ScValue::Bytes(vec![1, 2])])
+    );
+    assert_eq!(
+        values[6],
+        ScValue::Enum(1, 1, Some(Box::new(ScValue::U64(42))))
+    );
+    assert_eq!(
+        values[7],
+        ScValue::Tuple(vec![ScValue::U64(3), ScValue::Bool(false)])
+    );
+    assert_eq!(
+        values[8],
+        ScValue::Array(elem_alias, vec![ScValue::U64(10), ScValue::U64(20)])
+    );
+
+    // Every input is canonicalized and re-encoded within format limits.
+    for value in &values {
+        assert!(encode_value(value, &module.type_table).is_ok());
+    }
+
+    let base: serde_json::Value = serde_json::from_str(json).expect("valid base JSON");
+    let mut bad_cases = Vec::new();
+    bad_cases.push(serde_json::json!({}));
+    bad_cases.push(serde_json::json!([]));
+    let mut case = base.clone();
+    case[2] = serde_json::json!(-1);
+    bad_cases.push(case);
+    let mut case = base.clone();
+    case[2] = serde_json::json!(1.5);
+    bad_cases.push(case);
+    let mut case = base.clone();
+    case[3] = serde_json::json!("0x0");
+    bad_cases.push(case);
+    let mut case = base.clone();
+    case[4] = serde_json::json!("0x5a");
+    bad_cases.push(case);
+    let mut case = base.clone();
+    case[5]["z"] = serde_json::json!(1);
+    bad_cases.push(case);
+    let mut case = base.clone();
+    case[5].as_object_mut().unwrap().remove("x");
+    bad_cases.push(case);
+    let mut case = base.clone();
+    case[6] = serde_json::json!({"case": "None", "payload": 42});
+    bad_cases.push(case);
+    let mut case = base.clone();
+    case[6] = serde_json::json!({"case": "Some"});
+    bad_cases.push(case);
+    let mut case = base.clone();
+    case[6]["extra"] = serde_json::json!(0);
+    bad_cases.push(case);
+    let mut case = base.clone();
+    case[7] = serde_json::json!([3]);
+    bad_cases.push(case);
+    let mut case = base.clone();
+    case[8] = serde_json::json!([10]);
+    bad_cases.push(case);
+    let mut case = base.clone();
+    case[1] = serde_json::json!(1);
+    bad_cases.push(case);
+
+    for bad in bad_cases {
+        let encoded = bad.to_string();
+        assert!(
+            parse_typed_inputs(&encoded, &module).is_err(),
+            "expected fail-closed rejection for `{encoded}`"
+        );
+    }
+}

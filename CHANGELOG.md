@@ -10,6 +10,23 @@ with every entry.
 
 ### Added
 
+- **Typed JSON entry inputs and V3 CFG fixpoint repair (ADR-034 Stage A).**
+  `lbm_sc_core::parse_typed_inputs` decodes a canonical JSON array against
+  `main`'s declared parameters (`unit`, `bool`, `u64`, `bytes`, `hash256`,
+  `struct`, `enum`, tuple and fixed array) with no implicit conversion,
+  bounds on JSON size/depth/nodes and exact `TYPE_TABLE` array element alias
+  resolution. Wired into both `knot run --target lbm02-sc` and
+  `lbm-sc-cli run` (legacy comma-separated `u64` lists still accepted), with
+  a typed-input fixture, functional demo showcase, CLI negative cases, core
+  unit tests and an independent Rust differential oracle. Stage A sema now
+  allows structural `==` / `!=` over compatible Stage A executable types
+  (ABI 1 scalar rules unchanged). Fixed a V3 local-slot CFG fixpoint bug where
+  the work queue was pre-marked as scheduled, blocking state propagation to
+  branch/join blocks; added `lbm-sc-verifier` regression cases for propagation,
+  type conflicts and partial initialization. 805 tests total; frozen 0.1
+  vectors (`ca646fdb…`) and 0.2 vectors (`6ef3738f…`) unchanged;
+  `pilot ready / production blocked` unchanged.
+
 - **Reproducible capability demo scenarios and 0.2 performance gate.** New
   `scripts/demo-scenarios.sh` (`--scenario functional|performance|security|all`)
   and `docs/guide/DEMO-SCENARIOS.md` demonstrate the three strengths of the
@@ -20,7 +37,7 @@ with every entry.
   rejection. New `lbm-sc-bench` crate (`lbm-sc-bench/1`, 6 metrics),
   `bench/sc-baseline.json` and `scripts/bench-sc.sh`; CI `bench` job now runs
   both stacks. `scripts/check.sh` runs the functional and security demos.
-  800 tests total; frozen 0.1 vectors (`ca646fdb…`) and 0.2 vectors
+  805 tests total; frozen 0.1 vectors (`ca646fdb…`) and 0.2 vectors
   (`6ef3738f…`) unchanged; `pilot ready / production blocked` unchanged.
 
 - **Graded rollout evidence producer and gate reader (ADR-031).** New

@@ -326,3 +326,72 @@ fn differential_same_named_helper_parameters_match_rust_reference() {
         |a, b| ScValue::U64(a + b * 2 + b + a * 2),
     );
 }
+
+#[test]
+fn differential_structured_inputs_and_branch_join_match_rust_reference() {
+    use lbm_sc_core::parse_typed_inputs;
+
+    let source = program(
+        r#"type Point { property x: u64; property y: u64; }
+type Shape { Circle(u64); Rect; }
+
+fn main(p: Point, s: Shape, a: [u64; 2], t: (u64, bool), b: bytes, h: hash256) -> u64 {
+    let base: u64 = p.x + p.y + a[0] + a[1] + t.0 + case_of(s) + payload_of(s, Shape::Circle);
+    let hash_ok: bool = h == hash(b);
+    if hash_ok {
+        return base + 1;
+    }
+    return base;
+}"#,
+    );
+    let config = config();
+    let artifact = compile(&source, &config).expect("structured input program compiles");
+    let verified = verify(&artifact.binary, &sc_policy_from(&config.policy))
+        .expect("independent 0.2 verifier accepts");
+    let ph = policy_hash(&config);
+    let sha_0102 = "a12871fee210fb8619291eaea194581cbd2531e4b23759d225f6806923f63222";
+    let mismatch = "0".repeat(64);
+    let matrix = [
+        (0, 0, 0, 0, 0, 0, false, false),
+        (1, 2, 3, 4, 5, 6, true, true),
+        (7, 11, 13, 17, 19, 23, false, true),
+        (3, 5, 7, 11, 13, 17, true, false),
+        (64, 64, 64, 64, 64, 64, false, true),
+        (u64::MAX / 4, 1, 2, 3, 4, 5, true, false),
+        (9, 8, 7, 6, 5, 4, false, false),
+    ];
+    for (x, y, payload, a0, a1, t0, flag, hash_ok) in matrix {
+        let hash_hex = if hash_ok { sha_0102 } else { mismatch.as_str() };
+        let json = serde_json::json!([
+            {"x": x, "y": y},
+            {"case": "Circle", "payload": payload},
+            [a0, a1],
+            [t0, flag],
+            "0x0102",
+            hash_hex,
+        ])
+        .to_string();
+        let inputs =
+            parse_typed_inputs(&json, verified.module()).expect("typed structured inputs decode");
+        let mut host = DenyAllHost;
+        let outcome = run(&verified, &inputs, &mut host, ph);
+        let expected = x + y + a0 + a1 + t0 + payload + u64::from(hash_ok);
+        assert_eq!(
+            outcome.result.status,
+            RunStatus::Returned,
+            "input JSON: {json}"
+        );
+        assert_eq!(
+            outcome.result.outputs,
+            vec![lbm_sc_core::ScValue::U64(expected)],
+            "differential divergence for input JSON: {json}"
+        );
+        assert_eq!(outcome.evidence.abi_version, 2);
+        assert_eq!(
+            outcome.evidence.semantic_contract_hash,
+            artifact
+                .semantic_contract_hash
+                .expect("semantic contract hash")
+        );
+    }
+}

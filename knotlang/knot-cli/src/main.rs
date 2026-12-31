@@ -167,7 +167,9 @@ fn print_help() {
     println!(
         "  --grant <OP[:REV[:QUOTA]]>  wildcard host capability grant (repeatable or comma-separated, max {MAX_GRANTS})"
     );
-    println!("  --input <u64,..>  u64 inputs for `run` (at most {MAX_INPUTS})");
+    println!(
+        "  --input <u64,..|[json]>  u64 inputs for LBM 0.1, or a JSON array of typed inputs for --target lbm02-sc (at most {MAX_INPUTS} scalar values)"
+    );
     println!(
         "  --module-path <dir>  search directory for `import \"name\"` -> `<dir>/name.knot` (repeatable, max {}; default: entry file directory)",
         knot_compiler::MAX_MODULE_PATHS
@@ -572,11 +574,10 @@ fn sc_value_json(value: &ScValue) -> Json {
 fn sc_run_verified(
     verified: &lbm_sc_verifier::VerifiedModule,
     policy: &ScVerifyPolicy,
-    inputs: &[u64],
+    sc_inputs: &[ScValue],
 ) -> Json {
-    let sc_inputs: Vec<ScValue> = inputs.iter().copied().map(ScValue::U64).collect();
     let mut host = ScDenyAllHost;
-    let outcome = sc_run(verified, &sc_inputs, &mut host, sc_policy_hash(policy));
+    let outcome = sc_run(verified, sc_inputs, &mut host, sc_policy_hash(policy));
     let digest = sc_evidence_digest(&outcome.evidence);
     let ok = outcome.result.status == RunStatus::Returned;
     json!({
@@ -1323,7 +1324,7 @@ fn cmd_run(args: &[String], json: bool) -> CliResult {
     let Some(path) = files.first() else {
         return Err(CliError::new(
             "run",
-            "usage: knot run <file> [--input u64,..] [--json]",
+            "usage: knot run <file> [--input u64,..|[json]] [--json]",
         ));
     };
     let config = config_from("run", args)?;
@@ -1343,8 +1344,11 @@ fn cmd_run(args: &[String], json: bool) -> CliResult {
     if let Some(sc_bytes) = sc_bytes {
         let policy = sc_policy(&config);
         let verified = sc_verify_bytes("run", &sc_bytes, &policy)?;
-        let inputs = parse_u64_inputs(&take_option(args, "--input").unwrap_or_default())
-            .map_err(|error| CliError::new("run", error))?;
+        let inputs = parse_sc_inputs(
+            &take_option(args, "--input").unwrap_or_default(),
+            verified.module(),
+        )
+        .map_err(|error| CliError::new("run", error))?;
         let mut body = sc_run_verified(&verified, &policy, &inputs);
         body["file"] = json!(path);
         if json {
@@ -1422,6 +1426,20 @@ fn cmd_run(args: &[String], json: bool) -> CliResult {
         println!("verifier:        {}", evidence.verifier_version);
     }
     Ok(())
+}
+
+/// Parse 0.2 Stage A entry inputs: legacy comma-separated `u64` values, or a
+/// JSON array of canonical typed structured values decoded against the entry
+/// signature of `module`.
+fn parse_sc_inputs(text: &str, module: &lbm_sc_core::ScModule) -> Result<Vec<ScValue>, String> {
+    if text.trim().starts_with('[') {
+        lbm_sc_core::parse_typed_inputs(text, module)
+    } else {
+        Ok(parse_u64_inputs(text)?
+            .into_iter()
+            .map(ScValue::U64)
+            .collect())
+    }
 }
 
 fn parse_u64_inputs(text: &str) -> Result<Vec<u64>, String> {

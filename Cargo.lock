@@ -948,6 +948,7 @@ name = "lbm-sc-core"
 version = "0.2.0"
 dependencies = [
  "hex",
+ "serde_json",
  "sha2 0.10.9",
 ]
 

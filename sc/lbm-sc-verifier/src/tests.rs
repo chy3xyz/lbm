@@ -1173,3 +1173,70 @@ fn store_local_enforces_slot_limit() {
         "failures: {failures:?}"
     );
 }
+
+#[test]
+fn local_slot_fixpoint_propagates_through_branch_and_join() {
+    let mut m = module();
+    m.functions[0].blocks = vec![
+        ScBlock {
+            input_types: vec![],
+            instructions: vec![
+                instr(ScOp::Const { index: 0 }),
+                instr(ScOp::StoreLocal { index: 0 }),
+                instr(ScOp::Const { index: 2 }),
+                instr(ScOp::BranchIf { target: 2 }),
+            ],
+        },
+        ScBlock {
+            input_types: vec![],
+            instructions: vec![instr(ScOp::Jump { target: 3 })],
+        },
+        ScBlock {
+            input_types: vec![],
+            instructions: vec![instr(ScOp::Jump { target: 3 })],
+        },
+        ScBlock {
+            input_types: vec![],
+            instructions: vec![instr(ScOp::LoadLocal { index: 0 }), instr(ScOp::Return)],
+        },
+    ];
+    let m = rebind(m);
+    assert!(
+        verify(&encoded(&m), &policy()).is_ok(),
+        "CFG fixpoint must propagate initialized locals to the join block"
+    );
+
+    // A conflicting type on one incoming path must still fail closed.
+    let mut conflicting = m.clone();
+    conflicting.functions[0].blocks[2].instructions = vec![
+        instr(ScOp::Const { index: 2 }),
+        instr(ScOp::StoreLocal { index: 0 }),
+        instr(ScOp::Jump { target: 3 }),
+    ];
+    let failures = fails_with_prefix(verify(&encoded(&rebind(conflicting)), &policy()), "V3");
+    assert!(
+        failures
+            .iter()
+            .any(|f| f.contains("conflicting local types")),
+        "failures: {failures:?}"
+    );
+
+    // Initializing the slot on only one path must also fail closed.
+    let mut partial = m;
+    partial.functions[0].blocks[0].instructions = vec![
+        instr(ScOp::Const { index: 2 }),
+        instr(ScOp::BranchIf { target: 2 }),
+    ];
+    partial.functions[0].blocks[2].instructions = vec![
+        instr(ScOp::Const { index: 0 }),
+        instr(ScOp::StoreLocal { index: 0 }),
+        instr(ScOp::Jump { target: 3 }),
+    ];
+    let failures = fails_with_prefix(verify(&encoded(&rebind(partial)), &policy()), "V3");
+    assert!(
+        failures
+            .iter()
+            .any(|f| f.contains("not initialized on all paths")),
+        "failures: {failures:?}"
+    );
+}

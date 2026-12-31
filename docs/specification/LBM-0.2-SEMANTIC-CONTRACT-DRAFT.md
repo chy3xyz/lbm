@@ -184,7 +184,8 @@ Rules:
   and fits the declared memory budget.
 * **V3** Every instruction's operand and result types match the static type
   table; no implicit conversion; branch join types identical; local slots are
-  initialized with the same type on all reaching paths.
+  initialized with the same type on all reaching paths (checked by a monotone
+  CFG fixpoint over every reachable basic block).
 * **V4** Structured constants decode canonically and re-encode byte-identically.
 * **V5** `SEMANTIC_CONTRACT` decodes canonically, `ksir_hash` and
   `semantic_contract_hash` match `EVIDENCE_BINDING`, and all declared
@@ -212,6 +213,20 @@ runtime, CLI and golden-vector replay. `evidence_digest` is computed over the
 canonical JSON of the full evidence object. Deterministic fuel-only mode is the default
 (ADR-010); wall-clock deadlines remain opt-in and host-call budgets are still
 handed to the host per ADR-010.
+
+External entry inputs are decoded by
+`lbm_sc_core::parse_typed_inputs(json, module)` against `module.functions[0].params`
+before execution, with no implicit conversion and the same `MAX_DEPTH`,
+`MAX_VALUE_BYTES`, `MAX_ARRAY_LEN` and `MAX_INPUT_NODES` ceilings as the binary
+decoder. Canonical JSON shapes are `null` (`unit`), JSON booleans, unsigned
+JSON integers (`u64`), `"0x"`-prefixed even-length hex (`bytes`), `"0x"` + 64
+hex digits (`hash256`), JSON objects with exactly the declared field names
+(`struct`), `{"case":"Variant"}` plus optional `"payload"` (`enum`), and JSON
+arrays of exact arity / declared length (`tuple` / `array`). Array element
+`TYPE_TABLE` alias indices are resolved from the module's array opcodes (or
+smallest matching alias) so the decoded values satisfy interpreter type-index
+checks. Both `knot run --target lbm02-sc` and `lbm-sc-cli run` accept either
+this JSON array or the legacy comma-separated `u64` input list.
 
 ## 8. Lowering from KSIR
 

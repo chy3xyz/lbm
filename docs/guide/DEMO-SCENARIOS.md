@@ -24,7 +24,7 @@ written under `target/demo-scenarios/` (override with `LBM_DEMO_OUT`).
 
 | Scenario | What it demonstrates | Commands / tools | Pass criterion |
 |---|---|---|---|
-| **S1 Functional** | End-to-end 0.2 Stage A compilation with cross-module `struct` types, independent TCB verification, deterministic hashes and evidence; frozen 0.1 ABI boundary; differential oracles and golden vectors | `knot check/explain/inspect/build/verify/run`, `lbm-sc-cli verify`, `knot-vectors`, `knotlang_differential`, `knotlang_sc_differential` | 0.2 output `U64(2055)` / `U64(2063)`, identical `module_hash` / `semantic_contract_hash` / `evidence_digest`, 0.1 `U64(2097152)`, `K301` + `ADR-034` on ABI 1, 36 + 24 vectors replay, 5 + 9 differential cases |
+| **S1 Functional** | End-to-end 0.2 Stage A compilation with cross-module `struct` types, typed JSON entry inputs, independent TCB verification, deterministic hashes and evidence; frozen 0.1 ABI boundary; differential oracles and golden vectors | `knot check/explain/inspect/build/verify/run`, `lbm-sc-cli verify/run`, `knot-vectors`, `knotlang_differential`, `knotlang_sc_differential` | 0.2 output `U64(2055)` / `U64(2063)` and typed-input `50`, identical `module_hash` / `semantic_contract_hash` / `evidence_digest`, 0.1 `U64(2097152)`, `K301` + `ADR-034` on ABI 1, 36 + 24 vectors replay, 5 + 10 differential cases |
 | **S2 Performance** | 0.1 and 0.2 Stage A ns/op baselines with regression gates | `scripts/bench.sh 2.0` (12 metrics), `scripts/bench-sc.sh 2.0` (6 metrics) | All 18 metrics within baseline × 2.0; no `lbm-bench` baseline modified |
 | **S3 Security** | 0.1 untrusted-plan red team, 0.2 TCB malformed/cross-ABI fail-closed verification, and release-gate evidence tampering detection | `lbm-redteam`, `knot verify --target lbm02-sc`, `lbm-release-gate` | 200/200 attacks rejected with 0 host calls, 6/6 malformed/cross-ABI inputs `ok=false` + exit 1, forged `gate_eligible=true` rollout report fails pilot, committed snapshot still `pilot ready / production blocked` (`a21a745d…`) |
 
@@ -50,9 +50,13 @@ Assertions performed by the script:
    `evidence_digest` (`timestamp == 0`).
 4. The frozen 0.1 `hello.knot` pipeline still produces `U64(2097152)` with
    `lbm-verifier/0.1.0` and matching evidence `module_hash`.
-5. Structured value-level expressions under `--target lbm01` fail with
+5. `tests/fixtures/knot-sc/typed-input/main.knot` accepts a canonical typed
+   JSON input array (`struct`, `enum`, `array`, `tuple`, `bytes`, `hash256`)
+   in `knot run --target lbm02-sc` and `lbm-sc-cli run`: both return `50` with
+   the same `evidence_digest`, while a malformed input fails closed.
+6. Structured value-level expressions under `--target lbm01` fail with
    `K301` naming `ADR-034` and `--target lbm02-sc`.
-6. Golden vectors `knotlang.json` (36, digest `ca646fdb…`) and
+7. Golden vectors `knotlang.json` (36, digest `ca646fdb…`) and
    `knotlang-0.2.json` (24, digest `6ef3738f…`) both pass `--check --replay`;
    the 0.1 and 0.2 differential suites pass against independent Rust oracles.
 

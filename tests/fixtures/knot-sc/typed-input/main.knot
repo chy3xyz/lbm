@@ -1,0 +1,21 @@
+module "knot.sc.typed_input";
+effect PURE;
+budget fuel 100000 memory 65536 timeout 1000 input 4096 output 4096 capcalls 0;
+
+material Counter { property value: u64; state Ready; effect PURE; }
+symbol CountView { representation Scalar; source Counter; }
+meaning Compute { intent "structured entry inputs"; scope Counter; priority 1; authority Declared; evidence PURE; condition "pure state"; }
+harmony material_symbol Counter -> CountView { mapping "scalar projection"; }
+harmony symbol_meaning CountView -> Compute { condition "declared intent"; }
+harmony material_meaning Counter -> Compute { condition "pure state"; }
+
+type Point { property x: u64; property y: u64; }
+type Shape { Circle(u64); Rect; }
+
+fn main(p: Point, s: Shape, a: [u64; 2], t: (u64, bool), b: bytes, h: hash256) -> u64 {
+    let base: u64 = p.x + p.y + a[0] + a[1] + t.0 + case_of(s) + payload_of(s, Shape::Circle);
+    if h == hash(b) {
+        return base + 1;
+    }
+    return base;
+}

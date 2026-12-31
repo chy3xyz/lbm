@@ -92,6 +92,32 @@ assert r7["evidence_digest"] == r7b["evidence_digest"], "non-deterministic evide
 print("  0.2 multi-file: abi=2, output(3)=2055, output(7)=2063, hashes+evidence deterministic")
 PY
 
+  # Structured entry inputs: canonical typed JSON decoded against the entry
+  # signature by both the KnotLang CLI and the independent 0.2 TCB CLI.
+  local typed_src="tests/fixtures/knot-sc/typed-input/main.knot"
+  local typed_json='[{"x":3,"y":4},{"case":"Circle","payload":7},[10,20],[5,true],"0x0102","0xa12871fee210fb8619291eaea194581cbd2531e4b23759d225f6806923f63222"]'
+  local typed_bad='[{"x":3},{"case":"Circle","payload":7},[10,20],[5,true],"0x0102","0x00"]'
+  "$KNOT" build --target lbm02-sc "$typed_src" --out "$dir/typed.lbm02sc" --json > "$dir/typed-build.json"
+  "$KNOT" run --target lbm02-sc "$dir/typed.lbm02sc" --input "$typed_json" --json > "$dir/typed-run.json"
+  "$SC_CLI" run "$dir/typed.lbm02sc" --input "$typed_json" > "$dir/typed-sc-run.json"
+  set +e
+  "$KNOT" run --target lbm02-sc "$dir/typed.lbm02sc" --input "$typed_bad" --json > "$dir/typed-bad.json"
+  set -e
+  python3 - "$dir" <<'PY'
+import json, pathlib, sys
+d = pathlib.Path(sys.argv[1])
+load = lambda name: json.loads((d / name).read_text())
+b, r, sc = load("typed-build.json"), load("typed-run.json"), load("typed-sc-run.json")
+bad = load("typed-bad.json")
+assert r["ok"] and r["outputs"] == [50], r
+assert r["evidence"]["abi_version"] == 2
+assert r["evidence"]["module_hash"] == b["module_hash"]
+assert sc["ok"] and sc["outputs"] == [50], sc
+assert sc["evidence_digest"] == r["evidence_digest"], "independent TCB evidence diverges"
+assert bad["ok"] is False and "input[" in bad["error"]
+print("  0.2 typed inputs: struct/enum/array/tuple/bytes/hash256 JSON -> 50, malformed rejected")
+PY
+
   # Frozen 0.1 pipeline still works and keeps ABI 1.
   "$KNOT" build tests/fixtures/knot/hello.knot --out "$dir/hello.lbm" --json > "$dir/hello-build.json"
   "$KNOT" verify "$dir/hello.lbm" --json > "$dir/hello-verify.json"

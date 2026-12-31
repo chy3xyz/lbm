@@ -9,6 +9,11 @@ fn repo_root() -> PathBuf {
         .join("..")
 }
 
+fn read(relative: &str) -> String {
+    fs::read_to_string(repo_root().join(relative))
+        .unwrap_or_else(|error| panic!("{relative}: {error}"))
+}
+
 #[test]
 fn every_crate_keeps_safety_and_doc_gates() {
     let root = repo_root();
@@ -1622,7 +1627,7 @@ fn production_evidence_tooling_is_recorded() {
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("ADR-031"));
     assert!(roadmap.contains("Production validation evidence tooling (ADR-031)"));
-    assert!(roadmap.contains("800 passing"));
+    assert!(roadmap.contains("805 passing"));
     let gate_doc = read("docs/security/RELEASE-GATE.md");
     for needle in [
         "Optional evidence promotion",
@@ -1761,13 +1766,13 @@ fn trust_hardening_batch_is_recorded() {
 
     let readme = read("README.md");
     assert!(readme.contains("ADR-032"));
-    assert!(readme.contains("800 tests"));
+    assert!(readme.contains("805 tests"));
     let changelog = read("CHANGELOG.md");
     assert!(changelog.contains("0.1.1 trust-hardening batch (ADR-032)"));
     assert!(changelog.contains("431 total"));
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("0.1.1 trust-hardening batch (ADR-032)"));
-    assert!(roadmap.contains("800 passing"));
+    assert!(roadmap.contains("805 passing"));
 }
 
 #[test]
@@ -1855,15 +1860,40 @@ fn capability_demo_scenarios_and_sc_benchmark_gate() {
 
     let readme = read("README.md");
     assert!(readme.contains("docs/guide/DEMO-SCENARIOS.md"));
-    assert!(readme.contains("800 tests"));
+    assert!(readme.contains("805 tests"));
     assert!(readme.contains("./scripts/bench-sc.sh 2.0"));
     let changelog = read("CHANGELOG.md");
     assert!(changelog.contains("lbm-sc-bench"));
     assert!(changelog.contains("Stage A same-named and permuted helper parameters"));
     let roadmap = read("docs/ROADMAP-production.md");
-    assert!(roadmap.contains("800 passing"));
+    assert!(roadmap.contains("805 passing"));
     assert!(roadmap.contains("Capability demo scenarios"));
     assert!(
         read("docs/guide/KNOTLANG.md").contains("Capability demos and 0.2 performance baseline")
     );
+}
+
+#[test]
+fn stage_a_typed_inputs_and_v3_local_slot_fixpoint() {
+    assert!(read("sc/lbm-sc-core/src/input.rs").contains("pub fn parse_typed_inputs"));
+    assert!(read("sc/lbm-sc-core/src/lib.rs").contains("pub use input::parse_typed_inputs"));
+    assert!(read("knotlang/knot-cli/src/main.rs").contains("fn parse_sc_inputs"));
+    assert!(read("sc/lbm-sc-cli/src/main.rs").contains("parse_typed_inputs"));
+    assert!(read("sc/lbm-sc-verifier/src/stack.rs").contains("queued[0] = true"));
+    assert!(
+        read("sc/lbm-sc-verifier/src/tests.rs")
+            .contains("local_slot_fixpoint_propagates_through_branch_and_join")
+    );
+    assert!(read("knotlang/knot-sema/src/expr.rs").contains("structural equality"));
+    assert!(read("tests/fixtures/knot-sc/typed-input/main.knot").contains("fn main(p: Point"));
+    assert!(read("scripts/demo-scenarios.sh").contains("typed-input"));
+    assert!(
+        read("tests/suite/tests/knotlang_sc_differential.rs")
+            .contains("differential_structured_inputs_and_branch_join_match_rust_reference")
+    );
+    assert!(
+        read("docs/specification/LBM-0.2-SEMANTIC-CONTRACT-DRAFT.md")
+            .contains("parse_typed_inputs")
+    );
+    assert!(read("docs/guide/KNOTLANG.md").contains("Typed JSON entry inputs"));
 }

@@ -339,6 +339,30 @@ fn main() -> u64 {
 * Branching (`if`/`else`), `hash(b"...")` and helper calls remain available;
   tuple nested projection uses an intermediate `let` binding rather than
   chained `.1.0` syntax.
+* `==` / `!=` perform structural equality over any two compatible Stage A
+  executable types (including `hash256`, `bytes`, structs, enums, tuples and
+  arrays); ABI 1 keeps its frozen scalar equality rules.
+
+### Typed JSON entry inputs
+
+`knot run --target lbm02-sc` and `lbm-sc-cli run` accept a JSON array in
+`--input` decoded against `main`'s declared parameters by
+`lbm_sc_core::parse_typed_inputs` (legacy comma-separated `u64` input lists
+remain supported). No implicit conversion is performed; missing/extra struct
+fields, unknown enum variants, wrong array lengths, malformed hex or wrong
+arity fail closed with a JSON error envelope:
+
+```sh
+knot run --target lbm02-sc tests/fixtures/knot-sc/typed-input/main.knot \
+  --input '[{"x":3,"y":4},{"case":"Circle","payload":7},[10,20],[5,true],"0x0102","0xa12871fee210fb8619291eaea194581cbd2531e4b23759d225f6806923f63222"]' --json
+# outputs: [50]
+```
+
+Canonical shapes: `unit` = `null`; `bool` = JSON boolean; `u64` = unsigned JSON
+integer; `bytes` = `"0x"` + even hex digits; `hash256` = `"0x"` + 64 hex digits;
+`struct` = object with exactly the declared fields; `enum` =
+`{"case":"Variant"}` with `"payload"` iff that variant carries one; `tuple` /
+`array` = array with exact arity / declared length.
 
 ### Trap classification
 
@@ -369,8 +393,8 @@ classification that explicitly rejects cross-ABI negotiation while leaving all
 
 Stage A is covered by `tests/vectors/knotlang-0.2.json` (`knot-vectors-0.2/1`,
 24 vectors, checked and replayed at the end of `scripts/check.sh`),
-`tests/suite/tests/knotlang_sc_differential.rs` (8 structured-value,
-control-flow and trap cases against an independent Rust oracle), the
+`tests/suite/tests/knotlang_sc_differential.rs` (10 structured-value,
+typed-input, control-flow and trap cases against an independent Rust oracle), the
 `lbm_sc_decode`, `lbm_sc_verify` and `lbm_sc_run` `cargo-fuzz` targets
 (12 targets total in `scripts/fuzz-targets.sh`) and `crates/lbm-compat` unit
 tests. Multi-file `--module-path` linking also works under `--target lbm02-sc`
@@ -380,7 +404,10 @@ lowered into a single `SEMANTIC_CONTRACT`, and any dependency change alters
 `LBM02SC` opcodes 33/34 (`LOAD_LOCAL`/`STORE_LOCAL`, up to 256 local
 slots) allow any parameter and `let` binding to be read at any stack depth; all
 0.2 evidence uses the one canonical `lbm_sc_core::digest_outputs` definition.
-The aggregated `lbm-release-gate` and `scripts/fuzz-campaign.sh` now require
+The V3 static verifier propagates local-slot types through a monotone CFG
+fixpoint over every reachable basic block, so locals initialized at entry stay
+usable across `if`/`else` joins; conflicting or partially initialized paths
+still fail closed. The aggregated `lbm-release-gate` and `scripts/fuzz-campaign.sh` now require
 the six 0.2 / KnotLang fuzz targets and the five 0.2 TCB crates in external review scope
 alongside the frozen 0.1 requirements (ADR-034 D9). This is the 0.2 Stage A
 implementation; the frozen 0.1 production gate remains unchanged.
@@ -394,8 +421,10 @@ reproducible scenarios covering function, performance and security:
   for `--target lbm02-sc`, asserts deterministic hashes and execution evidence
   (`U64(2055)` / `U64(2063)`), checks agreement with the independent
   `lbm-sc-cli`, verifies the frozen 0.1 `hello.knot` boundary (`K301` +
-  `ADR-034` under `--target lbm01`), and replays both golden vector sets plus
-  both differential suites.
+  `ADR-034` under `--target lbm01`), runs typed structured JSON entry inputs
+  (`tests/fixtures/knot-sc/typed-input/main.knot`) through both `knot` and
+  `lbm-sc-cli`, and replays both golden vector sets plus both differential
+  suites.
 * `--scenario performance` runs `scripts/bench.sh 2.0` (12 frozen 0.1 metrics)
   and `scripts/bench-sc.sh 2.0` (6 Stage A metrics from `lbm-sc-bench`, schema
   `lbm-sc-bench/1`, baseline `bench/sc-baseline.json`), with a 10.0 factor in

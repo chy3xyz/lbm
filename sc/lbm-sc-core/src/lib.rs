@@ -10,12 +10,14 @@
 #![deny(missing_docs)]
 
 mod contract;
+mod input;
 mod module;
 mod reader;
 mod types;
 mod value;
 
 pub use contract::{canonical_contract_bytes, hex_hash, semantic_contract_hash, sha256_domain};
+pub use input::parse_typed_inputs;
 pub use module::{
     compute_evidence_binding, decode_module, decode_sections, encode_module, encode_sections,
 };

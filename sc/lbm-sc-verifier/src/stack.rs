@@ -73,7 +73,9 @@ pub(crate) fn check_functions(module: &ScModule, failures: &mut Vec<String>) {
         let mut locals_in: Vec<Option<Vec<LocalSlot>>> = vec![None; function.blocks.len()];
         locals_in[0] = Some(fresh());
         let mut queue = vec![0usize];
-        let mut queued = vec![true; function.blocks.len()];
+        // `queued` tracks blocks already scheduled; only the entry is queued initially.
+        let mut queued = vec![false; function.blocks.len()];
+        queued[0] = true;
         while let Some(bi) = queue.pop() {
             queued[bi] = false;
             let ctx = FunctionContext {

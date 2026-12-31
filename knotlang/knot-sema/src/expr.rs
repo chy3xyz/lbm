@@ -362,7 +362,18 @@ impl<'a> FunctionChecker<'a> {
                 let lhs_checked = self.check_expr(lhs);
                 let rhs_checked = self.check_expr(rhs);
                 let (type_op, ksir_op): (knot_types::BinaryOp, KsirBinaryOp) = binary_op(*op);
-                let ty = match check_binary(type_op, lhs_checked.ty(), rhs_checked.ty()) {
+                // Stage A `ScOp::Eq`/`Ne` is structural equality over the whole
+                // executable value universe; ABI 1 keeps its frozen scalar rules.
+                let binary_result = if self.target_abi == 2
+                    && matches!(type_op, knot_types::BinaryOp::Eq | knot_types::BinaryOp::Ne)
+                    && types_compatible(lhs_checked.ty(), rhs_checked.ty())
+                    && lhs_checked.ty().is_stage_a_executable()
+                {
+                    Ok(Type::bool())
+                } else {
+                    check_binary(type_op, lhs_checked.ty(), rhs_checked.ty())
+                };
+                let ty = match binary_result {
                     Ok(ty) => ty,
                     Err(message) => {
                         self.error(DiagnosticCode::K301, message, Some(*span));

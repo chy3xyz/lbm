@@ -4,7 +4,7 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Rust 1.85+](https://img.shields.io/badge/rustc-1.85%2B-orange.svg)](https://www.rust-lang.org/)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
-[![Tests](https://img.shields.io/badge/tests-800%20passing-success)](#testing)
+[![Tests](https://img.shields.io/badge/tests-805%20passing-success)](#testing)
 
 ![LBM 30-second demo: build, verify, run and prove an arithmetic module](docs/assets/demo.gif)
 
@@ -52,7 +52,9 @@ ship AI-produced programs inside a real trust boundary.
   adds the additive `LBM02SC\0` / ABI 2 path for value-level `struct` /
   `enum` / tuple / fixed-array / `Option` / `Result` types and an explicit,
   KSIR-hash-pinned three-source Semantic Contract section (`knot --target
-  lbm02-sc`, `lbm-sc-cli`, `knotlang/knot-sc-lower`, `sc/lbm-sc-*`). Stage B
+  lbm02-sc`, `lbm-sc-cli`, `knotlang/knot-sc-lower`, `sc/lbm-sc-*`), typed
+  JSON entry-input decoding (`lbm_sc_core::parse_typed_inputs`) and a V3 CFG
+  local-slot fixpoint. Stage B
   (additional integer widths, deterministic floats, executable `string`) and
   first-class `cap<E>` capability values remain deferred; 0.1 remains the sole
   production ABI until external review and 72-hour fuzz promotion complete.
@@ -98,7 +100,7 @@ ship AI-produced programs inside a real trust boundary.
   `gh attestation verify` for a tagged release; the release gate promotes a
   check only from valid evidence at threshold, and an external-review package
   plus pilot rollout playbook are ready (ADR-031).
-* 🧪 **Batteries included** — 800 tests, twelve cargo-fuzz targets, CI on
+* 🧪 **Batteries included** — 805 tests, twelve cargo-fuzz targets, CI on
   Linux/macOS/Windows × stable/1.85, audit/deny/SBOM gates.
 * ⚡ **Cheap to verify** — parse, verify and execute a module in single-digit
   µs; see the [honest performance vs productivity comparison](docs/guide/performance-productivity.md).
@@ -230,6 +232,8 @@ cargo run -q -p knot-vectors -- --target lbm02-sc --root . --check --replay  # S
 
 # ADR-034 Stage A: additive LBM02SC / ABI 2 (opt-in, 0.1 unchanged)
 cargo run -q -p knot-cli -- check --target lbm02-sc tests/fixtures/knot/hello.knot --json
+cargo run -q -p knot-cli -- build --target lbm02-sc tests/fixtures/knot-sc/typed-input/main.knot --out /tmp/typed.lbm02sc --json
+cargo run -q -p knot-cli -- run --target lbm02-sc /tmp/typed.lbm02sc --input '[{"x":3,"y":4},{"case":"Circle","payload":7},[10,20],[5,true],"0x0102","0xa12871fee210fb8619291eaea194581cbd2531e4b23759d225f6806923f63222"]' --json
 cargo run -q -p lbm-sc-cli -- verify /tmp/demo.lbm02sc
 ```
 
@@ -754,7 +758,7 @@ pure-Rust structural checks.
 
 ## Testing
 
-`cargo test --workspace` runs 800 tests: crate unit/integration tests (including
+`cargo test --workspace` runs 805 tests: crate unit/integration tests (including
 15 MCP protocol/round-trip tests, 4 KnotLang parser corpus tests, 18 Harmony H1–H7 tests, 11 KnotLang sema tests, KSIR codec
 round-trip/untrusted-input tests, Harmony Sema H1–H7 tests, KSIR→BSIR lowering
 rejection/determinism tests and `knot-cli` end-to-end tests) plus

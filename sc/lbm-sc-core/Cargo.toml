@@ -9,3 +9,4 @@ description = "LBM 0.2 Semantic Contract core types, canonical encoding and fail
 [dependencies]
 sha2 = "0.10"
 hex = "0.4"
+serde_json.workspace = true

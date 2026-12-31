@@ -1100,3 +1100,86 @@ fn stage_a_multi_module_links_cross_module_struct_types_deterministically() {
 
     let _ = fs::remove_dir_all(&work);
 }
+
+fn stage_a_typed_input_source() -> &'static str {
+    r#"module "knot.stage_a.inputs";
+effect PURE;
+budget fuel 100000 memory 65536 timeout 1000 input 4096 output 4096 capcalls 0;
+
+material Counter { property value: u64; state Ready; effect PURE; }
+symbol CountView { representation Scalar; source Counter; }
+meaning Compute { intent "compute deterministic result"; scope Counter; priority 1; authority Declared; evidence PURE; condition "pure state"; }
+harmony material_symbol Counter -> CountView { mapping "scalar projection"; }
+harmony symbol_meaning CountView -> Compute { condition "declared intent"; }
+harmony material_meaning Counter -> Compute { condition "pure state"; }
+
+type Point { property x: u64; property y: u64; }
+type Shape { Circle(u64); Rect; }
+
+fn main(p: Point, s: Shape, a: [u64; 2], t: (u64, bool), b: bytes, h: hash256) -> u64 {
+    let base: u64 = p.x + p.y + a[0] + a[1] + t.0 + case_of(s) + payload_of(s, Shape::Circle);
+    let hash_ok: bool = h == hash(b);
+    if hash_ok {
+        return base + 1;
+    }
+    return base;
+}
+"#
+}
+
+#[test]
+fn stage_a_run_accepts_typed_json_inputs_and_rejects_malformed() {
+    let source = temp_file(
+        "stage-a-inputs.knot",
+        stage_a_typed_input_source().as_bytes(),
+    );
+    let binary = temp_file("stage-a-inputs.lbm02sc", b"");
+    let src = source.to_string_lossy().into_owned();
+    let bin = binary.to_string_lossy().into_owned();
+
+    let (ok, stdout, stderr) = run(&[
+        "build", "--target", "lbm02-sc", "--json", "--out", &bin, &src,
+    ]);
+    assert!(ok, "stage A typed input build failed: {stdout} {stderr}");
+
+    let input = r#"[{"x":3,"y":4},{"case":"Circle","payload":7},[10,20],[5,true],"0x0102","0xa12871fee210fb8619291eaea194581cbd2531e4b23759d225f6806923f63222"]"#;
+    let (ok, stdout, stderr) = run(&[
+        "run", "--target", "lbm02-sc", "--json", "--input", input, &bin,
+    ]);
+    assert!(ok, "typed JSON input run failed: {stdout} {stderr}");
+    let executed: serde_json::Value = serde_json::from_str(&stdout).expect("valid JSON");
+    assert_eq!(executed["ok"], true);
+    // 3 + 4 + 10 + 20 + 5 + case(Circle=0) + payload(7) + hash_match(1) = 50
+    assert_eq!(executed["outputs"], serde_json::json!([50]));
+
+    let (ok, stdout, stderr) = run(&[
+        "run", "--target", "lbm02-sc", "--json", "--input", input, &src,
+    ]);
+    assert!(
+        ok,
+        "typed JSON input run from source failed: {stdout} {stderr}"
+    );
+    let from_source: serde_json::Value = serde_json::from_str(&stdout).expect("valid JSON");
+    assert_eq!(from_source["outputs"], executed["outputs"]);
+    assert_eq!(from_source["evidence_digest"], executed["evidence_digest"]);
+
+    let bad_inputs = [
+        "{}",
+        "[]",
+        r#"[{"x":3},{"case":"Circle","payload":7},[10,20],[5,true],"0x0102","0x00"]"#,
+        r#"[{"x":3,"y":4},{"case":"Rect","payload":7},[10,20],[5,true],"0x0102","0x00"]"#,
+        r#"[{"x":3,"y":4},{"case":"Circle","payload":7},[10],[5,true],"0x0102","0x00"]"#,
+        r#"[{"x":3,"y":4},{"case":"Circle","payload":7},[10,20],[5,true],"0x0","0x00"]"#,
+    ];
+    for bad in bad_inputs {
+        let (code, stdout, _) = run_with_code(&[
+            "run", "--target", "lbm02-sc", "--json", "--input", bad, &bin,
+        ]);
+        assert_eq!(code, 1, "expected rejection for `{bad}`");
+        let json: serde_json::Value = serde_json::from_str(&stdout).expect("valid envelope");
+        assert_eq!(json["ok"], false, "expected ok:false for `{bad}`");
+    }
+
+    let _ = fs::remove_file(&source);
+    let _ = fs::remove_file(&binary);
+}
