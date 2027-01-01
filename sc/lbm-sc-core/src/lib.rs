@@ -22,7 +22,8 @@ pub use input::{
     type_expression,
 };
 pub use module::{
-    compute_evidence_binding, decode_module, decode_sections, encode_module, encode_sections,
+    compute_evidence_binding, decode_module, decode_module_with_binding, decode_sections,
+    encode_module, encode_module_with_binding, encode_sections,
 };
 pub use types::{
     ABI_VERSION, AuthorityEntry, EvidenceBinding, FORMAT_VERSION, HarmonyConstraint,

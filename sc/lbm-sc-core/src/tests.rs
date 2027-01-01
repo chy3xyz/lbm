@@ -1125,3 +1125,26 @@ fn zero_allocation_length_and_canonical_equality_match_encoding() {
         );
     }
 }
+
+#[test]
+fn encode_module_with_binding_matches_separate_calls() {
+    let module = sample_module();
+    let (bytes, binding) = encode_module_with_binding(&module).expect("canonical encoding");
+    assert_eq!(bytes, encode_module(&module).expect("separate encoding"));
+    assert_eq!(
+        binding,
+        compute_evidence_binding(&module).expect("separate binding")
+    );
+    assert_eq!(binding.module_hash, module.evidence_binding.module_hash);
+    assert_eq!(
+        binding.semantic_contract_hash,
+        module.evidence_binding.semantic_contract_hash
+    );
+    assert_eq!(decode_module(&bytes).expect("roundtrip"), module);
+    let mut forged = module;
+    forged.evidence_binding.module_hash = [0u8; 32];
+    assert_eq!(
+        encode_module_with_binding(&forged).err(),
+        Some(ScError::HashMismatch)
+    );
+}

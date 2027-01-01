@@ -1627,7 +1627,7 @@ fn production_evidence_tooling_is_recorded() {
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("ADR-031"));
     assert!(roadmap.contains("Production validation evidence tooling (ADR-031)"));
-    assert!(roadmap.contains("823 passing"));
+    assert!(roadmap.contains("827 passing"));
     let gate_doc = read("docs/security/RELEASE-GATE.md");
     for needle in [
         "Optional evidence promotion",
@@ -1766,13 +1766,13 @@ fn trust_hardening_batch_is_recorded() {
 
     let readme = read("README.md");
     assert!(readme.contains("ADR-032"));
-    assert!(readme.contains("823 tests"));
+    assert!(readme.contains("827 tests"));
     let changelog = read("CHANGELOG.md");
     assert!(changelog.contains("0.1.1 trust-hardening batch (ADR-032)"));
     assert!(changelog.contains("431 total"));
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("0.1.1 trust-hardening batch (ADR-032)"));
-    assert!(roadmap.contains("823 passing"));
+    assert!(roadmap.contains("827 passing"));
 }
 
 #[test]
@@ -1860,13 +1860,13 @@ fn capability_demo_scenarios_and_sc_benchmark_gate() {
 
     let readme = read("README.md");
     assert!(readme.contains("docs/guide/DEMO-SCENARIOS.md"));
-    assert!(readme.contains("823 tests"));
+    assert!(readme.contains("827 tests"));
     assert!(readme.contains("./scripts/bench-sc.sh 2.0"));
     let changelog = read("CHANGELOG.md");
     assert!(changelog.contains("lbm-sc-bench"));
     assert!(changelog.contains("Stage A same-named and permuted helper parameters"));
     let roadmap = read("docs/ROADMAP-production.md");
-    assert!(roadmap.contains("823 passing"));
+    assert!(roadmap.contains("827 passing"));
     assert!(roadmap.contains("Capability demo scenarios"));
     assert!(
         read("docs/guide/KNOTLANG.md").contains("Capability demos and 0.2 performance baseline")
@@ -2139,4 +2139,32 @@ fn zero_allocation_stage_a_value_metering() {
             .contains("zero_allocation_length_and_canonical_equality_match_encoding")
     );
     assert!(read("CHANGELOG.md").contains("Zero-allocation canonical value metering"));
+}
+
+#[test]
+fn single_pass_canonical_encoding_and_binding_reuse() {
+    let core = read("sc/lbm-sc-core/src/lib.rs");
+    assert!(core.contains("encode_module_with_binding"));
+    assert!(core.contains("decode_module_with_binding"));
+    let module = read("sc/lbm-sc-core/src/module.rs");
+    assert!(module.contains("fn binding_from_content"));
+    assert!(module.contains("pub fn encode_module_with_binding"));
+    assert!(module.contains("pub fn decode_module_with_binding"));
+    let verifier = read("sc/lbm-sc-verifier/src/lib.rs");
+    assert!(verifier.contains("decode_module_with_binding(bytes)"));
+    assert!(verifier.contains("verify_decoded(&module, policy, Some(binding))"));
+    assert!(verifier.contains("verify_decoded(module, policy, None)"));
+    let checks = read("sc/lbm-sc-verifier/src/checks.rs");
+    assert!(checks.contains("pub(crate) fn check_v1_canonical"));
+    assert!(checks.contains("encode_module_with_binding(module)"));
+    assert!(checks.contains("computed_contract_hash: Option<&ScHash>"));
+    assert!(
+        read("sc/lbm-sc-core/src/tests.rs")
+            .contains("encode_module_with_binding_matches_separate_calls")
+    );
+    assert!(
+        read("sc/lbm-sc-verifier/src/tests.rs")
+            .contains("byte_and_module_verification_agree_with_single_pass_binding")
+    );
+    assert!(read("CHANGELOG.md").contains("Single-pass canonical encoding"));
 }

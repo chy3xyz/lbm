@@ -3,21 +3,15 @@
 use std::collections::BTreeSet;
 
 use lbm_sc_core::{
-    ABI_VERSION, FORMAT_VERSION, MAGIC, MAX_ARRAY_LEN, MAX_CONSTANT_BYTES, MAX_CONTRACT_ENTRIES,
-    MAX_DEPTH, MAX_FUNCTIONS, MAX_TYPE_COUNT, MAX_VALUE_BYTES, ScError, ScModule, ScOp, ScType,
-    ScValue, SemanticDomain, SemanticTypeEntry, TypeDescriptor, canonical_contract_bytes,
-    decode_sections, decode_value_exact, descriptor_depth, encode_module, encode_value,
-    semantic_contract_hash, type_depth, value_matches_type,
+    ABI_VERSION, EvidenceBinding, FORMAT_VERSION, MAGIC, MAX_ARRAY_LEN, MAX_CONSTANT_BYTES,
+    MAX_CONTRACT_ENTRIES, MAX_DEPTH, MAX_FUNCTIONS, MAX_TYPE_COUNT, MAX_VALUE_BYTES, ScError,
+    ScHash, ScModule, ScOp, ScType, ScValue, SemanticDomain, SemanticTypeEntry, TypeDescriptor,
+    canonical_contract_bytes, decode_sections, decode_value_exact, descriptor_depth,
+    encode_module_with_binding, encode_value, semantic_contract_hash, type_depth,
+    value_matches_type,
 };
 
 use crate::VerifyPolicy;
-
-/// Compute the canonical `module_hash` without naming core's unexported binding type.
-pub(crate) fn binding_of(module: &ScModule) -> Option<[u8; 32]> {
-    lbm_sc_core::compute_evidence_binding(module)
-        .ok()
-        .map(|b| b.module_hash)
-}
 
 /// Local equivalent of core's private `MAX_FIELDS`.
 pub(crate) const MAX_FIELDS: usize = 1024;
@@ -219,7 +213,13 @@ pub(crate) fn check_v1_bytes(bytes: &[u8], failures: &mut Vec<String>) {
 }
 
 /// V1: canonical re-encoding of the module's section framing.
-pub(crate) fn check_v1_module(module: &ScModule, failures: &mut Vec<String>) {
+/// V1 count limits plus the canonical encode/framing check when no binding was
+/// computed by the byte-level decoder. The resulting binding is reused by V5/V9.
+pub(crate) fn check_v1_canonical(
+    module: &ScModule,
+    decoded_binding: Option<EvidenceBinding>,
+    failures: &mut Vec<String>,
+) -> Option<EvidenceBinding> {
     if module.type_table.len() > MAX_TYPE_COUNT {
         failures.push(format!(
             "V1: TYPE_TABLE count {} exceeds MAX_TYPE_COUNT ({MAX_TYPE_COUNT})",
@@ -232,22 +232,31 @@ pub(crate) fn check_v1_module(module: &ScModule, failures: &mut Vec<String>) {
             module.functions.len()
         ));
     }
-    match encode_module(module) {
-        Ok(bytes) => {
+    // A binding returned by `decode_module_with_binding` proves the exact
+    // canonical byte round-trip, so V1 framing needs no second encode pass.
+    if let Some(binding) = decoded_binding {
+        return Some(binding);
+    }
+    match encode_module_with_binding(module) {
+        Ok((bytes, binding)) => {
             let version_end = 9 + FORMAT_VERSION.len();
             let abi_end = version_end + 2;
             if let Err(err) = decode_sections(&bytes[abi_end..]) {
                 failures.push(format!("V1: canonical section framing rejected: {err}"));
             }
+            Some(binding)
         }
-        Err(ScError::HashMismatch) => { /* V9 reports the binding mismatch. */ }
+        Err(ScError::HashMismatch) => None, /* V9 reports the binding mismatch. */
         Err(
             ScError::DepthExceeded
             | ScError::InvalidTypeIndex
             | ScError::LimitExceeded
             | ScError::TypeMismatch,
-        ) => { /* V2/V3/V4 report structural canonicality failures. */ }
-        Err(err) => failures.push(format!("V1: canonical module encoding rejected: {err}")),
+        ) => None, /* V2/V3/V4 report structural canonicality failures. */
+        Err(err) => {
+            failures.push(format!("V1: canonical module encoding rejected: {err}"));
+            None
+        }
     }
 }
 
@@ -387,13 +396,21 @@ pub(crate) fn check_v4(module: &ScModule, failures: &mut Vec<String>) {
 }
 
 /// V5: canonical semantic contract, hash binding and domain/type compatibility.
-pub(crate) fn check_v5(module: &ScModule, failures: &mut Vec<String>) {
+pub(crate) fn check_v5(
+    module: &ScModule,
+    computed_contract_hash: Option<&ScHash>,
+    failures: &mut Vec<String>,
+) {
     let contract = &module.contract;
     match canonical_contract_bytes(contract) {
         Ok(_) => {}
         Err(err) => failures.push(format!("V5: SEMANTIC_CONTRACT not canonical: {err}")),
     }
-    match semantic_contract_hash(contract) {
+    let hash = match computed_contract_hash {
+        Some(hash) => Ok(*hash),
+        None => semantic_contract_hash(contract),
+    };
+    match hash {
         Ok(hash) if hash != module.evidence_binding.semantic_contract_hash => {
             failures.push(format!(
                 "V5: semantic_contract_hash mismatch: computed {}, declared {}",

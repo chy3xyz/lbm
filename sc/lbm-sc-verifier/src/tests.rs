@@ -5,8 +5,8 @@ use lbm_sc_core::{
     MAGIC, MAX_ARRAY_LEN, MAX_DEPTH, MAX_LOCAL_SLOTS, ProvenanceEntry, ScBlock, ScBudget,
     ScCapabilityGrant, ScEffectTable, ScFunction, ScHash, ScHeader, ScInstr, ScModule, ScOp,
     ScSpan, ScType, ScValue, SemanticContract, SemanticDomain, SemanticTypeEntry, TypeDescriptor,
-    compute_evidence_binding, decode_module, decode_sections, encode_module, encode_sections,
-    encode_value, sha256_domain,
+    compute_evidence_binding, decode_module, decode_module_with_binding, decode_sections,
+    encode_module, encode_sections, encode_value, sha256_domain,
 };
 
 use crate::checks::{self, MAX_FUEL_CEILING};
@@ -1238,5 +1238,27 @@ fn local_slot_fixpoint_propagates_through_branch_and_join() {
             .iter()
             .any(|f| f.contains("not initialized on all paths")),
         "failures: {failures:?}"
+    );
+}
+
+#[test]
+fn byte_and_module_verification_agree_with_single_pass_binding() {
+    let valid = encoded(&rebind(module()));
+    let (decoded, binding) = decode_module_with_binding(&valid).expect("canonical decode");
+    assert_eq!(binding, compute_evidence_binding(&decoded).unwrap());
+    let via_bytes = verify(&valid, &policy()).expect("byte-level verify");
+    let via_module = verify_module(&decoded, &policy()).expect("module-level verify");
+    assert_eq!(via_bytes.report(), via_module.report());
+    assert_eq!(via_bytes.module().clone(), decoded);
+
+    // A canonical binary that passes decode but violates a V2..V9 rule must
+    // yield the same diagnostics through both entry points.
+    let mut bad = module();
+    bad.budget.fuel = MAX_FUEL_CEILING + 1;
+    let bad_bytes = encoded(&rebind(bad));
+    let bad_decoded = decode_module(&bad_bytes).expect("canonical decode");
+    assert_eq!(
+        verify(&bad_bytes, &policy()).err(),
+        verify_module(&bad_decoded, &policy()).err()
     );
 }

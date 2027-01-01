@@ -1,7 +1,7 @@
 //! Section framing, module canonical encoding and fail-closed module decoding.
 
 use crate::contract::{
-    MODULE_HASH_DOMAIN, canonical_contract_bytes, decode_contract_bytes, semantic_contract_hash,
+    CONTRACT_HASH_DOMAIN, MODULE_HASH_DOMAIN, canonical_contract_bytes, decode_contract_bytes,
     sha256_domain,
 };
 use crate::reader::{Reader, Writer};
@@ -11,7 +11,7 @@ use crate::types::{
     MAX_TYPE_COUNT, MAX_VALUE_BYTES, SECTION_BUDGET, SECTION_CONSTANT_POOL, SECTION_EFFECTS,
     SECTION_EVIDENCE_BINDING, SECTION_FUNCTIONS, SECTION_HEADER, SECTION_SEMANTIC_CONTRACT,
     SECTION_TYPE_TABLE, ScBlock, ScBudget, ScCapabilityGrant, ScEffectTable, ScError, ScFunction,
-    ScHeader, ScInstr, ScModule, ScOp, ScType, ScValue, TypeDescriptor,
+    ScHash, ScHeader, ScInstr, ScModule, ScOp, ScType, ScValue, TypeDescriptor,
 };
 use crate::value::{
     decode_descriptor, decode_sc_type, decode_value_exact, descriptor_depth, encode_descriptor,
@@ -120,6 +120,24 @@ pub fn decode_sections(bytes: &[u8]) -> Result<Vec<(u32, Vec<u8>)>, ScError> {
     Ok(out)
 }
 
+/// Derive the evidence binding from already encoded canonical content sections.
+fn binding_from_content(
+    content: &[(u32, Vec<u8>)],
+    ksir_hash: ScHash,
+) -> Result<EvidenceBinding, ScError> {
+    let canonical_section_bytes = encode_sections(content)?;
+    let contract_bytes = content
+        .iter()
+        .find(|(code, _)| *code == SECTION_SEMANTIC_CONTRACT)
+        .map(|(_, payload)| payload.as_slice())
+        .ok_or(ScError::InvalidContract)?;
+    Ok(EvidenceBinding {
+        ksir_hash,
+        semantic_contract_hash: sha256_domain(CONTRACT_HASH_DOMAIN, contract_bytes),
+        module_hash: sha256_domain(MODULE_HASH_DOMAIN, &canonical_section_bytes),
+    })
+}
+
 /// Recompute the canonical [`EvidenceBinding`] for `module` from its content.
 ///
 /// `module_hash` is `SHA256("LBM02SC-MODULE-V0.1" || canonical_section_bytes)`,
@@ -129,27 +147,28 @@ pub fn decode_sections(bytes: &[u8]) -> Result<Vec<(u32, Vec<u8>)>, ScError> {
 /// modification of section 8 is still detected by the binding equality check.
 pub fn compute_evidence_binding(module: &ScModule) -> Result<EvidenceBinding, ScError> {
     let content = content_sections(module)?;
-    let canonical_section_bytes = encode_sections(&content)?;
-    Ok(EvidenceBinding {
-        ksir_hash: module.contract.ksir_hash,
-        semantic_contract_hash: semantic_contract_hash(&module.contract)?,
-        module_hash: sha256_domain(MODULE_HASH_DOMAIN, &canonical_section_bytes),
-    })
+    binding_from_content(&content, module.contract.ksir_hash)
 }
 
-/// Encode a complete canonical `LBM02SC` binary.
+/// Encode a complete canonical `LBM02SC` binary and return its recomputed
+/// [`EvidenceBinding`] from the same canonical section pass.
 ///
 /// Fails with [`ScError::HashMismatch`] unless `module.evidence_binding` equals
-/// [`compute_evidence_binding`], so the evidence binding can never be forged.
-pub fn encode_module(module: &ScModule) -> Result<Vec<u8>, ScError> {
-    let expected = compute_evidence_binding(module)?;
+/// the recomputed binding, so the evidence binding can never be forged.
+/// Callers that also need the hashes (e.g. the verifier) can use this single
+/// pass instead of calling [`encode_module`] and [`compute_evidence_binding`]
+/// separately.
+pub fn encode_module_with_binding(
+    module: &ScModule,
+) -> Result<(Vec<u8>, EvidenceBinding), ScError> {
+    let mut sections = content_sections(module)?;
+    let expected = binding_from_content(&sections, module.contract.ksir_hash)?;
     if module.evidence_binding != expected {
         return Err(ScError::HashMismatch);
     }
-    let mut sections = content_sections(module)?;
     sections.push((
         SECTION_EVIDENCE_BINDING,
-        encode_evidence_binding(&module.evidence_binding)?,
+        encode_evidence_binding(&expected)?,
     ));
     let section_bytes = encode_sections(&sections)?;
     let mut out = Vec::with_capacity(MAGIC.len() + 2 + section_bytes.len());
@@ -160,7 +179,15 @@ pub fn encode_module(module: &ScModule) -> Result<Vec<u8>, ScError> {
     out.extend_from_slice(version);
     out.extend_from_slice(&ABI_VERSION.to_le_bytes());
     out.extend_from_slice(&section_bytes);
-    Ok(out)
+    Ok((out, expected))
+}
+
+/// Encode a complete canonical `LBM02SC` binary.
+///
+/// Fails with [`ScError::HashMismatch`] unless `module.evidence_binding` equals
+/// [`compute_evidence_binding`], so the evidence binding can never be forged.
+pub fn encode_module(module: &ScModule) -> Result<Vec<u8>, ScError> {
+    encode_module_with_binding(module).map(|(bytes, _)| bytes)
 }
 
 /// Fail-closed structural and hash-consistency decoder for `LBM02SC` binaries.
@@ -169,6 +196,14 @@ pub fn encode_module(module: &ScModule) -> Result<Vec<u8>, ScError> {
 /// canonical round-trip and evidence binding. Full V1–V9 semantic verification
 /// is the responsibility of `lbm-sc-verifier`.
 pub fn decode_module(bytes: &[u8]) -> Result<ScModule, ScError> {
+    decode_module_with_binding(bytes).map(|(module, _)| module)
+}
+
+/// [`decode_module`] plus the recomputed canonical [`EvidenceBinding`].
+///
+/// Returning the binding from the same canonical encoding pass lets the
+/// verifier reuse it without re-encoding the module a second time.
+pub fn decode_module_with_binding(bytes: &[u8]) -> Result<(ScModule, EvidenceBinding), ScError> {
     if !bytes.starts_with(MAGIC) {
         return if bytes.starts_with(b"LBM0") {
             Err(ScError::UnsupportedFormat)
@@ -241,13 +276,14 @@ pub fn decode_module(bytes: &[u8]) -> Result<ScModule, ScError> {
         effects,
         evidence_binding,
     };
-    if module.evidence_binding != compute_evidence_binding(&module)? {
+    let (encoded, binding) = encode_module_with_binding(&module)?;
+    if module.evidence_binding != binding {
         return Err(ScError::HashMismatch);
     }
-    if encode_module(&module)? != bytes {
+    if encoded != bytes {
         return Err(ScError::InvalidContract);
     }
-    Ok(module)
+    Ok((module, binding))
 }
 
 fn content_sections(module: &ScModule) -> Result<Vec<(u32, Vec<u8>)>, ScError> {

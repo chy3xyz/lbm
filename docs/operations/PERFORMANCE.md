@@ -112,6 +112,12 @@ Interpretation:
   `value_encoded_len` and `canonical_eq_values` share the `ValueSink` path
   with `encode_value`, and `digest_outputs` streams directly into SHA-256.
   Fuel, memory accounting, traps, hashes and evidence digests are unchanged.
+* Byte-level verification and decoding avoid repeated canonical encoding:
+  `encode_module_with_binding` / `decode_module_with_binding` compute the
+  canonical section bytes and `EvidenceBinding` in a single pass, and
+  `lbm_sc_verifier::verify` reuses that binding for V1/V5/V9. Local
+  `sc_decode_module` improved 34763 → 18320 ns/op and `sc_verify_binary`
+  82950 → 37282 ns/op, with byte-identical hashes and diagnostics.
 * `scripts/check.sh` runs `--skip-competitors` so CI verifies output
   agreement and tool health without depending on external language runtimes.
   Regenerate `bench/compare-report.*` on a reference host before quoting

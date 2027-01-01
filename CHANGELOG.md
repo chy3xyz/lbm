@@ -10,6 +10,17 @@ with every entry.
 
 ### Added
 
+- **Single-pass canonical encoding and binding reuse in the 0.2 TCB.**
+  `lbm_sc_core::encode_module_with_binding` produces the canonical binary and
+  recomputed `EvidenceBinding` from one `content_sections` pass, and
+  `decode_module_with_binding` returns the binding proved by the exact
+  canonical byte round-trip. `lbm_sc_verifier::verify` now reuses that binding
+  so V1/V5/V9 no longer re-encode the module; `verify_module` still re-encodes
+  once for arbitrary decoded modules. Local `sc_decode_module` improves from
+  34763 → 18320 ns/op (1.9×) and `sc_verify_binary` from 82950 → 37282 ns/op
+  (2.2×), with byte-identical hashes, diagnostics and verification decisions.
+  827 tests total; frozen baselines unchanged.
+
 - **Zero-allocation canonical value metering in the 0.2 interpreter.**
   `lbm_sc_core::value_encoded_len` and `canonical_eq_values` share the same
   `ValueSink` encoding path as `encode_value`, producing the exact canonical
@@ -21,7 +32,7 @@ with every entry.
   Local `sc_run_verified` improves from 2308 → 790 ns/op (2.9×) and the
   cross-language Stage A hot kernel from 1374 → 451 ns/step (3.0×, now faster
   than 0.1's 678 ns/step); fuel, memory accounting, traps, hashes and evidence
-  digests are byte-identical. 823 tests total; frozen baselines unchanged.
+  digests are byte-identical. 827 tests total; frozen baselines unchanged.
 
 - **Cross-language performance comparison and evidence-path optimizations.**
   `bench/harness` (`lbm-compare`, schema `lbm-compare/1`) and
@@ -43,7 +54,7 @@ with every entry.
   without an intermediate payload buffer (`sc_digest_outputs` 284 → 124
   ns/op), and `lbm_sc_runtime::evidence::canonical_evidence_json` formats
   directly into its single output buffer; both are byte-identical to the
-  previous hashes and evidence digests. 823 tests total; frozen baselines
+  previous hashes and evidence digests. 827 tests total; frozen baselines
   unchanged.
 
 - **Stage A self-described entry signature and runnable input template.**

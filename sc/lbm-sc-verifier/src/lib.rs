@@ -30,7 +30,7 @@ mod stack;
 #[cfg(test)]
 mod tests;
 
-use lbm_sc_core::{ScError, ScModule, decode_module, semantic_contract_hash};
+use lbm_sc_core::{EvidenceBinding, ScError, ScModule, decode_module_with_binding};
 
 /// Version of this verifier, recorded in execution evidence.
 pub const VERIFIER_VERSION: &str = "0.2.0";
@@ -103,8 +103,8 @@ pub fn verify(bytes: &[u8], policy: &VerifyPolicy) -> Result<VerifiedModule, Vec
     if !failures.is_empty() {
         return Err(failures);
     }
-    match decode_module(bytes) {
-        Ok(module) => verify_module(&module, policy),
+    match decode_module_with_binding(bytes) {
+        Ok((module, binding)) => verify_decoded(&module, policy, Some(binding)),
         Err(err) => {
             failures.push(classify_decode_error(err));
             Err(failures)
@@ -121,26 +121,45 @@ pub fn verify_module(
     module: &ScModule,
     policy: &VerifyPolicy,
 ) -> Result<VerifiedModule, Vec<String>> {
-    let binding = checks::binding_of(module);
-    let computed_module_hash = binding.unwrap_or(module.evidence_binding.module_hash);
-    let computed_contract_hash = semantic_contract_hash(&module.contract)
-        .unwrap_or(module.evidence_binding.semantic_contract_hash);
+    verify_decoded(module, policy, None)
+}
 
+fn verify_decoded(
+    module: &ScModule,
+    policy: &VerifyPolicy,
+    decoded_binding: Option<EvidenceBinding>,
+) -> Result<VerifiedModule, Vec<String>> {
     let mut failures = Vec::new();
-    checks::check_v1_module(module, &mut failures);
+    // Either the byte-level decoder already proved canonical framing and
+    // computed the binding, or one canonical encode pass supplies both.
+    let binding = checks::check_v1_canonical(module, decoded_binding, &mut failures);
     checks::check_v2(module, policy, &mut failures);
     stack::check_functions(module, &mut failures);
     checks::check_v4(module, &mut failures);
-    checks::check_v5(module, &mut failures);
+    checks::check_v5(
+        module,
+        binding.as_ref().map(|b| &b.semantic_contract_hash),
+        &mut failures,
+    );
     checks::check_v6(module, &mut failures);
     checks::check_v7(module, policy, &mut failures);
     checks::check_v8(module, policy, &mut failures);
-    checks::check_v9(module, binding.as_ref(), &mut failures);
+    checks::check_v9(
+        module,
+        binding.as_ref().map(|b| &b.module_hash),
+        &mut failures,
+    );
 
     let report = VerificationReport {
         accepted: failures.is_empty(),
-        module_hash: computed_module_hash,
-        semantic_contract_hash: computed_contract_hash,
+        module_hash: binding
+            .as_ref()
+            .map(|b| b.module_hash)
+            .unwrap_or(module.evidence_binding.module_hash),
+        semantic_contract_hash: binding
+            .as_ref()
+            .map(|b| b.semantic_contract_hash)
+            .unwrap_or(module.evidence_binding.semantic_contract_hash),
         failures,
     };
     if report.accepted {
