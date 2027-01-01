@@ -4,7 +4,7 @@ use sha2::{Digest, Sha256};
 
 use lbm_sc_core::{
     MAX_VALUE_BYTES, ScError, ScHash, ScModule, ScOp, ScTrap, ScType, ScValue, TypeDescriptor,
-    encode_value, value_matches_type,
+    canonical_eq_values, value_encoded_len, value_matches_type,
 };
 
 use crate::evidence::build_evidence;
@@ -100,7 +100,7 @@ fn resolved_type(index: u32, table: &[TypeDescriptor]) -> Result<ScType, ScTrap>
 }
 
 fn value_has_type(value: &ScValue, ty: &ScType, table: &[TypeDescriptor]) -> Result<bool, ScTrap> {
-    encode_value(value, table).map_err(map_core_error)?;
+    value_encoded_len(value, table).map_err(map_core_error)?;
     let ok = value_matches_type(value, ty, table).map_err(map_core_error)?;
     if !ok {
         return Ok(false);
@@ -111,9 +111,13 @@ fn value_has_type(value: &ScValue, ty: &ScType, table: &[TypeDescriptor]) -> Res
     Ok(true)
 }
 
+/// Validate both operands' canonical encodings, then compare their tagged trees
+/// structurally. `encode_value` is injective on valid values, so this is
+/// byte-identical to comparing encoded buffers without allocating.
 fn canonical_eq(a: &ScValue, b: &ScValue, table: &[TypeDescriptor]) -> Result<bool, ScTrap> {
-    Ok(encode_value(a, table).map_err(map_core_error)?
-        == encode_value(b, table).map_err(map_core_error)?)
+    value_encoded_len(a, table).map_err(map_core_error)?;
+    value_encoded_len(b, table).map_err(map_core_error)?;
+    Ok(canonical_eq_values(a, b))
 }
 
 impl Machine<'_> {
@@ -129,18 +133,17 @@ impl Machine<'_> {
     }
 
     fn push(&mut self, value: ScValue) -> Result<(), ScTrap> {
-        let encoded = encode_value(&value, &self.module.type_table).map_err(map_core_error)?;
-        if encoded.len() > MAX_VALUE_BYTES {
+        let len = value_encoded_len(&value, &self.module.type_table).map_err(map_core_error)?;
+        if len > MAX_VALUE_BYTES {
             return Err(ScTrap::BudgetExhausted);
         }
-        let len = encoded.len() as u64;
-        let next = self.memory_used.saturating_add(len);
+        let next = self.memory_used.saturating_add(len as u64);
         if next > self.memory_limit {
             return Err(ScTrap::BudgetExhausted);
         }
         self.memory_used = next;
         self.memory_peak = self.memory_peak.max(next);
-        self.lengths.push(encoded.len());
+        self.lengths.push(len);
         self.stack.push(value);
         Ok(())
     }
@@ -155,9 +158,9 @@ impl Machine<'_> {
     /// Store into a local slot, replacing any previous value and keeping the
     /// exact metered memory accounting for both the slot and the operand stack.
     fn store_local(&mut self, index: usize, value: ScValue) -> Result<(), ScTrap> {
-        let encoded = encode_value(&value, &self.module.type_table).map_err(map_core_error)?;
-        let len = encoded.len() as u64;
-        if len > MAX_VALUE_BYTES as u64 {
+        let len = value_encoded_len(&value, &self.module.type_table).map_err(map_core_error)?;
+        let len_u64 = len as u64;
+        if len_u64 > MAX_VALUE_BYTES as u64 {
             return Err(ScTrap::BudgetExhausted);
         }
         if index >= lbm_sc_core::MAX_LOCAL_SLOTS {
@@ -168,7 +171,7 @@ impl Machine<'_> {
         } else {
             0
         };
-        let next = self.memory_used.saturating_sub(old).saturating_add(len);
+        let next = self.memory_used.saturating_sub(old).saturating_add(len_u64);
         if next > self.memory_limit {
             return Err(ScTrap::BudgetExhausted);
         }
@@ -179,7 +182,7 @@ impl Machine<'_> {
         self.memory_used = next;
         self.memory_peak = self.memory_peak.max(next);
         self.locals[index] = value;
-        self.local_lengths[index] = encoded.len();
+        self.local_lengths[index] = len;
         Ok(())
     }
 
@@ -198,8 +201,9 @@ impl Machine<'_> {
         }
         let mut input_bytes = 0usize;
         for (value, param_ty) in inputs.iter().zip(entry.params.iter()) {
-            let encoded = encode_value(value, &self.module.type_table).map_err(map_core_error)?;
-            input_bytes = input_bytes.saturating_add(encoded.len());
+            let encoded_len =
+                value_encoded_len(value, &self.module.type_table).map_err(map_core_error)?;
+            input_bytes = input_bytes.saturating_add(encoded_len);
             if input_bytes as u64 > self.module.budget.input {
                 return Err(ScTrap::BudgetExhausted);
             }
@@ -502,7 +506,7 @@ impl Machine<'_> {
                     return Err(ScTrap::TypeMismatch);
                 };
                 let value = self.pop()?;
-                encode_value(&value, table).map_err(map_core_error)?;
+                value_encoded_len(&value, table).map_err(map_core_error)?;
                 let ScValue::Array(vidx, elems) = value else {
                     return Err(ScTrap::TypeMismatch);
                 };
@@ -521,7 +525,7 @@ impl Machine<'_> {
                     return Err(ScTrap::TypeMismatch);
                 };
                 let value = self.pop()?;
-                encode_value(&value, table).map_err(map_core_error)?;
+                value_encoded_len(&value, table).map_err(map_core_error)?;
                 let ScValue::Array(vidx, elems) = value else {
                     return Err(ScTrap::TypeMismatch);
                 };

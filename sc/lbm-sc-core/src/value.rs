@@ -250,6 +250,56 @@ fn value_matches_type_inner(
     Ok(ok)
 }
 
+/// Sink shared by canonical value encoding and zero-allocation length metering.
+/// Both paths execute the exact same validation and length-limit checks.
+trait ValueSink {
+    fn write(&mut self, raw: &[u8], max_total: usize) -> Result<(), ScError>;
+    fn byte(&mut self, byte: u8, max_total: usize) -> Result<(), ScError> {
+        self.write(&[byte], max_total)
+    }
+    fn u32_le(&mut self, val: u32, max_total: usize) -> Result<(), ScError> {
+        self.write(&val.to_le_bytes(), max_total)
+    }
+    fn u64_le(&mut self, val: u64, max_total: usize) -> Result<(), ScError> {
+        self.write(&val.to_le_bytes(), max_total)
+    }
+    fn hash(&mut self, hash: &ScHash, max_total: usize) -> Result<(), ScError> {
+        self.write(hash, max_total)
+    }
+}
+
+impl ValueSink for Writer {
+    fn write(&mut self, raw: &[u8], max_total: usize) -> Result<(), ScError> {
+        Writer::bytes(self, raw, max_total)
+    }
+}
+
+impl ValueSink for Sha256 {
+    fn write(&mut self, raw: &[u8], _max_total: usize) -> Result<(), ScError> {
+        Sha256::update(self, raw);
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct LenSink {
+    total: usize,
+}
+
+impl ValueSink for LenSink {
+    fn write(&mut self, raw: &[u8], max_total: usize) -> Result<(), ScError> {
+        let next = self
+            .total
+            .checked_add(raw.len())
+            .ok_or(ScError::LengthOverflow)?;
+        if next > max_total {
+            return Err(ScError::LimitExceeded);
+        }
+        self.total = next;
+        Ok(())
+    }
+}
+
 /// Canonical alignment-free tagged-tree encoding of a [`ScValue`].
 pub fn encode_value(value: &ScValue, type_table: &[TypeDescriptor]) -> Result<Vec<u8>, ScError> {
     let mut w = Writer::new();
@@ -257,11 +307,64 @@ pub fn encode_value(value: &ScValue, type_table: &[TypeDescriptor]) -> Result<Ve
     Ok(w.into_bytes())
 }
 
-fn encode_value_inner(
+/// Exact canonical encoded byte length of `value` without allocating a buffer.
+/// Performs the same fail-closed validation and `MAX_VALUE_BYTES` checks as
+/// [`encode_value`], so it is safe for runtime memory metering.
+pub fn value_encoded_len(value: &ScValue, type_table: &[TypeDescriptor]) -> Result<usize, ScError> {
+    let mut sink = LenSink::default();
+    encode_value_inner(value, type_table, 1, &mut sink)?;
+    Ok(sink.total)
+}
+
+/// Compare two valid [`ScValue`]s for canonical encoding equality without
+/// allocating intermediate byte buffers. Each operand must first pass
+/// [`value_encoded_len`] (or [`encode_value`]) validation.
+pub fn canonical_eq_values(a: &ScValue, b: &ScValue) -> bool {
+    match (a, b) {
+        (ScValue::Unit, ScValue::Unit) => true,
+        (ScValue::Bool(x), ScValue::Bool(y)) => x == y,
+        (ScValue::U64(x), ScValue::U64(y)) => x == y,
+        (ScValue::Bytes(x), ScValue::Bytes(y)) => x == y,
+        (ScValue::Hash256(x), ScValue::Hash256(y)) => x == y,
+        (ScValue::Struct(xi, xf), ScValue::Struct(yi, yf)) => {
+            xi == yi
+                && xf.len() == yf.len()
+                && xf
+                    .iter()
+                    .zip(yf.iter())
+                    .all(|(x, y)| canonical_eq_values(x, y))
+        }
+        (ScValue::Enum(xi, xv, xp), ScValue::Enum(yi, yv, yp)) => {
+            xi == yi
+                && xv == yv
+                && match (xp, yp) {
+                    (None, None) => true,
+                    (Some(x), Some(y)) => canonical_eq_values(x, y),
+                    _ => false,
+                }
+        }
+        (ScValue::Tuple(x), ScValue::Tuple(y)) => {
+            x.len() == y.len()
+                && x.iter()
+                    .zip(y.iter())
+                    .all(|(a, b)| canonical_eq_values(a, b))
+        }
+        (ScValue::Array(xi, x), ScValue::Array(yi, y)) => {
+            xi == yi
+                && x.len() == y.len()
+                && x.iter()
+                    .zip(y.iter())
+                    .all(|(a, b)| canonical_eq_values(a, b))
+        }
+        _ => false,
+    }
+}
+
+fn encode_value_inner<S: ValueSink>(
     value: &ScValue,
     type_table: &[TypeDescriptor],
     depth: usize,
-    w: &mut Writer,
+    w: &mut S,
 ) -> Result<(), ScError> {
     if depth > MAX_DEPTH {
         return Err(ScError::DepthExceeded);
@@ -280,7 +383,7 @@ fn encode_value_inner(
             let len = u64::try_from(raw.len()).map_err(|_| ScError::LengthOverflow)?;
             w.byte(TAG_BYTES, MAX_VALUE_BYTES)?;
             w.u64_le(len, MAX_VALUE_BYTES)?;
-            w.bytes(raw, MAX_VALUE_BYTES)
+            w.write(raw, MAX_VALUE_BYTES)
         }
         ScValue::Hash256(hash) => {
             w.byte(TAG_HASH256, MAX_VALUE_BYTES)?;
@@ -489,17 +592,17 @@ pub fn digest_outputs(
     type_table: &[TypeDescriptor],
 ) -> Result<ScHash, ScError> {
     // Stream the canonical payload into SHA-256: domain || count || (len || encoded)*.
-    // This is byte-identical to assembling the payload first, without the extra
-    // payload buffer or copy on every verified execution.
+    // Both length metering and encoding stream into the same hasher, so no
+    // intermediate payload or per-output value buffer is allocated.
     let mut hasher = Sha256::new();
     hasher.update(OUTPUTS_HASH_DOMAIN.as_bytes());
     let count = u32::try_from(outputs.len()).map_err(|_| ScError::LimitExceeded)?;
     hasher.update(count.to_le_bytes());
     for output in outputs {
-        let encoded = encode_value(output, type_table)?;
-        let len = u32::try_from(encoded.len()).map_err(|_| ScError::LimitExceeded)?;
+        let len = value_encoded_len(output, type_table)?;
+        let len = u32::try_from(len).map_err(|_| ScError::LimitExceeded)?;
         hasher.update(len.to_le_bytes());
-        hasher.update(&encoded);
+        encode_value_inner(output, type_table, 1, &mut hasher)?;
     }
     let digest = hasher.finalize();
     let mut out = [0u8; 32];

@@ -85,31 +85,33 @@ Two tiers avoid conflating start-up with execution:
 Observed on `macos/aarch64` (rustc 1.100.1, clang 21, Python 3.13.12,
 Node 22.23.4, Bun 1.4.5, LuaJIT; see `bench/compare-report.md`):
 
-| KnotLang 0.1 (LBM ABI 1) | 2630.0 | 628 | 157.0 |
-| KnotLang 0.2 Stage A (LBM02SC ABI 2) | 2217.4 | 1211 | 302.8 |
-| Rust (rustc -O) | 2476.7 | 4 | 1.0 |
-| C (clang -O2) | 1454.7 | 4 | 1.0 |
-| LuaJIT | 2614.2 | 9 | 2.2 |
-| Node.js (V8) | 24396.7 | 26 | 6.5 |
-| Bun (JavaScriptCore/V8) | 6238.0 | 7 | 1.8 |
-| Python 3 | 29656.3 | 54 | 13.5 |
+| Implementation | Cold single (µs) | Kernel (ns/step) | × fastest |
+|---|---:|---:|---:|
+| KnotLang 0.1 (LBM ABI 1) | 2001.1 | 652 | 163.0 |
+| KnotLang 0.2 Stage A (LBM02SC ABI 2) | 2918.5 | 449 | 112.2 |
+| Rust (rustc -O) | 1627.0 | 4 | 1.0 |
+| C (clang -O2) | 1468.8 | 4 | 1.0 |
+| LuaJIT | 3243.1 | 7 | 1.8 |
+| Node.js (V8) | 27382.0 | 32 | 8.0 |
+| Bun (JavaScriptCore/V8) | 7965.0 | 8 | 2.0 |
+| Python 3 | 34097.3 | 64 | 16.0 |
 
 Interpretation:
 
-* Cold start of KnotLang (`~2.2–3.1 ms`) is in the same range as native C /
-  Rust and roughly **9–13× faster** than Python / Node.js on this host,
+* Cold start of KnotLang (`~2.0–2.9 ms`) is in the same range as native C /
+  Rust and roughly **9–14× faster** than Python / Node.js on this host,
   because the release CLI is a single statically linked binary without a
   VM start-up.
 * Hot `kernel_ns` is **not** instruction-level equivalence: every KnotLang
   call executes a verified, fuel/memory-metered module and emits a
   deterministic evidence record, while competitor numbers measure an
-  unverified in-process function. The 157× / 303× ratio is the current
-  price of that trust boundary plus an interpreter, and is the target for
-  future lowering/execution optimizations.
-* Stage A is ~1.8× slower than frozen 0.1 on this scalar workload because
-  it additionally checks structured value types, binds the semantic contract
-  hash and reports metered memory; on structured values it removes the
-  encode/decode boundary that a host would otherwise pay.
+  unverified in-process function. The 163× / 112× ratio is the current
+  price of that trust boundary plus an interpreter.
+* Stage A is now **~1.45× faster than frozen 0.1** on this scalar workload
+  (449 vs 652 ns/step) after zero-allocation canonical value metering:
+  `value_encoded_len` and `canonical_eq_values` share the `ValueSink` path
+  with `encode_value`, and `digest_outputs` streams directly into SHA-256.
+  Fuel, memory accounting, traps, hashes and evidence digests are unchanged.
 * `scripts/check.sh` runs `--skip-competitors` so CI verifies output
   agreement and tool health without depending on external language runtimes.
   Regenerate `bench/compare-report.*` on a reference host before quoting

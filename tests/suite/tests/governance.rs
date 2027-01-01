@@ -1627,7 +1627,7 @@ fn production_evidence_tooling_is_recorded() {
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("ADR-031"));
     assert!(roadmap.contains("Production validation evidence tooling (ADR-031)"));
-    assert!(roadmap.contains("821 passing"));
+    assert!(roadmap.contains("823 passing"));
     let gate_doc = read("docs/security/RELEASE-GATE.md");
     for needle in [
         "Optional evidence promotion",
@@ -1766,13 +1766,13 @@ fn trust_hardening_batch_is_recorded() {
 
     let readme = read("README.md");
     assert!(readme.contains("ADR-032"));
-    assert!(readme.contains("821 tests"));
+    assert!(readme.contains("823 tests"));
     let changelog = read("CHANGELOG.md");
     assert!(changelog.contains("0.1.1 trust-hardening batch (ADR-032)"));
     assert!(changelog.contains("431 total"));
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("0.1.1 trust-hardening batch (ADR-032)"));
-    assert!(roadmap.contains("821 passing"));
+    assert!(roadmap.contains("823 passing"));
 }
 
 #[test]
@@ -1860,13 +1860,13 @@ fn capability_demo_scenarios_and_sc_benchmark_gate() {
 
     let readme = read("README.md");
     assert!(readme.contains("docs/guide/DEMO-SCENARIOS.md"));
-    assert!(readme.contains("821 tests"));
+    assert!(readme.contains("823 tests"));
     assert!(readme.contains("./scripts/bench-sc.sh 2.0"));
     let changelog = read("CHANGELOG.md");
     assert!(changelog.contains("lbm-sc-bench"));
     assert!(changelog.contains("Stage A same-named and permuted helper parameters"));
     let roadmap = read("docs/ROADMAP-production.md");
-    assert!(roadmap.contains("821 passing"));
+    assert!(roadmap.contains("823 passing"));
     assert!(roadmap.contains("Capability demo scenarios"));
     assert!(
         read("docs/guide/KNOTLANG.md").contains("Capability demos and 0.2 performance baseline")
@@ -2116,4 +2116,27 @@ fn cross_language_workload_comparison_and_evidence_path_optimizations() {
             .contains("hasher.update(OUTPUTS_HASH_DOMAIN.as_bytes())")
     );
     assert!(read("sc/lbm-sc-runtime/src/evidence.rs").contains("fn write_hex"));
+}
+
+#[test]
+fn zero_allocation_stage_a_value_metering() {
+    let core = read("sc/lbm-sc-core/src/lib.rs");
+    assert!(core.contains("canonical_eq_values"));
+    assert!(core.contains("value_encoded_len"));
+    let value = read("sc/lbm-sc-core/src/value.rs");
+    assert!(value.contains("trait ValueSink"));
+    assert!(value.contains("impl ValueSink for Sha256"));
+    assert!(value.contains("struct LenSink"));
+    assert!(value.contains("pub fn value_encoded_len"));
+    assert!(value.contains("pub fn canonical_eq_values"));
+    assert!(value.contains("encode_value_inner(output, type_table, 1, &mut hasher)?"));
+    let interp = read("sc/lbm-sc-runtime/src/interp.rs");
+    assert!(interp.contains("value_encoded_len"));
+    assert!(interp.contains("canonical_eq_values"));
+    assert!(!interp.contains("encode_value("));
+    assert!(
+        read("sc/lbm-sc-core/src/tests.rs")
+            .contains("zero_allocation_length_and_canonical_equality_match_encoding")
+    );
+    assert!(read("CHANGELOG.md").contains("Zero-allocation canonical value metering"));
 }

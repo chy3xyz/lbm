@@ -10,6 +10,19 @@ with every entry.
 
 ### Added
 
+- **Zero-allocation canonical value metering in the 0.2 interpreter.**
+  `lbm_sc_core::value_encoded_len` and `canonical_eq_values` share the same
+  `ValueSink` encoding path as `encode_value`, producing the exact canonical
+  byte length and structural equality with the same fail-closed validation and
+  `MAX_VALUE_BYTES` bound, without allocating a temporary buffer.
+  `lbm_sc_runtime::interp` now uses these for every stack push, local-slot
+  store, type/array check and `Eq`/`Ne` comparison, and `digest_outputs`
+  streams both length metering and canonical encoding straight into SHA-256.
+  Local `sc_run_verified` improves from 2308 → 790 ns/op (2.9×) and the
+  cross-language Stage A hot kernel from 1374 → 451 ns/step (3.0×, now faster
+  than 0.1's 678 ns/step); fuel, memory accounting, traps, hashes and evidence
+  digests are byte-identical. 823 tests total; frozen baselines unchanged.
+
 - **Cross-language performance comparison and evidence-path optimizations.**
   `bench/harness` (`lbm-compare`, schema `lbm-compare/1`) and
   `scripts/bench-compare.sh` run one oracle-checked deterministic `step(x)`
@@ -20,16 +33,17 @@ with every entry.
   `bench/compare/`; `bench/compare-report.json` / `.md` record the local
   `macos/aarch64` measurement, and `scripts/check.sh` runs
   `--skip-competitors` so CI does not depend on external runtimes. Measured
-  locally: cold start ~2.2–2.6 ms for KnotLang (comparable to C/Rust, ~9–13×
-  faster than Python/Node.js); hot kernel 628 ns/step (0.1) and 1211 ns/step
-  (0.2 Stage A) versus 4 ns native C/Rust, 7–9 ns LuaJIT/Bun, 26 ns Node.js
-  and 54 ns Python 3 — the ratio reflects per-call verification, metering and
+  locally (before the zero-allocation metering improvement below): cold start
+  ~2.2–2.6 ms for KnotLang (comparable to C/Rust, ~9–13× faster than
+  Python/Node.js); hot kernel 628 ns/step (0.1) and 1211 ns/step (0.2 Stage A)
+  versus 4 ns native C/Rust, 7–9 ns LuaJIT/Bun, 26 ns Node.js and 54 ns
+  Python 3 — the ratio reflects per-call verification, metering and
   deterministic evidence rather than instruction-level equivalence.
   `lbm_sc_core::digest_outputs` now streams canonical bytes into SHA-256
   without an intermediate payload buffer (`sc_digest_outputs` 284 → 124
   ns/op), and `lbm_sc_runtime::evidence::canonical_evidence_json` formats
   directly into its single output buffer; both are byte-identical to the
-  previous hashes and evidence digests. 821 tests total; frozen baselines
+  previous hashes and evidence digests. 823 tests total; frozen baselines
   unchanged.
 
 - **Stage A self-described entry signature and runnable input template.**

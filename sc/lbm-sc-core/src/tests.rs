@@ -531,6 +531,23 @@ fn digest_outputs_is_deterministic_and_order_sensitive() {
         hex_hash(&digest_outputs(&[], &[]).unwrap()),
         hex_hash(&sha256_domain("LBM02SC-OUTPUTS-V0.1", &[0, 0, 0, 0]))
     );
+    // Structured values must byte-match the assembled canonical payload.
+    let table = sample_type_table();
+    let structured = vec![
+        ScValue::Struct(0, vec![ScValue::U64(9), ScValue::Bytes(vec![7, 8])]),
+        ScValue::Enum(1, 1, Some(Box::new(ScValue::U64(12)))),
+        ScValue::Tuple(vec![ScValue::Bool(false), ScValue::Hash256([0x11; 32])]),
+        ScValue::Array(2, vec![ScValue::U64(3), ScValue::U64(4)]),
+    ];
+    let mut payload = Vec::new();
+    payload.extend_from_slice(&(structured.len() as u32).to_le_bytes());
+    for output in &structured {
+        let encoded = encode_value(output, &table).unwrap();
+        payload.extend_from_slice(&(encoded.len() as u32).to_le_bytes());
+        payload.extend_from_slice(&encoded);
+    }
+    let expected = sha256_domain("LBM02SC-OUTPUTS-V0.1", &payload);
+    assert_eq!(digest_outputs(&structured, &table).unwrap(), expected);
 }
 
 #[test]
@@ -1057,4 +1074,54 @@ fn entry_signature_and_template_fail_closed_on_malformed_metadata() {
     module.functions[0].params = vec![ScType::Array(Box::new(ScType::U64), MAX_ARRAY_LEN + 1)];
     assert!(entry_signature(&module).is_err());
     assert!(input_template(&module).is_err());
+}
+
+#[test]
+fn zero_allocation_length_and_canonical_equality_match_encoding() {
+    let table = sample_type_table();
+    let values = vec![
+        ScValue::Unit,
+        ScValue::Bool(false),
+        ScValue::Bool(true),
+        ScValue::U64(0),
+        ScValue::U64(u64::MAX),
+        ScValue::Bytes(vec![]),
+        ScValue::Bytes(vec![1, 2, 3]),
+        ScValue::Hash256([0xAB; 32]),
+        ScValue::Struct(0, vec![ScValue::U64(7), ScValue::Bytes(vec![9])]),
+        ScValue::Enum(1, 0, None),
+        ScValue::Enum(1, 1, Some(Box::new(ScValue::U64(42)))),
+        ScValue::Tuple(vec![ScValue::Unit, ScValue::Bool(true), ScValue::U64(5)]),
+        ScValue::Array(2, vec![ScValue::U64(1), ScValue::U64(2)]),
+    ];
+    for value in &values {
+        let encoded = encode_value(value, &table).expect("canonical value encodes");
+        assert_eq!(
+            value_encoded_len(value, &table).expect("zero-allocation length"),
+            encoded.len(),
+            "length mismatch for {value:?}"
+        );
+        assert!(canonical_eq_values(value, value));
+        for other in &values {
+            assert_eq!(
+                canonical_eq_values(value, other),
+                encoded == encode_value(other, &table).expect("other encodes"),
+                "canonical equality mismatch for {value:?} vs {other:?}"
+            );
+        }
+    }
+    // Invalid values must fail on both paths with the same error class.
+    let invalid = vec![
+        ScValue::Struct(0, vec![ScValue::U64(1)]),
+        ScValue::Enum(1, 1, None),
+        ScValue::Array(2, vec![ScValue::Bool(true)]),
+        ScValue::Array(99, vec![]),
+    ];
+    for value in &invalid {
+        assert_eq!(
+            value_encoded_len(value, &table).err(),
+            encode_value(value, &table).err(),
+            "error mismatch for {value:?}"
+        );
+    }
 }

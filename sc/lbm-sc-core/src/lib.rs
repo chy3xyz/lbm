@@ -36,8 +36,8 @@ pub use types::{
     TypeDescriptor,
 };
 pub use value::{
-    decode_value_exact, descriptor_depth, digest_outputs, encode_value, type_depth, value_hash,
-    value_matches_type,
+    canonical_eq_values, decode_value_exact, descriptor_depth, digest_outputs, encode_value,
+    type_depth, value_encoded_len, value_hash, value_matches_type,
 };
 
 #[cfg(test)]
