@@ -1627,7 +1627,7 @@ fn production_evidence_tooling_is_recorded() {
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("ADR-031"));
     assert!(roadmap.contains("Production validation evidence tooling (ADR-031)"));
-    assert!(roadmap.contains("827 passing"));
+    assert!(roadmap.contains("830 passing"));
     let gate_doc = read("docs/security/RELEASE-GATE.md");
     for needle in [
         "Optional evidence promotion",
@@ -1766,13 +1766,13 @@ fn trust_hardening_batch_is_recorded() {
 
     let readme = read("README.md");
     assert!(readme.contains("ADR-032"));
-    assert!(readme.contains("827 tests"));
+    assert!(readme.contains("830 tests"));
     let changelog = read("CHANGELOG.md");
     assert!(changelog.contains("0.1.1 trust-hardening batch (ADR-032)"));
     assert!(changelog.contains("431 total"));
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("0.1.1 trust-hardening batch (ADR-032)"));
-    assert!(roadmap.contains("827 passing"));
+    assert!(roadmap.contains("830 passing"));
 }
 
 #[test]
@@ -1860,13 +1860,13 @@ fn capability_demo_scenarios_and_sc_benchmark_gate() {
 
     let readme = read("README.md");
     assert!(readme.contains("docs/guide/DEMO-SCENARIOS.md"));
-    assert!(readme.contains("827 tests"));
+    assert!(readme.contains("830 tests"));
     assert!(readme.contains("./scripts/bench-sc.sh 2.0"));
     let changelog = read("CHANGELOG.md");
     assert!(changelog.contains("lbm-sc-bench"));
     assert!(changelog.contains("Stage A same-named and permuted helper parameters"));
     let roadmap = read("docs/ROADMAP-production.md");
-    assert!(roadmap.contains("827 passing"));
+    assert!(roadmap.contains("830 passing"));
     assert!(roadmap.contains("Capability demo scenarios"));
     assert!(
         read("docs/guide/KNOTLANG.md").contains("Capability demos and 0.2 performance baseline")
@@ -2058,6 +2058,42 @@ fn stage_a_entry_signature_and_input_template_self_description() {
     assert!(read("docs/guide/KNOTLANG.md").contains("input_template"));
     assert!(read("docs/guide/EXAMPLES.md").contains("input_template"));
     assert!(read("CHANGELOG.md").contains("entry signature"));
+}
+
+#[test]
+fn stage_a_canonical_json_hex_and_allocation_free_input_check() {
+    let core = read("sc/lbm-sc-core/src/input.rs");
+    assert!(core.contains("hex string must start with `0x`"));
+    assert!(core.contains("value_encoded_len(&value, &module.type_table)"));
+    assert!(core.contains("fn entry_function(module: &ScModule)"));
+    assert_eq!(
+        core.matches("let entry = entry_function(module)?;").count(),
+        3,
+        "parse_typed_inputs, entry_signature and input_template must share one entry resolver"
+    );
+    let sc_cli = read("sc/lbm-sc-cli/src/main.rs");
+    assert!(sc_cli.contains("typed_inputs_reject_bare_hex_and_uppercase_prefix"));
+    let knot_cli = read("knotlang/knot-cli/tests/cli.rs");
+    assert!(knot_cli.contains("\"0102\",\"0x00\""));
+    assert!(knot_cli.contains("\"0X0102\",\"0x00\""));
+    let differential = read("tests/suite/tests/knotlang_sc_differential.rs");
+    assert!(differential.contains("let bare_hex = serde_json::json!"));
+    assert!(
+        read("sc/lbm-sc-core/src/tests.rs").contains("typed_inputs_require_canonical_hex_prefix")
+    );
+    let spec = read("docs/specification/LBM-0.2-SEMANTIC-CONTRACT-DRAFT.md");
+    assert!(spec.contains("The `\"0x\"` prefix is mandatory"));
+    assert!(spec.contains("allocation-free `value_encoded_len`"));
+    assert!(read("docs/guide/KNOTLANG.md").contains("bare hex and `\"0X\"` are rejected"));
+
+    // The refreshed baseline must lock in the TCB optimization gains.
+    let baseline = read("bench/sc-baseline.json");
+    let value: serde_json::Value = serde_json::from_str(&baseline).expect("valid baseline JSON");
+    let results = &value["results"];
+    assert!(results["sc_run_verified"].as_u64().unwrap_or(u64::MAX) <= 2000);
+    assert!(results["sc_verify_binary"].as_u64().unwrap_or(u64::MAX) <= 70000);
+    assert!(results["sc_decode_module"].as_u64().unwrap_or(u64::MAX) <= 40000);
+    assert!(results["sc_digest_outputs"].as_u64().unwrap_or(u64::MAX) <= 284);
 }
 
 #[test]

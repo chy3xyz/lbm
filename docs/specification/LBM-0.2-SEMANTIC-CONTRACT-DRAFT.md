@@ -241,8 +241,13 @@ hex digits (`hash256`), JSON objects with exactly the declared field names
 arrays of exact arity / declared length (`tuple` / `array`). Array element
 `TYPE_TABLE` alias indices are resolved from the module's array opcodes (or
 smallest matching alias) so the decoded values satisfy interpreter type-index
-checks. Both `knot run --target lbm02-sc` and `lbm-sc-cli run` accept either
-this JSON array or the legacy comma-separated `u64` input list.
+checks. The `"0x"` prefix is mandatory for every `bytes` / `hash256` string
+(bare hex and `"0X"` are rejected), canonical encoding is checked with
+allocation-free `value_encoded_len`, and `parse_typed_inputs`, `entry_signature`
+and `input_template` share the same `functions[0]` entry resolver so all three
+fail closed on entry metadata drift. Both `knot run --target lbm02-sc` and
+`lbm-sc-cli run` accept either this JSON array or the legacy comma-separated
+`u64` input list.
 
 A canonical module is self-describing: `lbm_sc_core::entry_signature(module)`
 returns the entry function name, index and canonical type expressions for every

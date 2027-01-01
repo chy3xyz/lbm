@@ -11,9 +11,10 @@
 use serde_json::{Value, json};
 
 use crate::types::{
-    MAX_ARRAY_LEN, MAX_DEPTH, MAX_VALUE_BYTES, ScModule, ScType, ScValue, TypeDescriptor,
+    MAX_ARRAY_LEN, MAX_DEPTH, MAX_VALUE_BYTES, ScFunction, ScModule, ScType, ScValue,
+    TypeDescriptor,
 };
-use crate::value::{encode_value, type_of_descriptor, value_matches_type};
+use crate::value::{type_of_descriptor, value_encoded_len, value_matches_type};
 
 /// Maximum number of JSON value nodes accepted across all entry inputs.
 const MAX_INPUT_NODES: usize = 65_536;
@@ -26,6 +27,9 @@ const MAX_INPUT_NODES: usize = 65_536;
 /// * `unit` → `null`; `bool` → `true`/`false`; `u64` → JSON integer `0..=u64::MAX`.
 /// * `bytes` → `"0x"` followed by an even number of hex digits.
 /// * `hash256` → `"0x"` followed by exactly 64 hex digits.
+///
+/// The `"0x"` prefix is mandatory for both forms: bare hex strings and `"0X"`
+/// are rejected so canonical JSON shapes stay unambiguous.
 /// * `struct` → JSON object with exactly the declared field names.
 /// * `enum` → `{"case":"Variant"}` or `{"case":"Variant","payload":<value>}`.
 /// * `tuple` / `array` → JSON array with exactly the declared arity / length.
@@ -33,6 +37,7 @@ const MAX_INPUT_NODES: usize = 65_536;
 /// Array element type indices are resolved from the module's `TYPE_TABLE`
 /// aliases (preferring the smallest index actually used by array opcodes),
 /// so decoded values satisfy the interpreter's exact element-index checks.
+/// Canonical encoding is checked with allocation-free `value_encoded_len`.
 pub fn parse_typed_inputs(json: &str, module: &ScModule) -> Result<Vec<ScValue>, String> {
     if json.len() > MAX_VALUE_BYTES {
         return Err(format!(
@@ -41,9 +46,7 @@ pub fn parse_typed_inputs(json: &str, module: &ScModule) -> Result<Vec<ScValue>,
     }
     let root: Value = serde_json::from_str(json.trim())
         .map_err(|error| format!("invalid input JSON: {error}"))?;
-    let Some(entry) = module.functions.first() else {
-        return Err("module has no entry function".to_string());
-    };
+    let entry = entry_function(module)?;
     let Some(items) = root.as_array() else {
         return Err("input JSON must be an array of values".to_string());
     };
@@ -59,7 +62,7 @@ pub fn parse_typed_inputs(json: &str, module: &ScModule) -> Result<Vec<ScValue>,
     for (index, (item, param_ty)) in items.iter().zip(entry.params.iter()).enumerate() {
         let value = parse_value(item, param_ty, module, 0, &mut budget)
             .map_err(|error| format!("input[{index}]: {error}"))?;
-        encode_value(&value, &module.type_table)
+        value_encoded_len(&value, &module.type_table)
             .map_err(|error| format!("input[{index}]: canonical encoding failed: {error}"))?;
         let matches = value_matches_type(&value, param_ty, &module.type_table)
             .map_err(|error| format!("input[{index}]: type check failed: {error}"))?;
@@ -249,11 +252,25 @@ fn parse_hex(json: &Value, label: &str) -> Result<Vec<u8>, String> {
     let Value::String(text) = json else {
         return Err(format!("expected a hex string for {label}"));
     };
-    let digits = text.strip_prefix("0x").unwrap_or(text);
+    let Some(digits) = text.strip_prefix("0x") else {
+        return Err(format!("{label} hex string must start with `0x`"));
+    };
     if digits.len() % 2 != 0 {
         return Err(format!("{label} hex digits must be even"));
     }
     hex::decode(digits).map_err(|_| format!("invalid hex digits for {label}"))
+}
+
+/// Resolve the canonical entry function (`functions[0]`), shared by typed
+/// input decoding, entry signatures and input templates.
+fn entry_function(module: &ScModule) -> Result<&ScFunction, String> {
+    if module.header.entry_function != 0 {
+        return Err("Stage A entry function must be functions[0]".to_string());
+    }
+    module
+        .functions
+        .first()
+        .ok_or_else(|| "module has no entry function".to_string())
 }
 
 /// Resolve the canonical `TYPE_TABLE` alias index of an array element type.
@@ -323,13 +340,7 @@ pub struct EntrySignature {
 /// Derive the canonical entry signature of `module`, failing closed on
 /// malformed type descriptors or an out-of-range entry index.
 pub fn entry_signature(module: &ScModule) -> Result<EntrySignature, String> {
-    let index = module.header.entry_function as usize;
-    let Some(entry) = module.functions.get(index) else {
-        return Err("entry_function index is out of range".to_string());
-    };
-    if index != 0 {
-        return Err("Stage A entry function must be functions[0]".to_string());
-    }
+    let entry = entry_function(module)?;
     let mut params = Vec::with_capacity(entry.params.len());
     for (position, ty) in entry.params.iter().enumerate() {
         params.push(
@@ -408,10 +419,7 @@ pub fn type_expression(ty: &ScType, type_table: &[TypeDescriptor]) -> Result<Str
 /// bytes, structs use all declared fields, enums pick the first variant, and
 /// tuples/arrays use the exact declared arity.
 pub fn input_template(module: &ScModule) -> Result<Vec<Value>, String> {
-    let index = module.header.entry_function as usize;
-    let Some(entry) = module.functions.get(index) else {
-        return Err("entry_function index is out of range".to_string());
-    };
+    let entry = entry_function(module)?;
     let mut budget = NodeBudget(0);
     let mut values = Vec::with_capacity(entry.params.len());
     for (position, ty) in entry.params.iter().enumerate() {

@@ -132,3 +132,10 @@ Interpretation:
   hashes directly into its single output buffer, removing per-field `String`
   and `hex::encode` allocations while producing the exact same canonical JSON
   and `evidence_digest`.
+* `bench/sc-baseline.json` was refreshed from five median samples to lock in
+  the optimization gains (`sc_run_verified` 3459 → 1278 ns/op,
+  `sc_verify_binary` 132353 → 58057 ns/op, `sc_decode_module` 50533 →
+  31512 ns/op, `sc_digest_outputs` 284 → 224 ns/op, `sc_encode_module`
+  24308 → 20024 ns/op, `sc_knotlang_compile` 538167 → 407206 ns/op). Every
+  metric is tighter than the previous baseline; the local 2.0 and CI 10.0
+  regression factors are unchanged.

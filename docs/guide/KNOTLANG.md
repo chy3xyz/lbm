@@ -362,7 +362,9 @@ Canonical shapes: `unit` = `null`; `bool` = JSON boolean; `u64` = unsigned JSON
 integer; `bytes` = `"0x"` + even hex digits; `hash256` = `"0x"` + 64 hex digits;
 `struct` = object with exactly the declared fields; `enum` =
 `{"case":"Variant"}` with `"payload"` iff that variant carries one; `tuple` /
-`array` = array with exact arity / declared length.
+`array` = array with exact arity / declared length. The `"0x"` prefix is
+mandatory on every `bytes` / `hash256` string: bare hex and `"0X"` are rejected
+so canonical JSON shapes remain unambiguous.
 
 ### Entry signature and input template
 

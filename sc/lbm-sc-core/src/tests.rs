@@ -941,7 +941,19 @@ fn typed_inputs_decode_all_stage_a_shapes_and_reject_malformed() {
     case[3] = serde_json::json!("0x0");
     bad_cases.push(case);
     let mut case = base.clone();
+    case[3] = serde_json::json!("00ff"); // bare hex is not canonical JSON
+    bad_cases.push(case);
+    let mut case = base.clone();
+    case[3] = serde_json::json!("0X00ff"); // uppercase prefix is rejected
+    bad_cases.push(case);
+    let mut case = base.clone();
+    case[5]["y"] = serde_json::json!("0102"); // nested bare hex is rejected
+    bad_cases.push(case);
+    let mut case = base.clone();
     case[4] = serde_json::json!("0x5a");
+    bad_cases.push(case);
+    let mut case = base.clone();
+    case[4] = serde_json::json!("5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a");
     bad_cases.push(case);
     let mut case = base.clone();
     case[5]["z"] = serde_json::json!(1);
@@ -1057,6 +1069,12 @@ fn entry_signature_and_template_fail_closed_on_malformed_metadata() {
     module.header.entry_function = 1;
     assert!(entry_signature(&module).is_err());
     assert!(input_template(&module).is_err());
+    assert!(parse_typed_inputs("[]", &module).is_err());
+    assert!(
+        parse_typed_inputs("[]", &module)
+            .unwrap_err()
+            .contains("functions[0]")
+    );
     module.header.entry_function = 0;
     module.functions[0].returns = vec![ScType::Struct(99)];
     assert!(entry_signature(&module).is_err());
@@ -1147,4 +1165,46 @@ fn encode_module_with_binding_matches_separate_calls() {
         encode_module_with_binding(&forged).err(),
         Some(ScError::HashMismatch)
     );
+}
+
+#[test]
+fn typed_inputs_require_canonical_hex_prefix() {
+    let mut module = sample_module();
+    module.functions[0].params = vec![ScType::Bytes, ScType::Hash256];
+    let upper_digits = serde_json::json!(["0xAbCd", format!("0x{}", "AB".repeat(32))]).to_string();
+    let decoded = parse_typed_inputs(&upper_digits, &module).expect("upper hex digits decode");
+    assert_eq!(decoded[0], ScValue::Bytes(vec![0xAB, 0xCD]));
+    assert_eq!(decoded[1], ScValue::Hash256([0xAB; 32]));
+    // Canonical encoding validation remains allocation-free and equivalent.
+    for value in &decoded {
+        assert_eq!(
+            value_encoded_len(value, &module.type_table).expect("length"),
+            encode_value(value, &module.type_table)
+                .expect("encode")
+                .len()
+        );
+    }
+
+    for bare in [
+        serde_json::json!([
+            "AbCd",
+            "0xABCDEFABCDEFABCDEFABCDEFABCDEFABCDEFABCDEFABCDEFABCDEFABCDEFABCD"
+        ]),
+        serde_json::json!([
+            "0XAbCd",
+            "0xABCDEFABCDEFABCDEFABCDEFABCDEFABCDEFABCDEFABCDEFABCDEFABCDEFABCD"
+        ]),
+        serde_json::json!([
+            "0xAbCd",
+            "ABCDEFABCDEFABCDEFABCDEFABCDEFABCDEFABCDEFABCDEFABCDEFABCDEFABCD"
+        ]),
+    ] {
+        let raw = bare.to_string();
+        let error = parse_typed_inputs(&raw, &module)
+            .expect_err("bare hex or uppercase prefix must be rejected");
+        assert!(
+            error.contains("must start with `0x`"),
+            "unexpected error: {error}"
+        );
+    }
 }

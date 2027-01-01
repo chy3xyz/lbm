@@ -10,6 +10,21 @@ with every entry.
 
 ### Added
 
+- **Canonical JSON hex prefix enforcement and allocation-free typed input
+  validation in Stage A.** `lbm_sc_core::parse_typed_inputs` now requires the
+  `"0x"` prefix on every `bytes` and `hash256` JSON string (bare hex and `"0X"`
+  are rejected, matching §7 of the 0.2 specification), shares one
+  `entry_function` resolver with `entry_signature` and `input_template` so all
+  three fail closed on a non-zero `header.entry_function`, and validates
+  canonical value encoding with `value_encoded_len` instead of allocating a
+  temporary byte buffer. Both `knot run --target lbm02-sc` and `lbm-sc-cli run`
+  inherit the stricter boundary; core, CLI and differential negative cases
+  cover nested bare hex, uppercase prefixes and entry metadata drift.
+  Refreshed `bench/sc-baseline.json` from five median samples so the 2.0 local
+  and 10.0 CI regression gates lock in the recent TCB optimizations instead of
+  allowing silent 2–3× drift. 830 tests total; frozen 0.1 baselines and hashes
+  unchanged.
+
 - **Single-pass canonical encoding and binding reuse in the 0.2 TCB.**
   `lbm_sc_core::encode_module_with_binding` produces the canonical binary and
   recomputed `EvidenceBinding` from one `content_sections` pass, and

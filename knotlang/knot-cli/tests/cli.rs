@@ -1170,6 +1170,8 @@ fn stage_a_run_accepts_typed_json_inputs_and_rejects_malformed() {
         r#"[{"x":3,"y":4},{"case":"Rect","payload":7},[10,20],[5,true],"0x0102","0x00"]"#,
         r#"[{"x":3,"y":4},{"case":"Circle","payload":7},[10],[5,true],"0x0102","0x00"]"#,
         r#"[{"x":3,"y":4},{"case":"Circle","payload":7},[10,20],[5,true],"0x0","0x00"]"#,
+        r#"[{"x":3,"y":4},{"case":"Circle","payload":7},[10,20],[5,true],"0102","0x00"]"#,
+        r#"[{"x":3,"y":4},{"case":"Circle","payload":7},[10,20],[5,true],"0X0102","0x00"]"#,
     ];
     for bad in bad_inputs {
         let (code, stdout, _) = run_with_code(&[

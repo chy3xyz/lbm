@@ -349,8 +349,8 @@ fn main(p: Point, s: Shape, a: [u64; 2], t: (u64, bool), b: bytes, h: hash256) -
     let verified = verify(&artifact.binary, &sc_policy_from(&config.policy))
         .expect("independent 0.2 verifier accepts");
     let ph = policy_hash(&config);
-    let sha_0102 = "a12871fee210fb8619291eaea194581cbd2531e4b23759d225f6806923f63222";
-    let mismatch = "0".repeat(64);
+    let sha_0102 = "0xa12871fee210fb8619291eaea194581cbd2531e4b23759d225f6806923f63222";
+    let mismatch = format!("0x{}", "0".repeat(64));
     let matrix = [
         (0, 0, 0, 0, 0, 0, false, false),
         (1, 2, 3, 4, 5, 6, true, true),
@@ -394,6 +394,17 @@ fn main(p: Point, s: Shape, a: [u64; 2], t: (u64, bool), b: bytes, h: hash256) -
                 .expect("semantic contract hash")
         );
     }
+    // Canonical JSON requires the `0x` prefix on every hex value.
+    let bare_hex = serde_json::json!([
+        {"x": 0, "y": 0},
+        {"case": "Circle", "payload": 0},
+        [0, 0],
+        [0, false],
+        "0102",
+        sha_0102,
+    ])
+    .to_string();
+    assert!(parse_typed_inputs(&bare_hex, verified.module()).is_err());
 }
 
 #[test]

@@ -305,6 +305,52 @@ mod tests {
     }
 
     #[test]
+    fn typed_inputs_reject_bare_hex_and_uppercase_prefix() {
+        let mut module = lbm_sc_core::ScModule {
+            header: lbm_sc_core::ScHeader {
+                module_name: "test".into(),
+                source_hash: [0; 32],
+                entry_function: 0,
+            },
+            type_table: Vec::new(),
+            constant_pool: Vec::new(),
+            functions: vec![lbm_sc_core::ScFunction {
+                name: "main".into(),
+                params: vec![lbm_sc_core::ScType::Bytes],
+                returns: vec![],
+                blocks: Vec::new(),
+            }],
+            contract: lbm_sc_core::SemanticContract {
+                ksir_hash: [0; 32],
+                semantic_type_registry: Vec::new(),
+                harmony_relations: Vec::new(),
+                harmony_constraints: Vec::new(),
+                provenance: Vec::new(),
+                authority: Vec::new(),
+            },
+            budget: lbm_sc_core::ScBudget::default(),
+            effects: lbm_sc_core::ScEffectTable {
+                effects: 0,
+                grants: Vec::new(),
+            },
+            evidence_binding: lbm_sc_core::EvidenceBinding {
+                ksir_hash: [0; 32],
+                semantic_contract_hash: [0; 32],
+                module_hash: [0; 32],
+            },
+        };
+        module.header.entry_function = 1;
+        assert!(parse_inputs("[\"0x0102\"]", &module).is_err());
+        module.header.entry_function = 0;
+        assert_eq!(
+            parse_inputs("[\"0x0102\"]", &module).unwrap(),
+            vec![ScValue::Bytes(vec![1, 2])]
+        );
+        assert!(parse_inputs("[\"0102\"]", &module).is_err());
+        assert!(parse_inputs("[\"0X0102\"]", &module).is_err());
+    }
+
+    #[test]
     fn evidence_json_matches_tcb_digest_definition() {
         let ev = ExecutionEvidence {
             abi_version: 2,
