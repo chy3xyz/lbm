@@ -499,7 +499,8 @@ class KnotLsp:
     def _check_args(self, source: pathlib.Path, uri: str | None = None) -> list[str]:
         args = ["check", str(source), "--target", self.target]
         doc_path = uri_to_path(uri) if uri is not None else None
-        dirs = ([str(doc_path.parent)] if doc_path is not None else []) + list(self.module_paths)
+        doc_dir = doc_path.parent if doc_path is not None and doc_path.parent.is_dir() else None
+        dirs = ([str(doc_dir)] if doc_dir is not None else []) + list(self.module_paths)
         seen: set[str] = set()
         for directory in dirs:
             key = norm_path(directory)
