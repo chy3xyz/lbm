@@ -1,27 +1,49 @@
-/// Result<u64, u64> helpers.
+/// Result<T, E> helpers: generic (ADR-039) and u64-specialized compatibility API.
 /// Requires LBM 0.2 Semantic Contract Stage A (`--target lbm02-sc`).
 module "result";
 effect PURE;
 
-pub fn result_unwrap_or(res: Result<u64, u64>, fallback: u64) -> u64 {
+pub fn result_unwrap_or_any<T, E>(res: Result<T, E>, fallback: T) -> T {
     match res {
         Result::Ok(v) => v,
-        Result::Err(_) => fallback,
+        _ => fallback,
     }
 }
 
-pub fn result_is_ok(res: Result<u64, u64>) -> bool {
+pub fn result_is_ok_any<T, E>(res: Result<T, E>) -> bool {
     match res {
         Result::Ok(_) => true,
-        Result::Err(_) => false,
+        _ => false,
     }
 }
 
-pub fn result_err_unwrap_or(res: Result<u64, u64>, fallback: u64) -> u64 {
+pub fn result_err_unwrap_or_any<T, E>(res: Result<T, E>, fallback: E) -> E {
     match res {
         Result::Ok(_) => fallback,
         Result::Err(e) => e,
     }
+}
+
+pub fn result_to_option_any<T, E>(res: Result<T, E>) -> Option<T> {
+    match res {
+        Result::Ok(v) => Option::Some(v),
+        _ => {
+            let none: Option<T> = Option::None;
+            return none;
+        }
+    }
+}
+
+pub fn result_unwrap_or(res: Result<u64, u64>, fallback: u64) -> u64 {
+    return result_unwrap_or_any(res, fallback);
+}
+
+pub fn result_is_ok(res: Result<u64, u64>) -> bool {
+    return result_is_ok_any(res);
+}
+
+pub fn result_err_unwrap_or(res: Result<u64, u64>, fallback: u64) -> u64 {
+    return result_err_unwrap_or_any(res, fallback);
 }
 
 pub fn result_map_u64(res: Result<u64, u64>, scale: u64) -> Result<u64, u64> {
@@ -32,8 +54,5 @@ pub fn result_map_u64(res: Result<u64, u64>, scale: u64) -> Result<u64, u64> {
 }
 
 pub fn result_to_option(res: Result<u64, u64>) -> Option<u64> {
-    match res {
-        Result::Ok(v) => Option::Some(v),
-        Result::Err(_) => Option::None,
-    }
+    return result_to_option_any(res);
 }

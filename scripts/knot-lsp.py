@@ -42,12 +42,18 @@ BUILTINS = [
     "case_of", "payload_of", "array_set", "min", "max", "clamp", "abs_diff",
     "select", "both", "either", "negate", "option_unwrap_or", "option_is_some",
     "result_unwrap_or", "result_is_ok", "sum2", "sum4", "get_or", "set2",
+    "bytes_len", "bytes_get", "bytes_slice", "bytes_concat",
+    "option_unwrap_or_any", "option_is_some_any", "option_is_none_any",
+    "option_to_result_any", "result_unwrap_or_any", "result_is_ok_any",
+    "result_err_unwrap_or_any", "result_to_option_any", "array_first_or",
+    "array_get_or_any",
 ]
 TYPES = ["u64", "bool", "unit", "bytes", "hash256", "Option", "Result"]
 LOCATION_RE = re.compile(r"^(?P<file>.+?):(?P<line>\d+):(?P<col>\d+)$")
 WORD_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 FN_RE = re.compile(
-    r"^[ \t]*(?:(?:pub|private)[ \t]+)?fn[ \t]+([A-Za-z_]\w*)[ \t]*\(([^)]*)\)"
+    r"^[ \t]*(?:(?:pub|private)[ \t]+)?fn[ \t]+([A-Za-z_]\w*)[ \t]*"
+    r"(?:<([^<>]+)>[ \t]*)?\(([^)]*)\)"
     r"[ \t]*(?:->[ \t]*([^{;]+))?[ \t]*\{",
     re.M,
 )
@@ -146,7 +152,7 @@ def active_parameter(text: str, line: int, character: int) -> tuple[str, int] | 
             depth += 1
         elif ch == "(":
             if depth == 0:
-                match = re.search(r"([A-Za-z_]\w*)[ \t]*$", row[:pos])
+                match = re.search(r"([A-Za-z_]\w*)(?:[ \t]*<[^<>]*>)?[ \t]*$", row[:pos])
                 return (match.group(1), commas) if match else None
             depth -= 1
         elif ch == "," and depth == 0:
@@ -179,10 +185,16 @@ def parse_symbols(text: str, *, exported_only: bool = False) -> list[dict]:
         prefix = text[match.start():match.start() + 20].lstrip()
         if exported_only and not prefix.startswith("pub "):
             continue
-        name, params, ret = match.group(1), match.group(2), match.group(3)
+        name, type_params, params, ret = (
+            match.group(1),
+            match.group(2),
+            match.group(3),
+            match.group(4),
+        )
         line, col = offset_to_line_col(text, match.start(1))
         parsed_params = [p.strip() for p in params.split(",") if p.strip()]
-        signature = f"fn {name}({params}) -> {(ret or 'unit').strip()}"
+        generics = f"<{type_params.strip()}>" if type_params else ""
+        signature = f"fn {name}{generics}({params}) -> {(ret or 'unit').strip()}"
         symbols.append({
             "name": name,
             "kind": SYMBOL_KIND["function"],
@@ -1008,6 +1020,36 @@ def self_test() -> None:
             assert hover and "fn helper(x: u64, y: u64) -> u64" in hover["contents"]["value"], hover
         finally:
             semantic_lsp.close()
+
+        # ADR-039 generic declarations, explicit type arguments and calls.
+        generic_text = (
+            'module "generic";\n'
+            "pub fn identity<T>(x: T) -> T {\n    return x;\n}\n"
+            "pub fn double<T>(x: T) -> T {\n    return x;\n}\n"
+            "fn main() -> u64 {\n    let a = identity<u64>(7);\n"
+            "    return double(a);\n}\n"
+        )
+        generic_uri = "file:///tmp/generic.knot"
+        generics_lsp = KnotLsp()
+        try:
+            generics_lsp.docs[generic_uri] = generic_text
+            symbols = generics_lsp._document_symbols(generic_uri, generic_text)
+            signatures = [s["detail"] for s in symbols]
+            assert "fn identity<T>(x: T) -> T" in signatures, signatures
+            assert "fn double<T>(x: T) -> T" in signatures, signatures
+            exported = parse_symbols(generic_text, exported_only=True)
+            assert {s["name"] for s in exported} == {"identity", "double"}, exported
+            hover = generics_lsp._semantic_hover(generic_uri, "identity")
+            assert hover and "fn identity<T>(x: T) -> T" in hover, hover
+            call_line = generic_text.splitlines().index("    let a = identity<u64>(7);")
+            sig_help = generics_lsp._signature_help(generic_uri, call_line, 26)
+            assert sig_help and "fn identity<T>(x: T) -> T" in sig_help["signatures"][0]["label"], sig_help
+            completions = generics_lsp._semantic_completion(generic_uri, generic_text, call_line, 20)
+            assert any(c["label"] == "identity" and "<T>" in c["detail"] for c in completions), completions
+            assert any(c["label"] == "bytes_len" for c in completions), completions
+            assert generics_lsp._format(generic_uri, generic_text) == []
+        finally:
+            generics_lsp.close()
 
         # Multi-module diagnostics: imports resolve from the document directory,
         # and imported-module diagnostics are routed to their own URI.

@@ -1633,3 +1633,18 @@ fn differential_adr039_generic_match_and_cfg_inlining_match_rust_reference() {
         |a, b| lbm_sc_core::ScValue::U64(a + b),
     );
 }
+
+#[test]
+fn differential_adr039_nested_cfg_calls_reserve_disjoint_local_slots() {
+    assert_differential(
+        "fn id<T>(x: T) -> T {\n    \
+             if true { return x; }\n    \
+             return x;\n}\n\
+         fn first<T, U>(a: T, b: U) -> T {\n    \
+             if true { return a; }\n    \
+             return a;\n}\n\
+         fn main(a: u64, b: u64) -> u64 {\n    \
+             return first<u64, bool>(id(a + b), a > b);\n}",
+        |a, b| lbm_sc_core::ScValue::U64(a + b),
+    );
+}

@@ -10,6 +10,25 @@ with every entry.
 
 ### Added
 
+- **ADR-039 ecosystem closure: generic standard library, LSP generics awareness
+  and E11 example (compiler-only, backward-compatible).** `stdlib/knotlang`
+  adds 10 generic `pub fn` APIs (`option_unwrap_or_any<T>`,
+  `option_is_some_any<T>`, `option_is_none_any<T>`, `option_to_result_any<T, E>`,
+  `result_unwrap_or_any<T, E>`, `result_is_ok_any<T, E>`,
+  `result_err_unwrap_or_any<T, E>`, `result_to_option_any<T, E>`,
+  `array_first_or<T>`, `array_get_or_any<T>`) while keeping all 31 existing
+  `u64` signatures as thin wrappers (41 `pub fn` total). `scripts/knot-lsp.py`
+  now parses `<T, U>` declarations, renders generic signatures in
+  `documentSymbol`/`hover`/`signatureHelp`/`completion`, skips explicit type
+  arguments in `activeParameter`, and catalogs ADR-038 `bytes_*` builtins.
+  New `examples/knotlang/09-generics/` and `E11` verify cross-module
+  monomorphization, nested CFG calls, 6 independent Python oracle inputs and
+  two-CLI evidence agreement. Also fixes an existing `emit_cfg_call` local slot
+  aliasing defect: arguments are evaluated before reserving fresh parameter
+  slots so nested control-flow calls never fail V3 with conflicting static
+  local types (`TC-CM-11`). `docs/guide/TEST-CASES.md` (121 → 124 cases),
+  STDLIB/LSP/EXAMPLES guides and governance assertions are synchronized; 972
+  tests passing, zero ABI/golden-vector/pilot-snapshot drift.
 - **ADR-039 KnotLang generic functions with frontend monomorphization
   (compiler-only, backward-compatible).** Function declarations may now carry
   up to 8 type parameters (`fn identity<T>(x: T) -> T`) and calls may supply
@@ -23,7 +42,7 @@ with every entry.
   `K301 DEFERRED`. Also fixes an existing Stage A expression-inlining variable
   capture defect via alpha-renaming of callee parameters and locals. EBNF,
   `docs/guide/TEST-CASES.md` (117 → 121 cases), parser/suite/governance tests
-  and independent Rust oracle differential tests are synchronized; 970 tests
+  and independent Rust oracle differential tests are synchronized; 973 tests
   passing. Both golden-vector digests, the pilot snapshot and
   `pilot ready / production blocked` are unchanged.
 - **ADR-038 Stage A bitwise and `bytes` primitives (append-only).**

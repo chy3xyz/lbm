@@ -21,7 +21,7 @@ Effort figures are rough engineer-days (one engineer familiar with the code).
 | Area | State at snapshot |
 |------|-------------------|
 | Acceptance criteria | 26 rows in `LBM-0.1.md` §6: 23 MVP rows plus lifecycle (24, ADR-008), registry durability (25, ADR-009) and deterministic deadlines (26, ADR-010); security gate recorded in ADR-011 |
-| Tests | 970 passing, 0 failed (`cargo test --workspace`), green on stable and on MSRV Rust 1.85.0 |
+| Tests | 973 passing, 0 failed (`cargo test --workspace`), green on stable and on MSRV Rust 1.85.0 |
 | Quality gate | `./scripts/check.sh`: fmt, `clippy -D warnings`, workspace tests, 20k deterministic fuzz inputs, functional + security demo scenarios; CI also runs rustdoc (`docs`) and 0.1 + 0.2 benchmark regression (`bench`) jobs |
 | Pinned fixtures | 5 fixtures unchanged; pinned hashes in README |
 | Dependencies | `sha2` 0.10 (+ 0.11.0 pinned in `Cargo.lock` for the `ed25519-dalek` 3 chain), `serde`/`serde_json`, `thiserror`, `hex`, `ed25519-dalek` 3.0.0 (`curve25519-dalek` 5.1.0); no `unsafe` anywhere; `cargo audit` and `cargo deny check` clean |
@@ -312,6 +312,19 @@ duplicate, unbound, recursive or non-executable instantiations fail closed with
 variable capture defect by alpha-renaming callee bindings (`rename_bound_vars`).
 No `ScType`, `ScOp`, verifier, runtime, binary format or golden-vector change;
 both ABI 1 and ABI 2 targets compile generic programs deterministically.
+
+### ADR-039 ecosystem closure: generic stdlib, LSP awareness and E11
+
+The standard library now exposes 10 generic `pub fn` APIs across
+`option`/`result`/`array` (41 total, with all 31 original `u64` signatures kept
+as thin wrappers), validated by cross-module `--require-pub` monomorphization and
+`E11` (`examples/knotlang/09-generics/`). `scripts/knot-lsp.py` parses `<T, U>`
+declarations, includes type parameters in symbol/hover/signatureHelp/completion,
+and skips explicit type arguments when computing `activeParameter`. The same
+wave fixes an existing `emit_cfg_call` local-slot aliasing defect for nested
+control-flow calls (`TC-CM-11`): arguments are evaluated before reserving fresh
+parameter slots so V3 never sees conflicting static local types. No ABI, opcode,
+verifier, runtime or golden-vector change.
 
 ## Milestones
 

@@ -23,6 +23,9 @@ Or run one example:
 ./scripts/examples.sh --example snake-kernel
 ./scripts/examples.sh --example branch-helpers
 ./scripts/examples.sh --example host-stubs
+./scripts/examples.sh --example stdlib
+./scripts/examples.sh --example lsp
+./scripts/examples.sh --example generics
 python3 examples/knotlang/06-snake-kernel/play.py --interactive
 ```
 
@@ -40,7 +43,8 @@ The suite is also part of `./scripts/check.sh` and CI.
 | `07-branch-helpers` | LBM 0.2 Stage A | CFG-inlined helper functions with `if`/`return`, nested branch calls, short-circuit conditions, structured `Pair` parameters and returns, calls inside compound and structured expressions | 144 typed-JSON inputs against an independent Python oracle; 2 identical builds; independent `lbm-sc-cli` verification and evidence digest match; recursive helper rejected with `K301` |
 | `host-stubs` | LBM 0.2 Stage A | `scripts/gen-host-stub.py --self-test`: generates Python and Rust host skeletons + evidence verifiers from `entry_signature` / `input_template` | 10 checks: inspect fail-closed validation, generated default run, malformed input rejection, `TRAPPED(SC-T005)` envelope handling, Rust stub `rustc --edition 2024` check, generator fail-closed checks; artifacts stay in a temp dir |
 | `08-stdlib` | LBM 0.2 Stage A | All six `stdlib/knotlang/` modules (`math`, `logic`, `option`, `result`, `array`, `bytes`) with `--require-pub`, typed JSON `Option`/`Result`/`bytes`/`hash256` inputs and canonical `knot fmt --check` | `fmt --check` on all catalog modules and both example entrypoints; `entry_signature` shape; 12 typed-JSON inputs against an independent Python oracle; independent `lbm-sc-cli` verification and evidence digest agreement; malformed input fail-closed |
-| `lsp` | LBM 0.1 / 0.2 | `scripts/knot-lsp.py --self-test` + stdio handshake: LSP 3.17 diagnostics, formatting, completion and hover backed by `knot check`/`fmt`/`explain` | 9 self-test checks: valid document empty diagnostics, `K301` line mapping, formatting edit + idempotency, stdlib completion, `K301` hover, unknown-method `-32601`, framing round-trip and real stdio `initialize`/`shutdown`/`exit` |
+| `09-generics` | LBM 0.2 Stage A | ADR-039 generic functions (`identity<T>`, `pick<T, U>`), generic stdlib (`option`/`result`/`array` `*_any` APIs) across `u64`, `bool`, `Option<bool>`, `Result<u64, bool>`, `[T; 2]`, explicit and inferred type arguments, nested CFG calls | `fmt --check` on all catalog modules and entrypoint; `check`/`build`/`verify`/`inspect`; 6 typed-JSON inputs against an independent Python oracle; independent `lbm-sc-cli` verification and `module_hash` / `semantic_contract_hash` / `evidence_digest` agreement |
+| `lsp` | LBM 0.1 / 0.2 | `scripts/knot-lsp.py --self-test` + stdio handshake: LSP 3.17 diagnostics, formatting, completion and hover backed by `knot check`/`fmt`/`explain` | self-test checks: valid document empty diagnostics, `K301` line mapping, formatting edit + idempotency, stdlib completion, `K301` hover, generic declaration symbols/signature/help/hover with explicit type arguments, multi-module diagnostic routing, unsaved-buffer overlay, unknown-method `-32601`, framing round-trip and real stdio `initialize`/`shutdown`/`exit` |
 
 ## Notes
 
@@ -62,6 +66,12 @@ The suite is also part of `./scripts/check.sh` and CI.
   the caller, preserving the V3 `BranchIf` fallthrough contract and the
   operand stack already held at the call site. Recursion and mutual recursion
   are rejected fail-closed with `K301` because Stage A has no `CALL` opcode.
+* `09-generics` demonstrates ADR-039 compiler-only frontend monomorphization:
+  generic functions are specialized on demand into concrete KSIR functions and
+  lowered through the existing Stage A CFG-splicing pipeline. V3 assigns one
+  static type per local slot, so `emit_cfg_call` evaluates arguments before
+  reserving fresh parameter slots to keep nested calls from aliasing locals of
+  different types; see `TC-CM-11`.
 * These examples are capability demos, not production evidence. They do not
   replace ADR-020 external security review, ADR-023 / ADR-034 D9 72-hour fuzz
   campaigns, or real production rollout records. `pilot ready / production

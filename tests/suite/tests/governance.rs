@@ -1629,7 +1629,7 @@ fn production_evidence_tooling_is_recorded() {
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("ADR-031"));
     assert!(roadmap.contains("Production validation evidence tooling (ADR-031)"));
-    assert!(roadmap.contains("970 passing"));
+    assert!(roadmap.contains("973 passing"));
     let gate_doc = read("docs/security/RELEASE-GATE.md");
     for needle in [
         "Optional evidence promotion",
@@ -1768,13 +1768,13 @@ fn trust_hardening_batch_is_recorded() {
 
     let readme = read("README.md");
     assert!(readme.contains("ADR-032"));
-    assert!(readme.contains("970 tests"));
+    assert!(readme.contains("973 tests"));
     let changelog = read("CHANGELOG.md");
     assert!(changelog.contains("0.1.1 trust-hardening batch (ADR-032)"));
     assert!(changelog.contains("431 total"));
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("0.1.1 trust-hardening batch (ADR-032)"));
-    assert!(roadmap.contains("970 passing"));
+    assert!(roadmap.contains("973 passing"));
 }
 
 #[test]
@@ -1862,13 +1862,13 @@ fn capability_demo_scenarios_and_sc_benchmark_gate() {
 
     let readme = read("README.md");
     assert!(readme.contains("docs/guide/DEMO-SCENARIOS.md"));
-    assert!(readme.contains("970 tests"));
+    assert!(readme.contains("973 tests"));
     assert!(readme.contains("./scripts/bench-sc.sh 2.0"));
     let changelog = read("CHANGELOG.md");
     assert!(changelog.contains("lbm-sc-bench"));
     assert!(changelog.contains("Stage A same-named and permuted helper parameters"));
     let roadmap = read("docs/ROADMAP-production.md");
-    assert!(roadmap.contains("970 passing"));
+    assert!(roadmap.contains("973 passing"));
     assert!(roadmap.contains("Capability demo scenarios"));
     assert!(
         read("docs/guide/KNOTLANG.md").contains("Capability demos and 0.2 performance baseline")
@@ -2542,7 +2542,7 @@ fn frontend_expressiveness_match_blocks_destructuring_and_stdlib_catalog() {
     assert!(bytes_mod.contains("pub fn hash_of_bytes"));
     let stdlib_tests = read("tests/suite/tests/knotlang_stdlib.rs");
     assert!(stdlib_tests.contains("extended.knot"));
-    assert!(stdlib_tests.contains("assert_eq!(expected.len(), 31)"));
+    assert!(stdlib_tests.contains("assert_eq!(expected.len(), 41)"));
     assert!(read("scripts/examples.sh").contains("extended.knot"));
     assert!(read("docs/guide/EXAMPLES.md").contains("All six"));
     assert!(read("docs/guide/EXAMPLES.md").contains("12 typed-JSON inputs"));
@@ -2569,11 +2569,11 @@ fn frontend_expressiveness_match_blocks_destructuring_and_stdlib_catalog() {
             "TEST-CASES.md must contain {needle:?}"
         );
     }
-    assert!(cases.contains("970 tests"));
+    assert!(cases.contains("973 tests"));
     assert!(read("docs/decisions/ADR-035-bounded-loops-proposal.md").contains("SC-T001`–`SC-T007"));
     assert!(read("docs/decisions/ADR-037-arithmetic-overflow-trap.md").contains("六类"));
-    assert!(read("README.md").contains("970 tests"));
-    assert!(read("docs/ROADMAP-production.md").contains("970 passing"));
+    assert!(read("README.md").contains("973 tests"));
+    assert!(read("docs/ROADMAP-production.md").contains("973 passing"));
     assert!(read("CHANGELOG.md").contains("110 → 114 cases"));
     assert!(differential.contains("std::env::consts::EXE_SUFFIX"));
 }
@@ -2670,15 +2670,15 @@ fn adr038_append_only_bitwise_and_bytes_primitives() {
         "TC-02-20",
         "TC-CM-09",
         "TC-CM-10",
-        "970 tests",
+        "973 tests",
     ] {
         assert!(
             cases.contains(needle),
             "TEST-CASES.md must contain {needle:?}"
         );
     }
-    assert!(read("README.md").contains("970 tests"));
-    assert!(read("docs/ROADMAP-production.md").contains("970 passing"));
+    assert!(read("README.md").contains("973 tests"));
+    assert!(read("docs/ROADMAP-production.md").contains("973 passing"));
     assert!(read("CHANGELOG.md").contains("117 → 121 cases"));
 }
 
@@ -2724,6 +2724,71 @@ fn adr039_frontend_generic_function_monomorphization() {
     assert!(cases.contains("TC-02-20"));
     assert!(cases.contains("TC-CM-10"));
     assert!(read("docs/ROADMAP-production.md").contains("ADR-039"));
-    assert!(read("README.md").contains("970 tests"));
-    assert!(read("docs/ROADMAP-production.md").contains("970 passing"));
+    assert!(read("README.md").contains("973 tests"));
+    assert!(read("docs/ROADMAP-production.md").contains("973 passing"));
+}
+
+#[test]
+fn generic_stdlib_lsp_awareness_and_nested_cfg_slot_isolation() {
+    let stdlib_tests = read("tests/suite/tests/knotlang_stdlib.rs");
+    assert!(stdlib_tests.contains("assert_eq!(expected.len(), 41)"));
+    assert!(
+        stdlib_tests.contains("stdlib_generic_api_monomorphizes_across_types_and_nested_calls")
+    );
+    for (file, needle) in [
+        (
+            "stdlib/knotlang/option.knot",
+            "pub fn option_unwrap_or_any<T>",
+        ),
+        (
+            "stdlib/knotlang/option.knot",
+            "pub fn option_to_result_any<T, E>",
+        ),
+        (
+            "stdlib/knotlang/result.knot",
+            "pub fn result_to_option_any<T, E>",
+        ),
+        (
+            "stdlib/knotlang/result.knot",
+            "pub fn result_err_unwrap_or_any<T, E>",
+        ),
+        ("stdlib/knotlang/array.knot", "pub fn array_first_or<T>"),
+        ("stdlib/knotlang/array.knot", "pub fn array_get_or_any<T>"),
+    ] {
+        assert!(
+            read(file).contains(needle),
+            "{file} must contain {needle:?}"
+        );
+    }
+
+    let lsp = read("scripts/knot-lsp.py");
+    for needle in [
+        "bytes_len",
+        "generics = f\"<{type_params.strip()}>\" if type_params else \"\"",
+        "fn identity<T>(x: T) -> T",
+    ] {
+        assert!(lsp.contains(needle), "knot-lsp.py must contain {needle:?}");
+    }
+    let examples = read("scripts/examples.sh");
+    assert!(examples.contains("generics_example()"));
+    assert!(examples.contains("E11 generics"));
+    assert!(read("examples/knotlang/09-generics/main.knot").contains("fn identity<T>"));
+
+    let codegen = read("knotlang/knot-sc-lower/src/codegen.rs");
+    assert!(codegen.contains("Evaluate arguments before reserving this call's parameter slots"));
+    assert!(
+        read("tests/suite/tests/knotlang_sc_differential.rs")
+            .contains("differential_adr039_nested_cfg_calls_reserve_disjoint_local_slots")
+    );
+
+    let cases = read("docs/guide/TEST-CASES.md");
+    for needle in ["TC-FE-27", "TC-CM-11", "TC-RG-17", "973 tests"] {
+        assert!(
+            cases.contains(needle),
+            "TEST-CASES.md must contain {needle:?}"
+        );
+    }
+    assert!(read("CHANGELOG.md").contains("121 → 124 cases"));
+    assert!(read("README.md").contains("973 tests"));
+    assert!(read("docs/ROADMAP-production.md").contains("973 passing"));
 }

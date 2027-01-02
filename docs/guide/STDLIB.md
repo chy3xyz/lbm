@@ -11,9 +11,9 @@
 |------|------|----------|------|
 | `math` | LBM 0.1 / 0.2 Stage A | `min`, `max`, `clamp`, `abs_diff` | `u64` 纯算术；`clamp` 要求 `lo <= hi` |
 | `logic` | LBM 0.1 / 0.2 Stage A | `select`, `both`, `either`, `negate` | 布尔组合与短路 `&&` / `||` |
-| `option` | 仅 0.2 Stage A | `option_unwrap_or`, `option_is_some`, `option_is_none`, `option_map_u64`, `option_to_result` | `Option<u64>` 解包、判定、变换与转换 |
-| `result` | 仅 0.2 Stage A | `result_unwrap_or`, `result_is_ok`, `result_err_unwrap_or`, `result_map_u64`, `result_to_option` | `Result<u64, u64>` 解包、判定、变换与转换 |
-| `array` | 仅 0.2 Stage A | `sum2`, `sum3`, `sum4`, `get_or`, `get_or4`, `set2`, `set4`, `contains4`, `max2` | 固定长度数组读取、成员判定与函数式更新；越界 `get_or*` 返回 `fallback`，越界 `set4` 返回原数组 |
+| `option` | 仅 0.2 Stage A | `option_unwrap_or_any<T>`, `option_is_some_any<T>`, `option_is_none_any<T>`, `option_to_result_any<T, E>`；兼容 `option_unwrap_or`, `option_is_some`, `option_is_none`, `option_map_u64`, `option_to_result` | 任意 Stage A 类型 `Option<T>` 解包、判定与转换（ADR-039 单态化）；既有 `u64` API 为薄包装，签名不变 |
+| `result` | 仅 0.2 Stage A | `result_unwrap_or_any<T, E>`, `result_is_ok_any<T, E>`, `result_err_unwrap_or_any<T, E>`, `result_to_option_any<T, E>`；兼容 `result_unwrap_or`, `result_is_ok`, `result_err_unwrap_or`, `result_map_u64`, `result_to_option` | 任意 Stage A 类型 `Result<T, E>` 解包、判定与转换（ADR-039 单态化）；既有 `u64` API 为薄包装，签名不变 |
+| `array` | 仅 0.2 Stage A | `array_first_or<T>`, `array_get_or_any<T>`；以及 `sum2`, `sum3`, `sum4`, `get_or`, `get_or4`, `set2`, `set4`, `contains4`, `max2` | 固定长度数组读取、成员判定与函数式更新；泛型读取支持 `[T; 2]`；越界 `get_or*` 返回 `fallback`，越界 `set4` 返回原数组 |
 | `bytes` | 仅 0.2 Stage A | `bytes_eq`, `bytes_ne`, `hash_eq`, `hash_of_bytes` | `bytes` / `hash256` 结构相等与 `hash()` 摘要；仅用 Stage A 已有 `==` / `!=` 与 `hash()`，无新 opcode |
 
 `Option` / `Result` 变体由 Stage A 内建枚举定义；`Result<u64, u64>` 的 `Err`
@@ -40,9 +40,12 @@ Stage A 专属模块时，0.1 目标按既有 `K301 DEFERRED` 边界拒绝。
 - `scripts/examples.sh --example stdlib`（E9）：`fmt --check`、双入口编译与独立
   TCB 验证、12 组独立 Python oracle（含 `bytes` / `hash256` typed JSON 输入）、
   fail-closed 非法输入与两套 CLI 证据一致性。
-- `tests/suite/tests/knotlang_stdlib.rs`：目录格式化幂等与 31 个 `pub fn` 签名
+- `scripts/examples.sh --example generics`（E11）：泛型 stdlib 与跨模块单态化、
+  显式与推断类型实参、嵌套控制流调用局部槽隔离、6 组独立 Python oracle 与
+  两套 CLI 证据一致性。
+- `tests/suite/tests/knotlang_stdlib.rs`：目录格式化幂等与 41 个 `pub fn` 签名
   目录、Stage A 六模块双入口确定性链接与独立验证、样例输出与证据摘要一致性、
-  冻结 0.1 下标量模块验证。
+  冻结 0.1 下标量模块验证、泛型 API 多类型单态化与嵌套调用回归。
 
 标准库只提供语言内可表达的确定性纯函数，不引入宿主 I/O、能力授权或运行期状态；
 生产放行仍受 ADR-020 / ADR-023 / ADR-034 D9 门禁约束。

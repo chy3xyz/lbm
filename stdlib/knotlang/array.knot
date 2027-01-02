@@ -1,7 +1,21 @@
-/// Fixed-size u64 array helpers (functional updates only).
+/// Fixed-size array helpers (generic reads via ADR-039, functional updates only).
 /// Requires LBM 0.2 Semantic Contract Stage A (`--target lbm02-sc`).
 module "array";
 effect PURE;
+
+pub fn array_first_or<T>(a: [T; 2], fallback: T) -> T {
+    return a[0];
+}
+
+pub fn array_get_or_any<T>(a: [T; 2], index: u64, fallback: T) -> T {
+    if index == 0 {
+        return a[0];
+    }
+    if index == 1 {
+        return a[1];
+    }
+    return fallback;
+}
 
 pub fn sum2(a: [u64; 2]) -> u64 {
     return a[0] + a[1];

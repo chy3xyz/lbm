@@ -1583,21 +1583,12 @@ impl Lowerer {
             Some(ty) => self.lower_type(ty, 1, &mut Vec::new(), span)?,
             None => ScType::Unit,
         };
-        let slot_base = self.codegen_next_local;
-        if slot_base
-            .checked_add(callee.params.len())
-            .is_none_or(|end| end > MAX_LOCAL_SLOTS)
-        {
-            self.reject(
-                DiagnosticCode::K301,
-                format!(
-                    "inlined call to `{}` exceeds Stage A local slot limit ({MAX_LOCAL_SLOTS})",
-                    callee.name
-                ),
-                span,
-            );
-            return Err(());
-        }
+        // Evaluate arguments before reserving this call's parameter slots: a
+        // nested `emit_cfg_call` inside an argument allocates from
+        // `codegen_next_local`, so reserving `slot_base` up front would alias
+        // the nested callee's locals and fail V3 with conflicting static slot
+        // types (e.g. Bool vs U64).
+        let mut arg_slots = Vec::with_capacity(args.len());
         for (index, (param, arg)) in callee.params.iter().zip(args.iter()).enumerate() {
             if *arg.ty() != param.ty {
                 self.reject(
@@ -1614,26 +1605,39 @@ impl Lowerer {
                 return Err(());
             }
             self.emit_expr(arg, env, builder, depth + 1)?;
+            let slot = self.codegen_next_local;
+            if slot >= MAX_LOCAL_SLOTS {
+                self.reject(
+                    DiagnosticCode::K301,
+                    format!(
+                        "inlined call to `{}` exceeds Stage A local slot limit ({MAX_LOCAL_SLOTS})",
+                        callee.name
+                    ),
+                    span,
+                );
+                return Err(());
+            }
+            self.codegen_next_local += 1;
+            arg_slots.push(slot);
         }
-        for index in (0..args.len()).rev() {
+        for &slot in arg_slots.iter().rev() {
             self.emit_op(
                 builder,
                 ScOp::StoreLocal {
-                    index: u32::try_from(slot_base + index).map_err(|_| ())?,
+                    index: u32::try_from(slot).map_err(|_| ())?,
                 },
                 span,
             );
         }
 
         let mut param_names = BTreeMap::new();
-        for (index, param) in callee.params.iter().enumerate() {
-            param_names.insert(param.name.clone(), slot_base + index);
+        for (param, slot) in callee.params.iter().zip(arg_slots.iter()) {
+            param_names.insert(param.name.clone(), *slot);
         }
         let saved_param_names = self.codegen_param_names.replace(param_names);
         let saved_local_slots = self.codegen_local_slots.replace(BTreeMap::new());
         let saved_terminated = self.codegen_terminated;
         let saved_return_keeps_stack = self.codegen_return_keeps_stack;
-        self.codegen_next_local = slot_base + callee.params.len();
         self.codegen_terminated = false;
         self.codegen_return_keeps_stack = true;
         self.codegen_call_stack.push(callee.name.clone());

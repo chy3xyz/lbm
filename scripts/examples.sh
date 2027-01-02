@@ -6,7 +6,7 @@
 # Usage: scripts/examples.sh [--example <name>|all] [--out <dir>]
 # Examples: harmony-ledger, capability-authority, multi-module,
 #           structured-domain, fail-closed, snake-kernel, branch-helpers,
-#           host-stubs, stdlib, lsp
+#           host-stubs, stdlib, lsp, generics
 #
 # All generated artifacts stay under target/examples (or EXAMPLES_OUT).
 set -euo pipefail
@@ -35,7 +35,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 case "$EXAMPLE" in
-  all | harmony-ledger | capability-authority | multi-module | structured-domain | fail-closed | snake-kernel | branch-helpers | host-stubs | stdlib | lsp) ;;
+  all | harmony-ledger | capability-authority | multi-module | structured-domain | fail-closed | snake-kernel | branch-helpers | host-stubs | stdlib | lsp | generics) ;;
   *) echo "examples: unknown example $EXAMPLE" >&2; exit 2 ;;
 esac
 
@@ -578,6 +578,65 @@ host_stubs() {
   python3 "$PWD/scripts/gen-host-stub.py" --self-test
 }
 
+generics_example() {
+  echo
+  echo "=== E11 generics: ADR-039 frontend monomorphization + generic stdlib + nested CFG calls ==="
+  local dir="$OUT/generics"
+  local src="$ROOT/09-generics/main.knot"
+  local stdlib="$PWD/stdlib/knotlang"
+  mkdir -p "$dir"
+  for file in "$stdlib"/*.knot "$src"; do
+    "$KNOT" fmt "$file" --check > /dev/null
+  done
+  expect_ok "$dir/check.json" check --target lbm02-sc --require-pub --module-path "$stdlib" "$src"
+  expect_ok "$dir/build.json" build --target lbm02-sc --require-pub --module-path "$stdlib" "$src" --out "$dir/g.lbm02sc"
+  expect_ok "$dir/verify.json" verify --target lbm02-sc "$dir/g.lbm02sc"
+  expect_ok "$dir/inspect.json" inspect --target lbm02-sc --require-pub --module-path "$stdlib" "$src"
+  "$SC_CLI" verify "$dir/g.lbm02sc" > "$dir/sc-verify.json"
+  "$SC_CLI" inspect "$dir/g.lbm02sc" > "$dir/sc-inspect.json"
+  python3 - "$dir" <<'PY'
+import json, pathlib, sys
+
+d = pathlib.Path(sys.argv[1])
+load = lambda n: json.loads((d / n).read_text())
+cases = [(0, 0), (17, 25), (25, 17), (100, 1), (7, 7), (1000, 3)]
+oracle = lambda a, b: 4 * a + 4 * b + 82 + (23 if a > b else 0)
+(d / "cases.json").write_text(json.dumps([
+    {"input": [a, b], "expected": oracle(a, b)} for a, b in cases
+], separators=(",", ":")))
+ci, si = load("inspect.json"), load("sc-inspect.json")
+assert ci["entry_signature"] == si["entry_signature"]
+assert ci["entry_signature"]["params"] == ["u64", "u64"]
+assert ci["entry_signature"]["returns"] == "u64"
+assert load("build.json")["module_hash"] == load("verify.json")["module_hash"] == load("sc-verify.json")["module_hash"]
+assert load("verify.json")["semantic_contract_hash"] == load("sc-verify.json")["semantic_contract_hash"]
+PY
+  i=0
+  while IFS= read -r record; do
+    input="$(python3 -c 'import json,sys; print(json.dumps(json.loads(sys.argv[1])["input"], separators=(",",":")))' "$record")"
+    expected="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["expected"])' "$record")"
+    expect_ok "$dir/run-$i.json" run --target lbm02-sc "$dir/g.lbm02sc" --input "$input"
+    "$SC_CLI" run "$dir/g.lbm02sc" --input "$input" > "$dir/sc-run-$i.json"
+    python3 - "$dir/run-$i.json" "$dir/sc-run-$i.json" "$expected" <<'PY'
+import json, sys
+expected = int(sys.argv[3])
+for path in sys.argv[1:3]:
+    doc = json.load(open(path))
+    assert doc["ok"] is True and doc["outputs"] == [expected], (path, doc)
+PY
+    i=$((i + 1))
+  done < <(python3 -c 'import json,sys; [print(json.dumps(c, separators=(",",":"))) for c in json.load(open(sys.argv[1]))]' "$dir/cases.json")
+  python3 - "$dir" <<'PY'
+import json, pathlib, sys
+d = pathlib.Path(sys.argv[1])
+load = lambda n: json.loads((d / n).read_text())
+for i in range(6):
+    assert load(f"run-{i}.json")["evidence_digest"] == load(f"sc-run-{i}.json")["evidence_digest"], i
+    assert load(f"run-{i}.json")["evidence"]["outputs_digest"] == load(f"sc-run-{i}.json")["evidence"]["outputs_digest"], i
+print("  generics: 6 oracle cases, ADR-039 monomorphization, nested CFG calls, formatter + evidence consistency OK")
+PY
+}
+
 case "$EXAMPLE" in
   all)
     harmony_ledger
@@ -590,6 +649,7 @@ case "$EXAMPLE" in
     host_stubs
     stdlib_catalog
     lsp_bridge
+    generics_example
     ;;
   harmony-ledger) harmony_ledger ;;
   capability-authority) capability_authority ;;
@@ -601,6 +661,7 @@ case "$EXAMPLE" in
   host-stubs) host_stubs ;;
   stdlib) stdlib_catalog ;;
   lsp) lsp_bridge ;;
+  generics) generics_example ;;
 esac
 
 echo

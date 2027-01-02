@@ -1,0 +1,72 @@
+// Scenario: ADR-039 generic functions + generic standard library (monomorphization)
+// Target: --target lbm02-sc (ABI 2), --require-pub, typed JSON inputs
+// Run: scripts/examples.sh --example generics
+module "knot.examples.generics";
+import "logic";
+import "option";
+import "result";
+import "array";
+effect PURE;
+budget fuel 100000 memory 65536 timeout 1000 input 4096 output 4096 capcalls 0;
+
+material Counter {
+    property value: u64;
+    state Ready;
+    effect PURE;
+}
+symbol CountView {
+    representation Scalar;
+    source Counter;
+}
+meaning Compute {
+    intent "evaluate deterministic generic monomorphization across multiple types";
+    scope Counter;
+    priority 1;
+    authority Declared;
+    evidence PURE;
+    condition "state = Ready";
+}
+harmony material_symbol Counter -> CountView { mapping "scalar projection"; }
+harmony symbol_meaning CountView -> Compute { condition "declared intent"; }
+harmony material_meaning Counter -> Compute { condition "state = Ready"; }
+
+fn identity<T>(x: T) -> T {
+    return x;
+}
+
+fn pick<T, U>(first: T, second: U) -> T {
+    return first;
+}
+
+fn main(a: u64, b: u64) -> u64 {
+    let some_a: Option<u64> = Option::Some(a);
+    let none_u64: Option<u64> = Option::None;
+    let some_flag: Option<bool> = Option::Some(a > b);
+    let none_flag: Option<bool> = Option::None;
+    let ok: Result<u64, bool> = Result::Ok(b);
+    let err: Result<u64, bool> = Result::Err(b > a);
+    let nums: [u64; 2] = [a, b];
+    let flags: [bool; 2] = [a > b, b > a];
+
+    let x1 = identity<u64>(a);
+    let x2 = identity(b);
+    let x3 = identity(some_flag);
+    let x4 = pick<u64, bool>(a + b, true);
+    let x5 = option_unwrap_or_any(some_a, 1);
+    let x6 = option_unwrap_or_any(none_u64, 3);
+    let x7 = option_is_some_any(x3);
+    let x8 = option_is_none_any(none_flag);
+    let x9 = result_unwrap_or_any(ok, 5);
+    let x10 = result_is_ok_any(err);
+    let x11 = result_err_unwrap_or_any(option_to_result_any(some_a, false), true);
+    let x12 = option_unwrap_or_any(result_to_option_any(err), 7);
+    let x13 = array_first_or(nums, 0);
+    let x14 = array_get_or_any(nums, 1, 0);
+    let x15 = array_first_or(flags, false);
+    let x16 = array_get_or_any(flags, 3, true);
+
+    let bool_score = select(x7, 11, 0) + select(x8, 13, 0) + select(x10, 17, 0);
+    let tail_score = select(x11, 19, 0) + select(x15, 23, 0) + select(x16, 29, 0);
+    let value_score = x1 + x2 + x4 + x5 + x6 + x9 + x12 + x13 + x14;
+    return value_score + bool_score + tail_score;
+}

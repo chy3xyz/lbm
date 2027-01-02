@@ -19,6 +19,8 @@ const SC_POLICY_HASH_DOMAIN: &str = "LBM02SC-POLICY-V0.1";
 
 const SIGNATURES: &[&str] = &[
     "pub fn abs_diff(a: u64, b: u64) -> u64",
+    "pub fn array_first_or<T>(a: [T; 2], fallback: T) -> T",
+    "pub fn array_get_or_any<T>(a: [T; 2], index: u64, fallback: T) -> T",
     "pub fn both(a: bool, b: bool) -> bool",
     "pub fn bytes_eq(a: bytes, b: bytes) -> bool",
     "pub fn bytes_ne(a: bytes, b: bytes) -> bool",
@@ -34,15 +36,23 @@ const SIGNATURES: &[&str] = &[
     "pub fn min(a: u64, b: u64) -> u64",
     "pub fn negate(a: bool) -> bool",
     "pub fn option_is_none(opt: Option<u64>) -> bool",
+    "pub fn option_is_none_any<T>(opt: Option<T>) -> bool",
     "pub fn option_is_some(opt: Option<u64>) -> bool",
+    "pub fn option_is_some_any<T>(opt: Option<T>) -> bool",
     "pub fn option_map_u64(opt: Option<u64>, scale: u64) -> Option<u64>",
     "pub fn option_to_result(opt: Option<u64>, err: u64) -> Result<u64, u64>",
+    "pub fn option_to_result_any<T, E>(opt: Option<T>, err: E) -> Result<T, E>",
     "pub fn option_unwrap_or(opt: Option<u64>, fallback: u64) -> u64",
+    "pub fn option_unwrap_or_any<T>(opt: Option<T>, fallback: T) -> T",
     "pub fn result_err_unwrap_or(res: Result<u64, u64>, fallback: u64) -> u64",
+    "pub fn result_err_unwrap_or_any<T, E>(res: Result<T, E>, fallback: E) -> E",
     "pub fn result_is_ok(res: Result<u64, u64>) -> bool",
+    "pub fn result_is_ok_any<T, E>(res: Result<T, E>) -> bool",
     "pub fn result_map_u64(res: Result<u64, u64>, scale: u64) -> Result<u64, u64>",
     "pub fn result_to_option(res: Result<u64, u64>) -> Option<u64>",
+    "pub fn result_to_option_any<T, E>(res: Result<T, E>) -> Option<T>",
     "pub fn result_unwrap_or(res: Result<u64, u64>, fallback: u64) -> u64",
+    "pub fn result_unwrap_or_any<T, E>(res: Result<T, E>, fallback: T) -> T",
     "pub fn select(flag: bool, when_true: u64, when_false: u64) -> u64",
     "pub fn set2(a: [u64; 2], index: u64, value: u64) -> [u64; 2]",
     "pub fn set4(a: [u64; 4], index: u64, value: u64) -> [u64; 4]",
@@ -200,7 +210,7 @@ fn stdlib_catalog_and_example_are_canonically_formatted() {
     }
     let expected: BTreeSet<String> = SIGNATURES.iter().map(|s| (*s).to_string()).collect();
     assert_eq!(actual, expected, "stdlib public signature catalog drifted");
-    assert_eq!(expected.len(), 31);
+    assert_eq!(expected.len(), 41);
 }
 
 #[test]
@@ -321,4 +331,42 @@ fn main(x: u64) -> u64 {
         .expect("canonical");
     lbm_verifier::verify(&canonical, &config.policy).expect("frozen 0.1 verifier");
     let _ = fs::remove_dir_all(entry.parent().expect("dir"));
+}
+
+#[test]
+fn stdlib_generic_api_monomorphizes_across_types_and_nested_calls() {
+    let repo = root();
+    let example = repo.join("examples/knotlang/09-generics/main.knot");
+    let source = fs::read_to_string(&example).expect("read generic example");
+    assert!(
+        knot_fmt::is_formatted(&source).expect("lexically valid"),
+        "generic example is not canonically formatted"
+    );
+    let (artifact, ph) = compile_catalog_example(&example);
+    let accepted = sc_verify(&artifact.binary, &sc_policy_from(&stage_a_config().policy))
+        .expect("independent 0.2 verifier");
+    assert!(accepted.report().accepted);
+    let module = accepted.module();
+    for (a, b) in [
+        (0u64, 0u64),
+        (17, 25),
+        (25, 17),
+        (100, 1),
+        (u64::MAX / 8, 3),
+    ] {
+        let input = format!("[{a},{b}]");
+        let inputs = parse_typed_inputs(&input, module).expect("typed JSON input");
+        let outcome = run(&accepted, &inputs, &mut DenyAllHost, ph);
+        assert_eq!(outcome.result.status, RunStatus::Returned, "{input}");
+        assert_eq!(
+            outcome.result.outputs,
+            vec![ScValue::U64(4 * a + 4 * b + 82 + u64::from(a > b) * 23)],
+            "{input}"
+        );
+        let repeat = run(&accepted, &inputs, &mut DenyAllHost, ph);
+        assert_eq!(
+            evidence_digest(&repeat.evidence),
+            evidence_digest(&outcome.evidence)
+        );
+    }
 }

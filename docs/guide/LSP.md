@@ -24,11 +24,11 @@ python3 scripts/knot-lsp.py --self-test
 | `textDocument/didOpen` / `didChange` / `didSave` | 维护内存文档并发布 `textDocument/publishDiagnostics`（当前文档、导入模块及依赖方分别归属；未保存缓冲区优先于磁盘内容） |
 | `textDocument/didClose` | 清除文档、发布空诊断并刷新依赖方诊断（回退磁盘模块内容） |
 | `textDocument/formatting` | 返回整篇 `TextEdit`；已规范格式时返回空数组 |
-| `textDocument/documentSymbol` | 返回 `fn`、`struct`/`enum`/`type`、`let`、`capability` 符号及行列范围 |
+| `textDocument/documentSymbol` | 返回 `fn`（含 ADR-039 `<T, U>` 类型参数）、`struct`/`enum`/`type`、`let`、`capability` 符号及行列范围 |
 | `textDocument/definition` | 当前文档声明优先（取光标之前最近声明）；否则解析 `import "<name>";` 对应 `<name>.knot` 的 `pub` 声明并返回其 `file://` URI 与范围 |
-| `textDocument/signatureHelp` | 在 `name(...)` 调用内返回函数签名与 0-based `activeParameter`；覆盖本模块与已导入模块 |
-| `textDocument/hover` | 文档/导入符号签名优先，其次诊断码目录、关键字、内建与类型 |
-| `textDocument/completion` | 关键字、内建、类型、标准库 `pub fn`、当前文档与导入模块符号；在 `Enum::` 后仅返回该 enum 的变体补全 |
+| `textDocument/signatureHelp` | 在 `name(...)` 或 `name<T>(...)` 调用内返回函数签名（含类型参数）与 0-based `activeParameter`；覆盖本模块与已导入模块 |
+| `textDocument/hover` | 文档/导入符号签名（含泛型声明）优先，其次诊断码目录、关键字、内建与类型 |
+| `textDocument/completion` | 关键字、内建（含 ADR-038 `bytes_*` 与 ADR-039 泛型 stdlib API）、类型、标准库 `pub fn`、当前文档与导入模块符号；在 `Enum::` 后仅返回该 enum 的变体补全 |
 
 `import` 解析只接受不含路径分隔符与 `..` 的简单模块名（与 `knot-compiler`
 的 `<module-path>/<name>.knot` 映射一致），最多 16 个模块、单模块 1 MiB；
@@ -56,7 +56,7 @@ python3 scripts/knot-lsp.py --self-test
 - 源码保存在临时目录并逐份清理；LSP 不修改用户文件（`formatting` 只返回编辑）。
 - `scripts/examples.sh --example lsp`（E10）执行 `--self-test` 与真实 stdio
   握手，覆盖能力声明、文档符号、本地与导入定义、签名帮助、语义补全、enum 变体
-  补全、语义 hover、多模块诊断路由、未保存缓冲区覆盖与依赖方诊断刷新；编辑器
-  可用性不替代生产放行门禁。
+  补全、泛型声明与 `name<T>(...)` 调用的符号/签名/hover、多模块诊断路由、未保存
+  缓冲区覆盖与依赖方诊断刷新；编辑器可用性不替代生产放行门禁。
 
 参见 `docs/guide/FORMATTER.md`、`docs/guide/STDLIB.md` 与 `docs/guide/HOST-STUBS.md`。

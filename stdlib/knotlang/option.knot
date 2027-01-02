@@ -1,27 +1,46 @@
-/// Option<u64> helpers.
+/// Option<T> helpers: generic (ADR-039) and u64-specialized compatibility API.
 /// Requires LBM 0.2 Semantic Contract Stage A (`--target lbm02-sc`).
 module "option";
 effect PURE;
 
-pub fn option_unwrap_or(opt: Option<u64>, fallback: u64) -> u64 {
+pub fn option_unwrap_or_any<T>(opt: Option<T>, fallback: T) -> T {
     match opt {
         Option::Some(v) => v,
         _ => fallback,
     }
 }
 
-pub fn option_is_some(opt: Option<u64>) -> bool {
+pub fn option_is_some_any<T>(opt: Option<T>) -> bool {
     match opt {
         Option::Some(_) => true,
         _ => false,
     }
 }
 
-pub fn option_is_none(opt: Option<u64>) -> bool {
+pub fn option_is_none_any<T>(opt: Option<T>) -> bool {
     match opt {
         Option::Some(_) => false,
         _ => true,
     }
+}
+
+pub fn option_to_result_any<T, E>(opt: Option<T>, err: E) -> Result<T, E> {
+    match opt {
+        Option::Some(v) => Result::Ok(v),
+        _ => Result::Err(err),
+    }
+}
+
+pub fn option_unwrap_or(opt: Option<u64>, fallback: u64) -> u64 {
+    return option_unwrap_or_any(opt, fallback);
+}
+
+pub fn option_is_some(opt: Option<u64>) -> bool {
+    return option_is_some_any(opt);
+}
+
+pub fn option_is_none(opt: Option<u64>) -> bool {
+    return option_is_none_any(opt);
 }
 
 pub fn option_map_u64(opt: Option<u64>, scale: u64) -> Option<u64> {
@@ -32,8 +51,5 @@ pub fn option_map_u64(opt: Option<u64>, scale: u64) -> Option<u64> {
 }
 
 pub fn option_to_result(opt: Option<u64>, err: u64) -> Result<u64, u64> {
-    match opt {
-        Option::Some(v) => Result::Ok(v),
-        _ => Result::Err(err),
-    }
+    return option_to_result_any(opt, err);
 }
