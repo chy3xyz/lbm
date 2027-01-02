@@ -1046,7 +1046,9 @@ fn cli_binary(name: &str) -> std::path::PathBuf {
     } else {
         "release"
     };
-    target.join(profile).join(name)
+    target
+        .join(profile)
+        .join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
 }
 
 fn ensure_cli_binary(name: &str, package: &str) -> std::path::PathBuf {

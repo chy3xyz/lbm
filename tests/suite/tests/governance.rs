@@ -2573,4 +2573,5 @@ fn frontend_expressiveness_match_blocks_destructuring_and_stdlib_catalog() {
     assert!(read("README.md").contains("921 tests"));
     assert!(read("docs/ROADMAP-production.md").contains("921 passing"));
     assert!(read("CHANGELOG.md").contains("110 → 114 cases"));
+    assert!(differential.contains("std::env::consts::EXE_SUFFIX"));
 }
