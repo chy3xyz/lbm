@@ -946,3 +946,369 @@ fn differential_u64_arithmetic_overflow_matches_checked_rust_reference() {
         }
     }
 }
+
+#[test]
+fn differential_match_literal_patterns_match_rust_reference() {
+    assert_differential(
+        "fn main(a: u64, b: u64) -> u64 {\n    \
+             match a {\n        \
+                 0 => b + 1,\n        \
+                 3 => b * 2,\n        \
+                 7 => b - 1,\n        \
+                 _ => a + b,\n    \
+             }\n}",
+        |a, b| {
+            lbm_sc_core::ScValue::U64(match a {
+                0 => b + 1,
+                3 => b * 2,
+                7 => b - 1,
+                _ => a + b,
+            })
+        },
+    );
+}
+
+#[test]
+fn differential_match_range_patterns_match_rust_reference() {
+    assert_differential(
+        "fn main(a: u64, b: u64) -> u64 {\n    \
+             match a {\n        \
+                 0..=3 => b + 10,\n        \
+                 4..9 => b + 20,\n        \
+                 9..=20 => b + 30,\n        \
+                 _ => b + 40,\n    \
+             }\n}",
+        |a, b| {
+            lbm_sc_core::ScValue::U64(match a {
+                0..=3 => b + 10,
+                4..9 => b + 20,
+                9..=20 => b + 30,
+                _ => b + 40,
+            })
+        },
+    );
+}
+
+#[test]
+fn differential_match_guard_with_enum_binding_matches_rust_reference() {
+    assert_differential(
+        "fn main(a: u64, b: u64) -> u64 {\n    \
+             let o: Option<u64> = Option::Some(a);\n    \
+             match o {\n        \
+                 Option::Some(v) if v > 10 => v + b,\n        \
+                 Option::Some(v) if v > 3 => v * b,\n        \
+                 Option::Some(v) => v + 1,\n        \
+                 _ => 0,\n    \
+             }\n}",
+        |a, b| {
+            let o: Option<u64> = Some(a);
+            lbm_sc_core::ScValue::U64(match o {
+                Some(v) if v > 10 => v + b,
+                Some(v) if v > 3 => v * b,
+                Some(v) => v + 1,
+                None => 0,
+            })
+        },
+    );
+}
+
+#[test]
+fn differential_match_block_arms_and_literal_guards_match_rust_reference() {
+    assert_differential(
+        "fn main(a: u64, b: u64) -> u64 {\n    \
+             match a {\n        \
+                 0 if b > 5 => { let t = a + b; return t * 2; }\n        \
+                 0 => 100,\n        \
+                 _ if b < 4 => { return b + 1; }\n        \
+                 _ => { let t = a - a; if b < 9 { return a + b + t; } else { return a; } }\n    \
+             }\n}",
+        |a, b| {
+            lbm_sc_core::ScValue::U64(match (a, b) {
+                (0, _) if b > 5 => (a + b) * 2,
+                (0, _) => 100,
+                (_, _) if b < 4 => b + 1,
+                (_, _) if b < 9 => a + b,
+                (_, _) => a,
+            })
+        },
+    );
+}
+
+fn cli_binary(name: &str) -> std::path::PathBuf {
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..");
+    let target = std::env::var_os("CARGO_TARGET_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| root.join("target"));
+    let profile = if cfg!(debug_assertions) {
+        "debug"
+    } else {
+        "release"
+    };
+    target.join(profile).join(name)
+}
+
+fn ensure_cli_binary(name: &str, package: &str) -> std::path::PathBuf {
+    let path = cli_binary(name);
+    if !path.exists() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..");
+        let status = std::process::Command::new("cargo")
+            .args(["build", "-q", "-p", package])
+            .current_dir(&root)
+            .status()
+            .expect("cargo build for CLI binary");
+        assert!(status.success(), "failed to build `{package}`");
+    }
+    assert!(path.exists(), "missing CLI binary: {}", path.display());
+    path
+}
+
+#[test]
+fn differential_match_cli_evidence_matches_lbm_sc_cli() {
+    use std::process::Command;
+
+    let body = "fn main(a: u64, b: u64) -> u64 {\n    \
+        match a {\n            \
+            0..=3 => b + 10,\n            \
+            4..9 if b > 4 => b * 2,\n            \
+            4..=9 => b,\n            \
+            _ => { let t = b + 1; return t; }\n        \
+        }\n}";
+    let oracle = |a: u64, b: u64| match (a, b) {
+        (0..=3, _) => b + 10,
+        (4..9, _) if b > 4 => b * 2,
+        (4..=9, _) => b,
+        (_, _) => b + 1,
+    };
+
+    let dir = std::env::temp_dir().join(format!(
+        "lbm-match-cli-evidence-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let src = dir.join("match.knot");
+    let bin = dir.join("match.lbm02sc");
+    std::fs::write(&src, program(body)).expect("write source");
+
+    let knot = ensure_cli_binary("knot", "knot-cli");
+    let sc_cli = ensure_cli_binary("lbm-sc-cli", "lbm-sc-cli");
+
+    let build = Command::new(&knot)
+        .args(["build", "--target", "lbm02-sc", "--json", "--out"])
+        .arg(&bin)
+        .arg(&src)
+        .output()
+        .expect("knot build");
+    assert!(
+        build.status.success(),
+        "knot build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+
+    for &(a, b) in INPUTS {
+        let input_json = serde_json::json!([a, b]).to_string();
+        let input_csv = format!("{a},{b}");
+        let knot_run = Command::new(&knot)
+            .args([
+                "run",
+                "--target",
+                "lbm02-sc",
+                "--json",
+                "--input",
+                &input_json,
+            ])
+            .arg(&bin)
+            .output()
+            .expect("knot run");
+        assert!(
+            knot_run.status.success(),
+            "knot run failed: {}",
+            String::from_utf8_lossy(&knot_run.stderr)
+        );
+        let knot_value: serde_json::Value =
+            serde_json::from_slice(&knot_run.stdout).expect("knot run JSON");
+        let sc_run = Command::new(&sc_cli)
+            .arg("run")
+            .arg(&bin)
+            .args(["--input", &input_csv])
+            .output()
+            .expect("lbm-sc-cli run");
+        assert!(
+            sc_run.status.success(),
+            "lbm-sc-cli run failed: {}",
+            String::from_utf8_lossy(&sc_run.stderr)
+        );
+        let sc_value: serde_json::Value =
+            serde_json::from_slice(&sc_run.stdout).expect("lbm-sc-cli JSON");
+        assert_eq!(knot_value["ok"], true);
+        assert_eq!(sc_value["ok"], true);
+        assert_eq!(
+            knot_value["outputs"],
+            serde_json::json!([oracle(a, b)]),
+            "oracle divergence for ({a}, {b})"
+        );
+        assert_eq!(
+            sc_value["outputs"],
+            serde_json::json!([oracle(a, b)]),
+            "oracle divergence for ({a}, {b})"
+        );
+        assert_eq!(
+            knot_value["evidence_digest"], sc_value["evidence_digest"],
+            "knot run / lbm-sc-cli evidence diverged for ({a}, {b})"
+        );
+        assert_eq!(
+            knot_value["evidence"]["outputs_digest"],
+            sc_value["evidence"]["outputs_digest"]
+        );
+        assert_eq!(
+            knot_value["evidence"]["module_hash"],
+            sc_value["evidence"]["module_hash"]
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn differential_block_expressions_match_rust_reference() {
+    assert_differential(
+        "fn main(a: u64, b: u64) -> u64 {\n    \
+             let v: u64 = { let y = a * 2; y + b };\n    \
+             return { let t = v + 1; t } * 2 + { let z = b; z };\n}",
+        |a, b| {
+            let v = a * 2 + b;
+            lbm_sc_core::ScValue::U64((v + 1) * 2 + b)
+        },
+    );
+}
+
+#[test]
+fn differential_tuple_destructuring_matches_rust_reference() {
+    assert_differential(
+        "fn main(a: u64, b: u64) -> u64 {\n    \
+             let (p, _, q) = (a + 1, b, a * b);\n    \
+             let (r, s) = (p, q);\n    \
+             return r * 3 + s;\n}",
+        |a, b| lbm_sc_core::ScValue::U64((a + 1) * 3 + a * b),
+    );
+}
+
+#[test]
+fn differential_struct_destructuring_matches_rust_reference() {
+    assert_differential(
+        "type Point { property x: u64; property y: u64; }\n\
+         fn main(a: u64, b: u64) -> u64 {\n    \
+             let p: Point = Point { x: a, y: b };\n    \
+             let Point { x, y: renamed } = p;\n    \
+             let Point { x: second_x, y } = Point { x: renamed, y: x };\n    \
+             return x * 10 + y + second_x;\n}",
+        |a, b| lbm_sc_core::ScValue::U64(a * 10 + a + b),
+    );
+}
+
+#[test]
+fn differential_block_and_destructure_cli_evidence_matches_lbm_sc_cli() {
+    use std::process::Command;
+
+    let body = "type Point { property x: u64; property y: u64; }\n\
+        fn main(a: u64, b: u64) -> u64 {\n    \
+            let (p, q) = { let y = a * 2; (y, b) };\n    \
+            let Point { x, y: renamed } = Point { x: p, y: q };\n    \
+            return { let z = x + renamed; z };\n}";
+    let oracle = |a: u64, b: u64| a * 2 + b;
+
+    let dir = std::env::temp_dir().join(format!(
+        "lbm-block-cli-evidence-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let src = dir.join("block.knot");
+    let bin = dir.join("block.lbm02sc");
+    std::fs::write(&src, program(body)).expect("write source");
+
+    let knot = ensure_cli_binary("knot", "knot-cli");
+    let sc_cli = ensure_cli_binary("lbm-sc-cli", "lbm-sc-cli");
+
+    let build = Command::new(&knot)
+        .args(["build", "--target", "lbm02-sc", "--json", "--out"])
+        .arg(&bin)
+        .arg(&src)
+        .output()
+        .expect("knot build");
+    assert!(
+        build.status.success(),
+        "knot build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+
+    for &(a, b) in INPUTS {
+        let input_json = serde_json::json!([a, b]).to_string();
+        let input_csv = format!("{a},{b}");
+        let knot_run = Command::new(&knot)
+            .args([
+                "run",
+                "--target",
+                "lbm02-sc",
+                "--json",
+                "--input",
+                &input_json,
+            ])
+            .arg(&bin)
+            .output()
+            .expect("knot run");
+        assert!(
+            knot_run.status.success(),
+            "knot run failed: {}",
+            String::from_utf8_lossy(&knot_run.stderr)
+        );
+        let knot_value: serde_json::Value =
+            serde_json::from_slice(&knot_run.stdout).expect("knot run JSON");
+        let sc_run = Command::new(&sc_cli)
+            .arg("run")
+            .arg(&bin)
+            .args(["--input", &input_csv])
+            .output()
+            .expect("lbm-sc-cli run");
+        assert!(
+            sc_run.status.success(),
+            "lbm-sc-cli run failed: {}",
+            String::from_utf8_lossy(&sc_run.stderr)
+        );
+        let sc_value: serde_json::Value =
+            serde_json::from_slice(&sc_run.stdout).expect("lbm-sc-cli JSON");
+        assert_eq!(knot_value["ok"], true);
+        assert_eq!(sc_value["ok"], true);
+        assert_eq!(
+            knot_value["outputs"],
+            serde_json::json!([oracle(a, b)]),
+            "oracle divergence for ({a}, {b})"
+        );
+        assert_eq!(
+            sc_value["outputs"], knot_value["outputs"],
+            "lbm-sc-cli divergence for ({a}, {b})"
+        );
+        assert_eq!(
+            knot_value["evidence_digest"], sc_value["evidence_digest"],
+            "knot run / lbm-sc-cli evidence diverged for ({a}, {b})"
+        );
+        assert_eq!(
+            knot_value["evidence"]["outputs_digest"],
+            sc_value["evidence"]["outputs_digest"]
+        );
+        assert_eq!(
+            knot_value["evidence"]["module_hash"],
+            sc_value["evidence"]["module_hash"]
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

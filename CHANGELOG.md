@@ -8,6 +8,25 @@ with every entry.
 
 ## [Unreleased]
 
+### Added
+
+- **Frontend expressiveness wave (P0-1 / P0-2 / P0-3), zero ABI drift.**
+  `match` gains scalar literal (`u64`/`bool`/`bytes`) and `u64` range
+  (`lo..=hi`, `lo..hi`) patterns, `if` guards with payload-binding substitution,
+  and braced multi-statement arms, all normalized to the existing
+  `let __match_tmp_N` + `if` chain with exhaustiveness, duplicate and overlap
+  checks. Block expressions `{ stmt* [expr] }` hoist statements with nested
+  `let` scope, and `let` tuple/struct destructuring normalizes to existing
+  `TupleGet` / `StructGet` bindings. `stdlib/knotlang/` grows to six modules
+  and 31 `pub fn` (including a Stage A `bytes` module for `bytes`/`hash256`
+  equality and `hash()`), with E9 dual entrypoints and 12 typed-JSON oracle
+  cases. Expanded `docs/guide/KNOTLANG.md` EBNF, `docs/guide/STDLIB.md`,
+  `docs/guide/EXAMPLES.md`, `docs/guide/TEST-CASES.md` (110 → 114 cases) and
+  governance assertions; 921 tests passing. No KSIR, `ScOp`, verifier, runtime
+  or golden-vector change.
+- **ADR documentation consistency.** Synchronized ADR-035's Stage A trap range
+  to `SC-T001`–`SC-T007` after ADR-037 and corrected a count in ADR-037.
+
 ### Fixed
 
 - **LSP unsaved-buffer overlay and dependent diagnostic refresh (`scripts/knot-lsp.py` 0.3.2).**

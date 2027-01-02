@@ -170,4 +170,13 @@ mod tests {
         let err = format_source("module\"fmt\";\n/* unterminated").unwrap_err();
         assert!(err.message.contains("K001") || err.message.contains("unterminated"));
     }
+
+    #[test]
+    fn block_expressions_and_destructuring_format_idempotently() {
+        let input = "module\"fmt\";\nfn f(x:u64)->u64{\nlet a:u64={\nlet y=x*2;\ny+1\n};\nlet(p,_,q)=(a,1,a+1);\nlet Point{x,y:renamed}=Point{x:p,y:q};\nreturn helper({let z=renamed+x;z});\n}\n";
+        let formatted = format_source(input).unwrap();
+        assert!(formatted.contains("    let a:u64={\n        let y=x*2;\n        y+1\n    };"));
+        assert_eq!(format_source(&formatted).unwrap(), formatted);
+        assert!(is_formatted(&formatted).unwrap());
+    }
 }

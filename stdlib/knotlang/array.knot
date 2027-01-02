@@ -7,6 +7,10 @@ pub fn sum2(a: [u64; 2]) -> u64 {
     return a[0] + a[1];
 }
 
+pub fn sum3(a: [u64; 3]) -> u64 {
+    return a[0] + a[1] + a[2];
+}
+
 pub fn sum4(a: [u64; 4]) -> u64 {
     return a[0] + a[1] + a[2] + a[3];
 }
@@ -21,9 +25,52 @@ pub fn get_or(a: [u64; 2], index: u64, fallback: u64) -> u64 {
     return fallback;
 }
 
+pub fn get_or4(a: [u64; 4], index: u64, fallback: u64) -> u64 {
+    if index == 0 {
+        return a[0];
+    }
+    if index == 1 {
+        return a[1];
+    }
+    if index == 2 {
+        return a[2];
+    }
+    if index == 3 {
+        return a[3];
+    }
+    return fallback;
+}
+
 pub fn set2(a: [u64; 2], index: u64, value: u64) -> [u64; 2] {
     if index == 0 {
         return array_set(a, 0, value);
     }
     return array_set(a, 1, value);
+}
+
+pub fn set4(a: [u64; 4], index: u64, value: u64) -> [u64; 4] {
+    if index == 0 {
+        return array_set(a, 0, value);
+    }
+    if index == 1 {
+        return array_set(a, 1, value);
+    }
+    if index == 2 {
+        return array_set(a, 2, value);
+    }
+    if index == 3 {
+        return array_set(a, 3, value);
+    }
+    return a;
+}
+
+pub fn contains4(a: [u64; 4], needle: u64) -> bool {
+    return a[0] == needle || a[1] == needle || a[2] == needle || a[3] == needle;
+}
+
+pub fn max2(a: [u64; 2]) -> u64 {
+    if a[0] > a[1] {
+        return a[0];
+    }
+    return a[1];
 }

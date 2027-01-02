@@ -1402,6 +1402,124 @@ impl Parser<'_> {
         })
     }
 
+    /// Lookahead for `let Name { ... } = ...` (as opposed to `let name = Name { ... };`).
+    fn at_let_struct_pattern(&self) -> bool {
+        if !self.at_soft_ident() {
+            return false;
+        }
+        matches!(
+            self.tokens.get(self.pos + 1).map(|token| &token.kind),
+            Some(TokenKind::Punct(Punct::LBrace))
+        )
+    }
+
+    fn parse_tuple_destructure(&mut self) -> Option<LetPattern> {
+        let open = self.span();
+        self.bump(); // (
+        let mut items = Vec::new();
+        while !self.at_punct(Punct::RParen) && !matches!(self.kind(), TokenKind::Eof) {
+            let item = if self.eat_punct(Punct::Comma) {
+                self.error("expected binding name in tuple pattern", self.span());
+                None
+            } else if self.at_word("_") {
+                self.bump();
+                None
+            } else {
+                Some(self.expect_ident("tuple binding")?)
+            };
+            items.push(item);
+            if !self.eat_punct(Punct::Comma) {
+                break;
+            }
+        }
+        let close = self.expect_punct_span(Punct::RParen, ")")?;
+        if items.len() < 2 {
+            self.error(
+                "tuple destructuring requires at least 2 elements",
+                Span::new(self.source.id, open.start, close.end),
+            );
+            return None;
+        }
+        Some(LetPattern::Tuple(
+            items,
+            Span::new(self.source.id, open.start, close.end),
+        ))
+    }
+
+    fn parse_struct_destructure(&mut self) -> Option<LetPattern> {
+        let start = self.span();
+        let name = self.soft_word_text();
+        self.bump();
+        self.expect_punct(Punct::LBrace, "{");
+        let mut fields = Vec::new();
+        while !self.at_punct(Punct::RBrace) && !matches!(self.kind(), TokenKind::Eof) {
+            let field = self.expect_ident("struct field name")?;
+            let binding = if self.eat_punct(Punct::Colon) {
+                if self.at_word("_") {
+                    self.bump();
+                    None
+                } else {
+                    Some(self.expect_ident("struct binding")?)
+                }
+            } else {
+                Some(field.clone())
+            };
+            fields.push((field.text, binding));
+            if !self.eat_punct(Punct::Comma) {
+                break;
+            }
+        }
+        let close = self.expect_punct_span(Punct::RBrace, "}")?;
+        Some(LetPattern::Struct(
+            name,
+            fields,
+            Span::new(self.source.id, start.start, close.end),
+        ))
+    }
+
+    /// Parse `{ stmt* expr? }` in expression position.
+    fn parse_block_expr(&mut self) -> Option<Expr> {
+        let open = self.span();
+        self.bump(); // {
+        let mut stmts = Vec::new();
+        let mut tail = None;
+        while !self.at_punct(Punct::RBrace) && !matches!(self.kind(), TokenKind::Eof) {
+            let before = self.pos;
+            if matches!(
+                self.kind(),
+                TokenKind::Keyword(Keyword::Let | Keyword::Return | Keyword::If | Keyword::Match)
+            ) {
+                if let Some(stmt) = self.parse_stmt() {
+                    stmts.push(stmt);
+                }
+            } else {
+                let saved = self.allow_struct_literal;
+                self.allow_struct_literal = true;
+                let expr = self.parse_expr();
+                self.allow_struct_literal = saved;
+                let Some(expr) = expr else {
+                    break;
+                };
+                tail = Some(Box::new(expr));
+                if !self.at_punct(Punct::RBrace) {
+                    self.error("expected `}` after block expression tail", self.span());
+                    break;
+                }
+                break;
+            }
+            if self.pos == before {
+                self.bump();
+            }
+        }
+        let close = self.span();
+        self.expect_punct(Punct::RBrace, "}");
+        Some(Expr::Block(
+            stmts,
+            tail,
+            Span::new(self.source.id, open.start, close.end),
+        ))
+    }
+
     fn parse_block_body(&mut self) -> Vec<Stmt> {
         let span = self.span();
         let Some(_guard) = self.enter_depth(span) else {
@@ -1427,6 +1545,28 @@ impl Parser<'_> {
         match self.kind() {
             TokenKind::Keyword(Keyword::Let) => {
                 self.bump();
+                if self.at_punct(Punct::LParen) {
+                    let pattern = self.parse_tuple_destructure()?;
+                    self.expect_punct(Punct::Eq, "=");
+                    let value = self.parse_expr()?;
+                    let semi = self.expect_punct_span(Punct::Semi, ";")?;
+                    return Some(Stmt::LetDestructure {
+                        pattern,
+                        value,
+                        span: Span::new(self.source.id, start.start, semi.end),
+                    });
+                }
+                if self.at_let_struct_pattern() {
+                    let pattern = self.parse_struct_destructure()?;
+                    self.expect_punct(Punct::Eq, "=");
+                    let value = self.parse_expr()?;
+                    let semi = self.expect_punct_span(Punct::Semi, ";")?;
+                    return Some(Stmt::LetDestructure {
+                        pattern,
+                        value,
+                        span: Span::new(self.source.id, start.start, semi.end),
+                    });
+                }
                 let name = self.expect_ident("variable name")?;
                 let ty = if self.eat_punct(Punct::Colon) {
                     Some(self.parse_type_pair()?.0)
@@ -1497,7 +1637,7 @@ impl Parser<'_> {
                 let mut arms = Vec::new();
                 while !self.at_punct(Punct::RBrace) && !matches!(self.kind(), TokenKind::Eof) {
                     let arm_start = self.span();
-                    let Some(pattern) = self.parse_match_pattern() else {
+                    let Some((pattern, guard)) = self.parse_match_pattern() else {
                         break;
                     };
                     // `=>` is lexed as `=` followed by `>` (the lexer's `->`
@@ -1505,31 +1645,43 @@ impl Parser<'_> {
                     if !self.expect_punct(Punct::Eq, "=>") || !self.expect_punct(Punct::Gt, "=>") {
                         break;
                     }
-                    let saved = self.allow_struct_literal;
-                    self.allow_struct_literal = true;
-                    let body = self.parse_expr();
-                    self.allow_struct_literal = saved;
-                    let Some(body) = body else {
-                        break;
+                    let (body, end) = if self.at_punct(Punct::LBrace) {
+                        self.bump();
+                        let stmts = self.parse_block_body();
+                        let close = self.span();
+                        self.expect_punct(Punct::RBrace, "}");
+                        (MatchArmBody::Block(stmts), close.end)
+                    } else {
+                        let saved = self.allow_struct_literal;
+                        self.allow_struct_literal = true;
+                        let body = self.parse_expr();
+                        self.allow_struct_literal = saved;
+                        let Some(body) = body else {
+                            break;
+                        };
+                        let end = body.span().end;
+                        (MatchArmBody::Expr(body), end)
                     };
-                    let arm_span = Span::new(self.source.id, arm_start.start, body.span().end);
+                    let arm_span = Span::new(self.source.id, arm_start.start, end);
                     arms.push(MatchArm {
                         pattern,
+                        guard,
                         body,
                         span: arm_span,
                     });
-                    if !self.eat_punct(Punct::Comma) {
+                    if !self.eat_punct(Punct::Comma) && !self.starts_match_pattern() {
                         break;
                     }
                 }
                 if arms.is_empty() {
                     self.error("`match` requires at least one arm", start);
                 }
+                let close = self.span();
                 self.expect_punct(Punct::RBrace, "}");
                 Some(Stmt::Match {
                     scrutinee,
                     arms,
-                    span: Span::new(self.source.id, start.start, self.span().end),
+                    span: Span::new(self.source.id, start.start, close.end),
                 })
             }
             _ => {
@@ -1540,26 +1692,84 @@ impl Parser<'_> {
         }
     }
 
-    fn parse_match_pattern(&mut self) -> Option<MatchPattern> {
-        if matches!(self.kind(), TokenKind::Ident(text) if text == "_") {
-            self.bump();
-            return Some(MatchPattern::Wildcard);
+    /// True when the current token can start a `match` arm pattern.
+    fn starts_match_pattern(&self) -> bool {
+        match self.kind() {
+            TokenKind::Int(_) | TokenKind::Bytes(_) => true,
+            TokenKind::Keyword(Keyword::True | Keyword::False) => true,
+            TokenKind::Ident(_) => true,
+            _ => self.at_soft_ident(),
         }
-        let enum_name = self.expect_ident("enum name")?;
-        if !self.expect_punct(Punct::ColonColon, "::") {
-            return None;
-        }
-        let variant = self.expect_ident("variant name")?;
-        let binding = if self.eat_punct(Punct::LParen) {
-            let name = self.expect_ident("payload binding")?;
-            if !self.expect_punct(Punct::RParen, ")") {
-                return None;
+    }
+
+    fn parse_match_pattern(&mut self) -> Option<(MatchPattern, Option<Expr>)> {
+        let pattern = match self.kind() {
+            TokenKind::Int(lo) => {
+                let lo = *lo;
+                self.bump();
+                let inclusive = if self.eat_punct(Punct::DotDotEq) {
+                    Some(true)
+                } else if self.eat_punct(Punct::DotDot) {
+                    Some(false)
+                } else {
+                    None
+                };
+                if let Some(inclusive) = inclusive {
+                    let TokenKind::Int(hi) = *self.kind() else {
+                        self.error("expected integer range upper bound", self.span());
+                        return None;
+                    };
+                    self.bump();
+                    MatchPattern::Range { lo, hi, inclusive }
+                } else {
+                    MatchPattern::Literal(MatchLiteral::Int(lo))
+                }
             }
-            Some(name.text)
+            TokenKind::Keyword(Keyword::True) => {
+                self.bump();
+                MatchPattern::Literal(MatchLiteral::Bool(true))
+            }
+            TokenKind::Keyword(Keyword::False) => {
+                self.bump();
+                MatchPattern::Literal(MatchLiteral::Bool(false))
+            }
+            TokenKind::Bytes(bytes) => {
+                let bytes = bytes.clone();
+                self.bump();
+                MatchPattern::Literal(MatchLiteral::Bytes(bytes))
+            }
+            TokenKind::Ident(text) if text == "_" => {
+                self.bump();
+                MatchPattern::Wildcard
+            }
+            _ => {
+                let enum_name = self.expect_ident("enum name")?;
+                if !self.expect_punct(Punct::ColonColon, "::") {
+                    return None;
+                }
+                let variant = self.expect_ident("variant name")?;
+                let binding = if self.eat_punct(Punct::LParen) {
+                    let name = self.expect_ident("payload binding")?;
+                    if !self.expect_punct(Punct::RParen, ")") {
+                        return None;
+                    }
+                    Some(name.text)
+                } else {
+                    None
+                };
+                MatchPattern::Enum(enum_name.text, variant.text, binding)
+            }
+        };
+        let guard = if self.eat_keyword(Keyword::If) {
+            let saved = self.allow_struct_literal;
+            self.allow_struct_literal = false;
+            let guard = self.parse_expr();
+            self.allow_struct_literal = saved;
+            Some(guard?)
         } else {
             None
         };
-        Some(MatchPattern::Enum(enum_name.text, variant.text, binding))
+        Some((pattern, guard))
     }
 
     fn parse_expr(&mut self) -> Option<Expr> {
@@ -1836,6 +2046,9 @@ impl Parser<'_> {
                     }
                     Expr::TuplePack(items, full)
                 }
+            }
+            TokenKind::Punct(Punct::LBrace) if self.allow_struct_literal => {
+                self.parse_block_expr()?
             }
             TokenKind::Punct(Punct::LBracket) => {
                 self.bump();

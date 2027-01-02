@@ -219,6 +219,10 @@ pub enum Punct {
     ColonColon,
     /// `.`
     Dot,
+    /// `..`
+    DotDot,
+    /// `..=`
+    DotDotEq,
 }
 
 /// Token payload.
@@ -595,6 +599,14 @@ impl Lexer<'_> {
                 Some(Punct::ColonColon)
             }
             (Some(b':'), _) => Some(Punct::Colon),
+            (Some(b'.'), Some(b'.')) if self.peek_at(2) == Some(b'=') => {
+                self.pos += 2;
+                Some(Punct::DotDotEq)
+            }
+            (Some(b'.'), Some(b'.')) => {
+                self.pos += 1;
+                Some(Punct::DotDot)
+            }
             (Some(b'.'), _) => Some(Punct::Dot),
             (Some(b';'), _) => Some(Punct::Semi),
             (Some(b','), _) => Some(Punct::Comma),

@@ -1,0 +1,21 @@
+/// Bytes and hash256 equality/digest helpers.
+/// Requires LBM 0.2 Semantic Contract Stage A (`--target lbm02-sc`) only:
+/// uses built-in `==` / `!=` and `hash()`, no new opcode.
+module "bytes";
+effect PURE;
+
+pub fn bytes_eq(a: bytes, b: bytes) -> bool {
+    return a == b;
+}
+
+pub fn bytes_ne(a: bytes, b: bytes) -> bool {
+    return a != b;
+}
+
+pub fn hash_eq(a: hash256, b: hash256) -> bool {
+    return a == b;
+}
+
+pub fn hash_of_bytes(a: bytes) -> hash256 {
+    return hash(a);
+}

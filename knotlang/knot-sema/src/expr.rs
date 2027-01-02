@@ -6,7 +6,8 @@
 use std::collections::{HashMap, HashSet};
 
 use knot_ast::{
-    BinOp, CapabilityRef, ExportKind, Expr, MatchArm, MatchPattern, Stmt, TypeExpr, Word,
+    BinOp, CapabilityRef, ExportKind, Expr, LetPattern, MatchArm, MatchArmBody, MatchLiteral,
+    MatchPattern, Stmt, TypeExpr, Word,
 };
 use knot_diagnostics::{Diagnostic, DiagnosticCode, Span};
 use knot_ksir::{CapabilitySpec, KsirBinaryOp, KsirExpr, KsirParam, KsirStmt};
@@ -37,6 +38,12 @@ pub(crate) struct FunctionChecker<'a> {
     reserved_names: HashSet<String>,
     /// Monotonic counter for fresh `match` temporary bindings.
     match_counter: usize,
+    /// Monotonic counter for fresh `let` destructuring temporary bindings.
+    destructure_counter: usize,
+    /// Prefix statements hoisted from block expressions in the current statement.
+    pending_prefixes: Vec<KsirStmt>,
+    /// Expected return types of the enclosing function (used by block expressions).
+    current_returns: Vec<Type>,
     /// Contextual expected type for uninferable Stage A `Option::None` /
     /// `Result::Ok` / `Result::Err` type parameters (consumed once).
     expected_sugar: Option<Type>,
@@ -67,6 +74,9 @@ impl<'a> FunctionChecker<'a> {
             depth: 0,
             reserved_names: HashSet::new(),
             match_counter: 0,
+            destructure_counter: 0,
+            pending_prefixes: Vec::new(),
+            current_returns: Vec::new(),
             expected_sugar: None,
             effects: 0,
         }
@@ -85,6 +95,7 @@ impl<'a> FunctionChecker<'a> {
             self.reserved_names.insert(param.name.clone());
         }
         collect_stmt_names(body, &mut self.reserved_names);
+        self.current_returns = expected_returns.to_vec();
         self.scopes.push(scope);
         let checked = self.check_stmts(body, expected_returns);
         self.scopes.pop();
@@ -121,6 +132,17 @@ impl<'a> FunctionChecker<'a> {
                 }
                 let expression = self.check_expr(value);
                 self.expected_sugar = saved_expected;
+                let mut out = self.take_prefixes();
+                if is_unit_block_value(&expression) {
+                    // KSIR has no `unit` value expression: a tail-less block
+                    // can only be consumed by `return { ... };`, never bound.
+                    self.error(
+                        DiagnosticCode::K301,
+                        "`unit`-typed block expression cannot be used as a value; only `return { ... };` is supported",
+                        Some(value.span()),
+                    );
+                    return out;
+                }
                 let inferred = expression.ty().clone();
                 let final_ty = match declared {
                     Some(declared) => {
@@ -154,12 +176,13 @@ impl<'a> FunctionChecker<'a> {
                 if let Some(scope) = self.scopes.last_mut() {
                     scope.insert(name.text.clone(), final_ty.clone());
                 }
-                vec![KsirStmt::Let {
+                out.push(KsirStmt::Let {
                     name: name.text.clone(),
                     ty: final_ty,
                     value: expression,
                     span: *span,
-                }]
+                });
+                out
             }
             Stmt::Return { value, span } => {
                 let expected: Vec<Type> = if expected_returns.is_empty() {
@@ -171,8 +194,25 @@ impl<'a> FunctionChecker<'a> {
                 if self.target_abi == 2 {
                     self.expected_sugar = expected.first().cloned();
                 }
-                let checked_value = value.as_ref().map(|expr| self.check_expr(expr));
+                let mut unit_block_returns = false;
+                let checked_value = match value {
+                    Some(Expr::Block(stmts, None, _)) => {
+                        // `return { stmt* };` normalizes to `<stmts>; return;`
+                        unit_block_returns = self.check_unit_block(stmts);
+                        None
+                    }
+                    Some(expr) => {
+                        let checked = self.check_expr(expr);
+                        if is_unit_block_value(&checked) {
+                            None
+                        } else {
+                            Some(checked)
+                        }
+                    }
+                    None => None,
+                };
                 self.expected_sugar = saved_expected;
+                let mut out = self.take_prefixes();
                 let actual = checked_value
                     .as_ref()
                     .map(|expr| vec![expr.ty().clone()])
@@ -201,10 +241,13 @@ impl<'a> FunctionChecker<'a> {
                         Some(*span),
                     );
                 }
-                vec![KsirStmt::Return {
-                    value: checked_value,
-                    span: *span,
-                }]
+                if !unit_block_returns {
+                    out.push(KsirStmt::Return {
+                        value: checked_value,
+                        span: *span,
+                    });
+                }
+                out
             }
             Stmt::If {
                 condition,
@@ -223,30 +266,54 @@ impl<'a> FunctionChecker<'a> {
                         Some(condition.span()),
                     );
                 }
+                let mut out = self.take_prefixes();
                 self.scopes.push(HashMap::new());
                 let then_checked = self.check_stmts(then_body, expected_returns);
                 self.scopes.pop();
                 self.scopes.push(HashMap::new());
                 let else_checked = self.check_stmts(else_body, expected_returns);
                 self.scopes.pop();
-                vec![KsirStmt::If {
+                out.push(KsirStmt::If {
                     condition: checked_condition,
                     then_body: then_checked,
                     else_body: else_checked,
                     span: *span,
-                }]
+                });
+                out
             }
             Stmt::Match {
                 scrutinee,
                 arms,
                 span,
             } => self.normalize_match(scrutinee, arms, *span, expected_returns),
+            Stmt::LetDestructure {
+                pattern,
+                value,
+                span,
+            } => self.normalize_destructure(pattern, value, *span, expected_returns),
         }
     }
 
+    fn take_prefixes(&mut self) -> Vec<KsirStmt> {
+        std::mem::take(&mut self.pending_prefixes)
+    }
+
+    /// Check the statements of a unit-valued `return { stmt* };` block.
+    /// Returns whether the block already returns on every path.
+    fn check_unit_block(&mut self, stmts: &[Stmt]) -> bool {
+        let outer = self.take_prefixes();
+        self.scopes.push(HashMap::new());
+        let checked = self.check_stmts(stmts, &self.current_returns.clone());
+        self.scopes.pop();
+        let returns = all_paths_return(&checked);
+        self.pending_prefixes = outer;
+        self.pending_prefixes.extend(checked);
+        returns
+    }
+
     /// Normalize `match` into a single temporary `let` binding plus a chain of
-    /// `if case_of(tmp) == index { ... } else { ... }` statements, then type
-    /// check the generated statements through the existing KSIR path.
+    /// `if` statements using only existing AST/KSIR constructs, then type check
+    /// the generated statements through the existing KSIR path.
     fn normalize_match(
         &mut self,
         scrutinee: &Expr,
@@ -258,46 +325,154 @@ impl<'a> FunctionChecker<'a> {
         // generated temporary `let` below checks it again as part of the
         // normalized statement chain.
         let saved_diagnostics = std::mem::take(self.diagnostics);
+        let saved_prefixes = self.take_prefixes();
         let checked_scrutinee = self.check_expr(scrutinee);
         let scrutinee_diagnostics = std::mem::replace(self.diagnostics, saved_diagnostics);
-        let Some((enum_name, variants)) = checked_scrutinee.ty().enum_variants() else {
-            self.diagnostics.extend(scrutinee_diagnostics);
+        self.pending_prefixes = saved_prefixes;
+        let scrutinee_ty = checked_scrutinee.ty().clone();
+        let enum_info = scrutinee_ty.enum_variants();
+
+        let has_enum = arms
+            .iter()
+            .any(|arm| matches!(arm.pattern, MatchPattern::Enum(..)));
+        let has_scalar = arms.iter().any(|arm| {
+            matches!(
+                arm.pattern,
+                MatchPattern::Literal(_) | MatchPattern::Range { .. }
+            )
+        });
+        if has_enum && has_scalar {
             self.error(
                 DiagnosticCode::K301,
-                format!(
-                    "`match` scrutinee must be an enum, `Option` or `Result`, got {}",
-                    checked_scrutinee.ty().display()
-                ),
-                Some(scrutinee.span()),
+                "`match` cannot mix enum and scalar patterns",
+                Some(span),
             );
+            self.diagnostics.extend(scrutinee_diagnostics);
+            return Vec::new();
+        }
+        let enum_family = if has_enum {
+            true
+        } else if has_scalar {
+            false
+        } else {
+            enum_info.is_some()
+        };
+
+        let valid_patterns = if enum_family {
+            let Some((enum_name, variants)) = enum_info.clone() else {
+                self.diagnostics.extend(scrutinee_diagnostics);
+                self.error(
+                    DiagnosticCode::K301,
+                    format!(
+                        "`match` scrutinee must be an enum, `Option` or `Result`, got {}",
+                        scrutinee_ty.display()
+                    ),
+                    Some(scrutinee.span()),
+                );
+                return Vec::new();
+            };
+            self.validate_enum_patterns(enum_name, &variants, arms, span)
+        } else {
+            self.validate_scalar_patterns(&scrutinee_ty, arms, span)
+        };
+        if !valid_patterns || arms.is_empty() {
+            self.diagnostics.extend(scrutinee_diagnostics);
+            return Vec::new();
+        }
+        drop(scrutinee_diagnostics);
+
+        // Check guards and statement-block bodies once, with the pattern
+        // binding visible in the arm scope. Diagnostics are emitted here and
+        // the generated chain is checked again without repeating them because
+        // we return early on any error.
+        let enum_variants = if enum_family {
+            enum_info.as_ref().map(|(_, variants)| variants.as_slice())
+        } else {
+            None
+        };
+        if !self.validate_arm_bodies(arms, enum_variants, expected_returns) {
+            return Vec::new();
+        }
+
+        let temp = self.fresh_match_temp();
+        let temp_span = span;
+        let variants = enum_variants;
+        // Guarded arms never participate in exhaustiveness, so the last
+        // unguarded arm is always the unconditional tail of the chain.
+        let Some(last_unguarded) = arms.iter().rposition(|arm| arm.guard.is_none()) else {
             return Vec::new();
         };
+        let mut tail = self.arm_body(&temp, temp_span, &arms[last_unguarded]);
+        for arm in arms[..last_unguarded].iter().rev() {
+            let pattern_condition = self.pattern_condition(arm, &temp, temp_span, variants);
+            let guard = arm
+                .guard
+                .as_ref()
+                .map(|guard| self.guard_condition(arm, guard, &temp, temp_span));
+            let condition = match (pattern_condition, guard) {
+                (Some(pattern), Some(guard)) => Expr::Binary {
+                    op: BinOp::And,
+                    lhs: Box::new(pattern),
+                    rhs: Box::new(guard),
+                    span: arm.span,
+                },
+                (Some(condition), None) | (None, Some(condition)) => condition,
+                (None, None) => continue,
+            };
+            tail = vec![Stmt::If {
+                condition,
+                then_body: self.arm_body(&temp, temp_span, arm),
+                else_body: tail,
+                span: arm.span,
+            }];
+        }
+        let mut normalized = vec![Stmt::Let {
+            name: Word {
+                text: temp,
+                span: temp_span,
+            },
+            ty: None,
+            value: scrutinee.clone(),
+            span: temp_span,
+        }];
+        normalized.extend(tail);
+        self.check_stmts(&normalized, expected_returns)
+    }
+
+    fn validate_enum_patterns(
+        &mut self,
+        enum_name: &str,
+        variants: &[(String, Vec<Type>)],
+        arms: &[MatchArm],
+        span: Span,
+    ) -> bool {
         let mut seen = HashSet::new();
         let mut wildcard_seen = false;
         let mut invalid = false;
         for arm in arms {
+            if wildcard_seen {
+                let duplicate =
+                    matches!(arm.pattern, MatchPattern::Wildcard) && arm.guard.is_none();
+                self.error(
+                    DiagnosticCode::K201,
+                    if duplicate {
+                        "duplicate `_` wildcard arm in `match`"
+                    } else {
+                        "unreachable arm after `_` wildcard in `match`"
+                    },
+                    Some(arm.span),
+                );
+                invalid = true;
+                continue;
+            }
             match &arm.pattern {
                 MatchPattern::Wildcard => {
-                    if wildcard_seen {
-                        self.error(
-                            DiagnosticCode::K201,
-                            "duplicate `_` wildcard arm in `match`",
-                            Some(arm.span),
-                        );
-                        invalid = true;
+                    if arm.guard.is_none() {
+                        wildcard_seen = true;
                     }
-                    wildcard_seen = true;
                 }
                 MatchPattern::Enum(name, variant, binding) => {
                     self.check_visibility(name, ExportKind::Type, arm.span);
-                    if wildcard_seen {
-                        self.error(
-                            DiagnosticCode::K201,
-                            "unreachable arm after `_` wildcard in `match`",
-                            Some(arm.span),
-                        );
-                        invalid = true;
-                    }
                     if name.as_str() != enum_name {
                         self.error(
                             DiagnosticCode::K201,
@@ -320,7 +495,7 @@ impl<'a> FunctionChecker<'a> {
                         invalid = true;
                         continue;
                     };
-                    if !seen.insert(variant.clone()) {
+                    if arm.guard.is_none() && !seen.insert(variant.clone()) {
                         self.error(
                             DiagnosticCode::K201,
                             format!("duplicate `match` arm for variant `{name}::{variant}`"),
@@ -340,6 +515,14 @@ impl<'a> FunctionChecker<'a> {
                             invalid = true;
                         }
                     }
+                }
+                _ => {
+                    self.error(
+                        DiagnosticCode::K301,
+                        "`match` cannot mix enum and scalar patterns",
+                        Some(arm.span),
+                    );
+                    invalid = true;
                 }
             }
         }
@@ -361,59 +544,281 @@ impl<'a> FunctionChecker<'a> {
                 invalid = true;
             }
         }
-        if invalid || arms.is_empty() {
-            self.diagnostics.extend(scrutinee_diagnostics);
-            return Vec::new();
-        }
-        drop(scrutinee_diagnostics);
-
-        let temp = self.fresh_match_temp();
-        let temp_span = span;
-        // The final arm is unconditional: exhaustive enums need no redundant
-        // trailing case check, and `_` is necessarily the final arm.
-        let last = arms.last().expect("arms checked non-empty");
-        let mut tail = Self::arm_return(&temp, temp_span, last);
-        for arm in arms[..arms.len() - 1].iter().rev() {
-            let MatchPattern::Enum(_, variant, _) = &arm.pattern else {
-                // Wildcard arms are only legal as the last arm (validated above).
-                continue;
-            };
-            let Some(index) = variants
-                .iter()
-                .position(|(candidate, _)| candidate == variant)
-            else {
-                continue;
-            };
-            let condition = Expr::Binary {
-                op: BinOp::Eq,
-                lhs: Box::new(Expr::EnumCase(
-                    Box::new(Expr::Var(temp.clone(), temp_span)),
-                    arm.span,
-                )),
-                rhs: Box::new(Expr::Int(index as u64, arm.span)),
-                span: arm.span,
-            };
-            tail = vec![Stmt::If {
-                condition,
-                then_body: Self::arm_return(&temp, temp_span, arm),
-                else_body: tail,
-                span: arm.span,
-            }];
-        }
-        let mut normalized = vec![Stmt::Let {
-            name: Word {
-                text: temp,
-                span: temp_span,
-            },
-            ty: None,
-            value: scrutinee.clone(),
-            span: temp_span,
-        }];
-        normalized.extend(tail);
-        self.check_stmts(&normalized, expected_returns)
+        !invalid
     }
 
-    fn arm_return(temp: &str, temp_span: Span, arm: &MatchArm) -> Vec<Stmt> {
+    fn validate_scalar_patterns(
+        &mut self,
+        scrutinee_ty: &Type,
+        arms: &[MatchArm],
+        span: Span,
+    ) -> bool {
+        let expected = arms
+            .iter()
+            .find_map(|arm| pattern_type(&arm.pattern))
+            .unwrap_or_else(|| scrutinee_ty.clone());
+        let mut seen_bytes: HashSet<Vec<u8>> = HashSet::new();
+        let mut seen_bools: HashSet<bool> = HashSet::new();
+        let mut intervals: Vec<(u64, u64)> = Vec::new();
+        let mut wildcard_seen = false;
+        let mut invalid = false;
+        for arm in arms {
+            if wildcard_seen {
+                let duplicate =
+                    matches!(arm.pattern, MatchPattern::Wildcard) && arm.guard.is_none();
+                self.error(
+                    DiagnosticCode::K201,
+                    if duplicate {
+                        "duplicate `_` wildcard arm in `match`"
+                    } else {
+                        "unreachable arm after `_` wildcard in `match`"
+                    },
+                    Some(arm.span),
+                );
+                invalid = true;
+                continue;
+            }
+            match &arm.pattern {
+                MatchPattern::Wildcard => {
+                    if arm.guard.is_none() {
+                        wildcard_seen = true;
+                    }
+                }
+                MatchPattern::Literal(_) | MatchPattern::Range { .. } => {
+                    if let Some(ty) = pattern_type(&arm.pattern) {
+                        if ty != expected {
+                            self.error(
+                                DiagnosticCode::K301,
+                                format!(
+                                    "`match` pattern type mismatch: expected {}, got {}",
+                                    expected.display(),
+                                    ty.display()
+                                ),
+                                Some(arm.span),
+                            );
+                            invalid = true;
+                            continue;
+                        }
+                    }
+                    if &expected != scrutinee_ty {
+                        self.error(
+                            DiagnosticCode::K301,
+                            format!(
+                                "`match` scalar pattern expects {} scrutinee, got {}",
+                                expected.display(),
+                                scrutinee_ty.display()
+                            ),
+                            Some(span),
+                        );
+                        invalid = true;
+                        continue;
+                    }
+                    if arm.guard.is_some() {
+                        continue;
+                    }
+                    match &arm.pattern {
+                        MatchPattern::Literal(MatchLiteral::Int(value)) => {
+                            if intervals
+                                .iter()
+                                .any(|i| intervals_overlap(*i, (*value, *value)))
+                            {
+                                self.error(
+                                    DiagnosticCode::K201,
+                                    format!("duplicate or overlapping `match` arm for `{value}`"),
+                                    Some(arm.span),
+                                );
+                                invalid = true;
+                            } else {
+                                intervals.push((*value, *value));
+                            }
+                        }
+                        MatchPattern::Literal(MatchLiteral::Bool(value)) => {
+                            if !seen_bools.insert(*value) {
+                                self.error(
+                                    DiagnosticCode::K201,
+                                    format!("duplicate `match` literal arm for `{value}`"),
+                                    Some(arm.span),
+                                );
+                                invalid = true;
+                            }
+                        }
+                        MatchPattern::Literal(MatchLiteral::Bytes(value)) => {
+                            if !seen_bytes.insert(value.clone()) {
+                                self.error(
+                                    DiagnosticCode::K201,
+                                    "duplicate `match` bytes literal arm",
+                                    Some(arm.span),
+                                );
+                                invalid = true;
+                            }
+                        }
+                        MatchPattern::Range { lo, hi, inclusive } => {
+                            if lo > hi {
+                                self.error(
+                                    DiagnosticCode::K301,
+                                    format!("invalid `match` range bounds: `{lo}` > `{hi}`"),
+                                    Some(arm.span),
+                                );
+                                invalid = true;
+                                continue;
+                            }
+                            if let Some(interval) = range_interval(*lo, *hi, *inclusive) {
+                                if intervals.iter().any(|i| intervals_overlap(*i, interval)) {
+                                    self.error(
+                                        DiagnosticCode::K201,
+                                        format!("overlapping `match` range arm `{lo}..{hi}`"),
+                                        Some(arm.span),
+                                    );
+                                    invalid = true;
+                                } else {
+                                    intervals.push(interval);
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                MatchPattern::Enum(..) => {
+                    self.error(
+                        DiagnosticCode::K301,
+                        "`match` cannot mix enum and scalar patterns",
+                        Some(arm.span),
+                    );
+                    invalid = true;
+                }
+            }
+        }
+        if !wildcard_seen {
+            self.error(
+                DiagnosticCode::K301,
+                "non-exhaustive `match`: scalar patterns require a trailing `_` wildcard arm",
+                Some(span),
+            );
+            invalid = true;
+        }
+        !invalid
+    }
+
+    fn validate_arm_bodies(
+        &mut self,
+        arms: &[MatchArm],
+        enum_variants: Option<&[(String, Vec<Type>)]>,
+        expected_returns: &[Type],
+    ) -> bool {
+        let mut invalid = false;
+        for arm in arms {
+            self.scopes.push(HashMap::new());
+            if let (Some(variants), MatchPattern::Enum(_, variant, Some(binding))) =
+                (enum_variants, &arm.pattern)
+            {
+                if binding != "_" {
+                    if let Some((_, payload)) =
+                        variants.iter().find(|(candidate, _)| candidate == variant)
+                    {
+                        if payload.len() == 1 {
+                            self.scopes
+                                .last_mut()
+                                .expect("arm scope")
+                                .insert(binding.clone(), payload[0].clone());
+                        }
+                    }
+                }
+            }
+            let saved = std::mem::take(self.diagnostics);
+            let saved_prefixes = self.take_prefixes();
+            if let Some(guard) = &arm.guard {
+                let checked = self.check_expr(guard);
+                if *checked.ty() != Type::bool() {
+                    self.error(
+                        DiagnosticCode::K301,
+                        format!("`match` guard must be bool, got {}", checked.ty().display()),
+                        Some(guard.span()),
+                    );
+                }
+            }
+            if let MatchArmBody::Block(stmts) = &arm.body {
+                let checked = self.check_stmts(stmts, expected_returns);
+                if !all_paths_return(&checked) {
+                    self.error(
+                        DiagnosticCode::K301,
+                        "`match` arm block must return on every control-flow path",
+                        Some(arm.span),
+                    );
+                }
+            }
+            let arm_diagnostics = std::mem::replace(self.diagnostics, saved);
+            self.pending_prefixes = saved_prefixes;
+            self.scopes.pop();
+            if !arm_diagnostics.is_empty() {
+                invalid = true;
+            }
+            self.diagnostics.extend(arm_diagnostics);
+        }
+        !invalid
+    }
+
+    fn pattern_condition(
+        &self,
+        arm: &MatchArm,
+        temp: &str,
+        temp_span: Span,
+        variants: Option<&[(String, Vec<Type>)]>,
+    ) -> Option<Expr> {
+        let tmp = || Expr::Var(temp.to_string(), temp_span);
+        match &arm.pattern {
+            MatchPattern::Wildcard => None,
+            MatchPattern::Enum(_, variant, _) => {
+                let index = variants?
+                    .iter()
+                    .position(|(candidate, _)| candidate == variant)?;
+                Some(Expr::Binary {
+                    op: BinOp::Eq,
+                    lhs: Box::new(Expr::EnumCase(Box::new(tmp()), arm.span)),
+                    rhs: Box::new(Expr::Int(index as u64, arm.span)),
+                    span: arm.span,
+                })
+            }
+            MatchPattern::Literal(literal) => Some(Expr::Binary {
+                op: BinOp::Eq,
+                lhs: Box::new(tmp()),
+                rhs: Box::new(literal_expr(literal, arm.span)),
+                span: arm.span,
+            }),
+            MatchPattern::Range { lo, hi, inclusive } => Some(Expr::Binary {
+                op: BinOp::And,
+                lhs: Box::new(Expr::Binary {
+                    op: BinOp::Ge,
+                    lhs: Box::new(tmp()),
+                    rhs: Box::new(Expr::Int(*lo, arm.span)),
+                    span: arm.span,
+                }),
+                rhs: Box::new(Expr::Binary {
+                    op: if *inclusive { BinOp::Le } else { BinOp::Lt },
+                    lhs: Box::new(tmp()),
+                    rhs: Box::new(Expr::Int(*hi, arm.span)),
+                    span: arm.span,
+                }),
+                span: arm.span,
+            }),
+        }
+    }
+
+    fn guard_condition(&self, arm: &MatchArm, guard: &Expr, temp: &str, temp_span: Span) -> Expr {
+        if let MatchPattern::Enum(name, variant, Some(binding)) = &arm.pattern {
+            if binding != "_" {
+                let payload = Expr::EnumPayload(
+                    Box::new(Expr::Var(temp.to_string(), temp_span)),
+                    name.clone(),
+                    variant.clone(),
+                    arm.span,
+                );
+                return substitute_var(guard, binding, &payload);
+            }
+        }
+        guard.clone()
+    }
+
+    fn arm_body(&self, temp: &str, temp_span: Span, arm: &MatchArm) -> Vec<Stmt> {
         let mut body = Vec::new();
         if let MatchPattern::Enum(name, variant, Some(binding)) = &arm.pattern {
             if binding != "_" {
@@ -433,10 +838,20 @@ impl<'a> FunctionChecker<'a> {
                 });
             }
         }
-        body.push(Stmt::Return {
-            value: Some(arm.body.clone()),
-            span: arm.span,
-        });
+        match &arm.body {
+            MatchArmBody::Expr(Expr::Block(stmts, None, _)) => {
+                body.extend(stmts.iter().cloned());
+                body.push(Stmt::Return {
+                    value: None,
+                    span: arm.span,
+                });
+            }
+            MatchArmBody::Expr(expr) => body.push(Stmt::Return {
+                value: Some(expr.clone()),
+                span: arm.span,
+            }),
+            MatchArmBody::Block(stmts) => body.extend(stmts.iter().cloned()),
+        }
         body
     }
 
@@ -448,6 +863,210 @@ impl<'a> FunctionChecker<'a> {
                 return name;
             }
         }
+    }
+
+    fn fresh_destructure_temp(&mut self) -> String {
+        loop {
+            let name = format!("__destructure_tmp_{}", self.destructure_counter);
+            self.destructure_counter += 1;
+            if self.reserved_names.insert(name.clone()) {
+                return name;
+            }
+        }
+    }
+
+    /// Normalize `let (a, b) = expr;` / `let Point { x, y } = expr;` into a
+    /// temporary `let` plus `TupleGet` / `StructGet` bindings, then check the
+    /// generated statements through the existing KSIR path.
+    fn normalize_destructure(
+        &mut self,
+        pattern: &LetPattern,
+        value: &Expr,
+        span: Span,
+        expected_returns: &[Type],
+    ) -> Vec<KsirStmt> {
+        let prefixes = self.take_prefixes();
+        let saved_diagnostics = std::mem::take(self.diagnostics);
+        let checked_value = self.check_expr(value);
+        let value_diagnostics = std::mem::replace(self.diagnostics, saved_diagnostics);
+        self.pending_prefixes = prefixes;
+
+        let ty = checked_value.ty().clone();
+        let mut invalid = false;
+        let mut seen_names: HashSet<String> = HashSet::new();
+        let mut bindings: Vec<(String, Expr)> = Vec::new();
+        let temp = self.fresh_destructure_temp();
+        let tmp_var = || Expr::Var(temp.clone(), span);
+
+        if !self.is_executable(&ty) {
+            self.error(
+                DiagnosticCode::K301,
+                format!(
+                    "cannot destructure value of non-executable type {}",
+                    ty.display()
+                ),
+                Some(span),
+            );
+            self.diagnostics.extend(value_diagnostics);
+            return Vec::new();
+        }
+        match pattern {
+            LetPattern::Tuple(items, _) => match &ty {
+                Type::Tuple(fields) => {
+                    if items.len() != fields.len() {
+                        self.error(
+                            DiagnosticCode::K301,
+                            format!(
+                                "`let` tuple destructuring expects {} elements, got {}",
+                                fields.len(),
+                                items.len()
+                            ),
+                            Some(span),
+                        );
+                        invalid = true;
+                    } else {
+                        for (index, item) in items.iter().enumerate() {
+                            if let Some(word) = item {
+                                if !seen_names.insert(word.text.clone()) {
+                                    self.error(
+                                        DiagnosticCode::K201,
+                                        format!(
+                                            "duplicate binding `{}` in `let` destructuring",
+                                            word.text
+                                        ),
+                                        Some(word.span),
+                                    );
+                                    invalid = true;
+                                }
+                                bindings.push((
+                                    word.text.clone(),
+                                    Expr::TupleGet(Box::new(tmp_var()), index as u32, word.span),
+                                ));
+                            }
+                        }
+                    }
+                }
+                other => {
+                    self.error(
+                        DiagnosticCode::K301,
+                        format!(
+                            "`let` tuple destructuring requires tuple value, got {}",
+                            other.display()
+                        ),
+                        Some(span),
+                    );
+                    invalid = true;
+                }
+            },
+            LetPattern::Struct(name, fields, pattern_span) => {
+                self.check_visibility(name, ExportKind::Type, *pattern_span);
+                if let Type::Struct(struct_ty) = &ty {
+                    if struct_ty.name != *name {
+                        self.error(
+                            DiagnosticCode::K301,
+                            format!(
+                                "`let` struct destructuring expects `{name}`, got `{}`",
+                                struct_ty.name
+                            ),
+                            Some(*pattern_span),
+                        );
+                        invalid = true;
+                    } else {
+                        for (field, binding) in fields {
+                            let field_span = binding
+                                .as_ref()
+                                .map(|word| word.span)
+                                .unwrap_or(*pattern_span);
+                            if !struct_ty
+                                .fields
+                                .iter()
+                                .any(|(candidate, _)| candidate == field)
+                            {
+                                self.error(
+                                    DiagnosticCode::K301,
+                                    format!("unknown field `{field}` on struct `{name}`"),
+                                    Some(field_span),
+                                );
+                                invalid = true;
+                                continue;
+                            }
+                            if let Some(word) = binding {
+                                if !seen_names.insert(word.text.clone()) {
+                                    self.error(
+                                        DiagnosticCode::K201,
+                                        format!(
+                                            "duplicate binding `{}` in `let` destructuring",
+                                            word.text
+                                        ),
+                                        Some(word.span),
+                                    );
+                                    invalid = true;
+                                }
+                                bindings.push((
+                                    word.text.clone(),
+                                    Expr::StructGet(Box::new(tmp_var()), field.clone(), word.span),
+                                ));
+                            }
+                        }
+                    }
+                } else {
+                    self.error(
+                        DiagnosticCode::K301,
+                        format!(
+                            "`let` struct destructuring of `{name}` requires struct value, got {}",
+                            ty.display()
+                        ),
+                        Some(span),
+                    );
+                    invalid = true;
+                }
+            }
+        }
+        if invalid {
+            self.diagnostics.extend(value_diagnostics);
+            return Vec::new();
+        }
+        drop(value_diagnostics);
+
+        let mut normalized = vec![Stmt::Let {
+            name: Word { text: temp, span },
+            ty: None,
+            value: value.clone(),
+            span,
+        }];
+        for (name, projection) in bindings {
+            let binding_span = projection.span();
+            normalized.push(Stmt::Let {
+                name: Word {
+                    text: name,
+                    span: binding_span,
+                },
+                ty: None,
+                value: projection,
+                span: binding_span,
+            });
+        }
+        self.check_stmts(&normalized, expected_returns)
+    }
+
+    fn check_block_expr(&mut self, stmts: &[Stmt], tail: Option<&Expr>, span: Span) -> KsirExpr {
+        let outer = self.take_prefixes();
+        self.scopes.push(HashMap::new());
+        let checked = self.check_stmts(stmts, &self.current_returns.clone());
+        // The tail expression sees block-local bindings; its hoisted prefixes
+        // are appended after the block's own statements.
+        let result = match tail {
+            Some(tail) => self.check_expr(tail),
+            // Sentinel carrying `unit` type; consumed by `return { ... };`.
+            // Any other position produces a `K301` at the consuming statement.
+            None => KsirExpr::Int(0, Type::unit(), span),
+        };
+        let tail_prefixes = self.take_prefixes();
+        self.scopes.pop();
+        self.pending_prefixes = outer;
+        self.pending_prefixes.extend(checked);
+        self.pending_prefixes.extend(tail_prefixes);
+        result
     }
 
     fn is_executable(&self, ty: &Type) -> bool {
@@ -634,7 +1253,17 @@ impl<'a> FunctionChecker<'a> {
                     (*op, lhs.as_ref(), rhs.as_ref())
                 };
                 let lhs_checked = self.check_expr(lhs);
+                let prefix_len = self.pending_prefixes.len();
                 let rhs_checked = self.check_expr(rhs);
+                if matches!(op, BinOp::And | BinOp::Or) && self.pending_prefixes.len() > prefix_len
+                {
+                    self.error(
+                        DiagnosticCode::K301,
+                        "block expressions are not supported in `&&`/`||` right operands",
+                        Some(*span),
+                    );
+                    self.pending_prefixes.truncate(prefix_len);
+                }
                 let (type_op, ksir_op): (knot_types::BinaryOp, KsirBinaryOp) = binary_op(op);
                 // Stage A `ScOp::Eq`/`Ne` is structural equality over the whole
                 // executable value universe; ABI 1 keeps its frozen scalar rules.
@@ -1115,6 +1744,7 @@ impl<'a> FunctionChecker<'a> {
                     }
                 }
             }
+            Expr::Block(stmts, tail, span) => self.check_block_expr(stmts, tail.as_deref(), *span),
         }
     }
 
@@ -1318,8 +1948,31 @@ fn collect_stmt_names(stmts: &[Stmt], names: &mut HashSet<String>) {
                     if let MatchPattern::Enum(_, _, Some(binding)) = &arm.pattern {
                         names.insert(binding.clone());
                     }
-                    collect_expr_names(&arm.body, names);
+                    if let Some(guard) = &arm.guard {
+                        collect_expr_names(guard, names);
+                    }
+                    match &arm.body {
+                        MatchArmBody::Expr(body) => collect_expr_names(body, names),
+                        MatchArmBody::Block(stmts) => collect_stmt_names(stmts, names),
+                    }
                 }
+            }
+            Stmt::LetDestructure { pattern, value, .. } => {
+                match pattern {
+                    LetPattern::Tuple(items, _) => {
+                        for item in items.iter().flatten() {
+                            names.insert(item.text.clone());
+                        }
+                    }
+                    LetPattern::Struct(_, fields, _) => {
+                        for (_, binding) in fields {
+                            if let Some(binding) = binding {
+                                names.insert(binding.text.clone());
+                            }
+                        }
+                    }
+                }
+                collect_expr_names(value, names);
             }
         }
     }
@@ -1362,8 +2015,20 @@ fn collect_expr_names(expr: &Expr, names: &mut HashSet<String>) {
             collect_expr_names(value, names);
         }
         Expr::EnumPayload(inner, _, _, _) => collect_expr_names(inner, names),
+        Expr::Block(stmts, tail, _) => {
+            collect_stmt_names(stmts, names);
+            if let Some(tail) = tail {
+                collect_expr_names(tail, names);
+            }
+        }
         Expr::Int(_, _) | Expr::Bool(_, _) | Expr::Str(_, _) | Expr::Bytes(_, _) => {}
     }
+}
+
+/// Sentinel produced by a tail-less block expression: `unit` has no KSIR
+/// value literal, so this must never reach codegen (consumed by `return`).
+fn is_unit_block_value(expr: &KsirExpr) -> bool {
+    matches!(expr, KsirExpr::Int(0, ty, _) if *ty == Type::unit())
 }
 
 fn all_paths_return(stmts: &[KsirStmt]) -> bool {
@@ -1376,6 +2041,155 @@ fn all_paths_return(stmts: &[KsirStmt]) -> bool {
         } => all_paths_return(then_body) && all_paths_return(else_body),
         KsirStmt::Let { .. } => false,
     })
+}
+
+fn pattern_type(pattern: &MatchPattern) -> Option<Type> {
+    match pattern {
+        MatchPattern::Literal(MatchLiteral::Int(_)) => Some(Type::u64()),
+        MatchPattern::Literal(MatchLiteral::Bool(_)) => Some(Type::bool()),
+        MatchPattern::Literal(MatchLiteral::Bytes(_)) => {
+            Some(Type::Primitive(PrimitiveType::Bytes))
+        }
+        MatchPattern::Range { .. } => Some(Type::u64()),
+        MatchPattern::Enum(..) | MatchPattern::Wildcard => None,
+    }
+}
+
+fn literal_expr(literal: &MatchLiteral, span: Span) -> Expr {
+    match literal {
+        MatchLiteral::Int(value) => Expr::Int(*value, span),
+        MatchLiteral::Bool(value) => Expr::Bool(*value, span),
+        MatchLiteral::Bytes(value) => Expr::Bytes(value.clone(), span),
+    }
+}
+
+/// Closed `u64` interval covered by a range arm, or `None` for an empty
+/// half-open range (`lo..lo`).
+fn range_interval(lo: u64, hi: u64, inclusive: bool) -> Option<(u64, u64)> {
+    if inclusive {
+        Some((lo, hi))
+    } else if lo < hi {
+        Some((lo, hi - 1))
+    } else {
+        None
+    }
+}
+
+fn intervals_overlap(a: (u64, u64), b: (u64, u64)) -> bool {
+    a.0 <= a.1 && b.0 <= b.1 && a.0 <= b.1 && b.0 <= a.1
+}
+
+/// Replace occurrences of a pattern binding in a guard expression with the
+/// projected enum payload, so guards stay in the generated `if` condition.
+fn substitute_var(expr: &Expr, name: &str, replacement: &Expr) -> Expr {
+    match expr {
+        Expr::Var(var, _) if var == name => replacement.clone(),
+        Expr::Var(_, _)
+        | Expr::Int(_, _)
+        | Expr::Bool(_, _)
+        | Expr::Str(_, _)
+        | Expr::Bytes(_, _) => expr.clone(),
+        Expr::Unary { op, expr, span } => Expr::Unary {
+            op: *op,
+            expr: Box::new(substitute_var(expr, name, replacement)),
+            span: *span,
+        },
+        Expr::Binary { op, lhs, rhs, span } => Expr::Binary {
+            op: *op,
+            lhs: Box::new(substitute_var(lhs, name, replacement)),
+            rhs: Box::new(substitute_var(rhs, name, replacement)),
+            span: *span,
+        },
+        Expr::Hash(inner, span) => {
+            Expr::Hash(Box::new(substitute_var(inner, name, replacement)), *span)
+        }
+        Expr::CapCall {
+            index,
+            capability,
+            arg,
+            span,
+        } => Expr::CapCall {
+            index: *index,
+            capability: capability.clone(),
+            arg: Box::new(substitute_var(arg, name, replacement)),
+            span: *span,
+        },
+        Expr::Call {
+            name: callee,
+            args,
+            span,
+        } => Expr::Call {
+            name: callee.clone(),
+            args: args
+                .iter()
+                .map(|arg| substitute_var(arg, name, replacement))
+                .collect(),
+            span: *span,
+        },
+        Expr::StructPack(struct_name, fields, span) => Expr::StructPack(
+            struct_name.clone(),
+            fields
+                .iter()
+                .map(|(field, value)| (field.clone(), substitute_var(value, name, replacement)))
+                .collect(),
+            *span,
+        ),
+        Expr::StructGet(inner, field, span) => Expr::StructGet(
+            Box::new(substitute_var(inner, name, replacement)),
+            field.clone(),
+            *span,
+        ),
+        Expr::EnumMake(enum_name, variant, payload, span) => Expr::EnumMake(
+            enum_name.clone(),
+            variant.clone(),
+            payload
+                .as_ref()
+                .map(|value| Box::new(substitute_var(value, name, replacement))),
+            *span,
+        ),
+        Expr::EnumCase(inner, span) => {
+            Expr::EnumCase(Box::new(substitute_var(inner, name, replacement)), *span)
+        }
+        Expr::EnumPayload(inner, enum_name, variant, span) => Expr::EnumPayload(
+            Box::new(substitute_var(inner, name, replacement)),
+            enum_name.clone(),
+            variant.clone(),
+            *span,
+        ),
+        Expr::TuplePack(items, span) => Expr::TuplePack(
+            items
+                .iter()
+                .map(|item| substitute_var(item, name, replacement))
+                .collect(),
+            *span,
+        ),
+        Expr::TupleGet(inner, index, span) => Expr::TupleGet(
+            Box::new(substitute_var(inner, name, replacement)),
+            *index,
+            *span,
+        ),
+        Expr::ArrayNew(items, span) => Expr::ArrayNew(
+            items
+                .iter()
+                .map(|item| substitute_var(item, name, replacement))
+                .collect(),
+            *span,
+        ),
+        Expr::ArrayGet(inner, index, span) => Expr::ArrayGet(
+            Box::new(substitute_var(inner, name, replacement)),
+            Box::new(substitute_var(index, name, replacement)),
+            *span,
+        ),
+        Expr::ArraySet(array, index, value, span) => Expr::ArraySet(
+            Box::new(substitute_var(array, name, replacement)),
+            Box::new(substitute_var(index, name, replacement)),
+            Box::new(substitute_var(value, name, replacement)),
+            *span,
+        ),
+        // Block expressions are disabled in guards (`allow_struct_literal = false`),
+        // so no pattern binding can occur inside one.
+        Expr::Block(_, _, _) => expr.clone(),
+    }
 }
 
 fn capability_effect(operation: &str) -> u64 {

@@ -868,3 +868,417 @@ fn visibility_private_and_require_pub_gates_preserve_duplicate_rejection() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+const ENHANCED_MATCH_SUGAR: &str = r#"
+fn main(x: u64) -> u64 {
+    match x {
+        0 => 10,
+        1..=3 => 20,
+        4..9 => 30,
+        _ => 40,
+    }
+}
+"#;
+
+const ENHANCED_MATCH_MANUAL: &str = r#"
+fn main(x: u64) -> u64 {
+    let __match_tmp_0 = x;
+    if __match_tmp_0 == 0 {
+        return 10;
+    } else {
+        if __match_tmp_0 >= 1 && __match_tmp_0 <= 3 {
+            return 20;
+        } else {
+            if __match_tmp_0 >= 4 && __match_tmp_0 < 9 {
+                return 30;
+            } else {
+                return 40;
+            }
+        }
+    }
+}
+"#;
+
+#[test]
+fn enhanced_match_literal_and_range_normalize_to_handwritten_if_chain() {
+    let sugar = format!("{HEADER}{ENHANCED_MATCH_SUGAR}");
+    let manual = format!("{HEADER}{ENHANCED_MATCH_MANUAL}");
+    let parsed = parse(&SourceFile::new(SourceId(9), "match.knot", &sugar));
+    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+    let module = parsed.module.expect("module");
+    let debug = format!("{:?}", module);
+    assert!(debug.contains("Literal(Int(0))"), "{debug}");
+    assert!(
+        debug.contains("Range { lo: 1, hi: 3, inclusive: true }"),
+        "{debug}"
+    );
+    assert!(
+        debug.contains("Range { lo: 4, hi: 9, inclusive: false }"),
+        "{debug}"
+    );
+
+    let outcome = analyze(
+        &module,
+        &SemaConfig {
+            source_hash: "0".repeat(64),
+            target_abi: 2,
+        },
+    );
+    assert!(outcome.diagnostics.is_empty(), "{:?}", outcome.diagnostics);
+    let ksir = outcome.ksir.expect("ksir");
+    assert!(matches!(ksir.functions[0].body[0], KsirStmt::Let { .. }));
+    assert!(matches!(ksir.functions[0].body[1], KsirStmt::If { .. }));
+
+    for config in [cfg01(), cfg02()] {
+        let a = compile(&sugar, &config).expect("sugar compiles on both targets");
+        let b = compile(&manual, &config).expect("manual compiles on both targets");
+        assert_eq!(a.status, CompilationStatus::Success);
+        assert_eq!(b.status, CompilationStatus::Success);
+        if config.target == TargetVersion::Lbm02Sc {
+            assert_eq!(sc_ops(&a), sc_ops(&b), "generated ScOp sequence diverged");
+            assert_eq!(normalized_hash_basis(&a), normalized_hash_basis(&b));
+        } else {
+            assert_same_binary(&a, &b);
+        }
+        let inputs = [
+            vec![ScValue::U64(0)],
+            vec![ScValue::U64(2)],
+            vec![ScValue::U64(4)],
+            vec![ScValue::U64(9)],
+        ];
+        for input in &inputs {
+            if config.target == TargetVersion::Lbm02Sc {
+                assert_eq!(
+                    stage_a_evidence(&sugar, input),
+                    stage_a_evidence(&manual, input)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn enhanced_match_guards_and_block_arms_normalize_and_evaluate() {
+    let sugar = format!(
+        "{HEADER}{MATCH_DECLS}fn main(o: Option<u64>, x: u64) -> u64 {{\n\
+         match o {{\n\
+             Option::Some(v) if v > 10 => {{\n\
+                 let bonus = v + 1;\n\
+                 match x {{ 0 => bonus, _ => bonus + x }}\n\
+             }}\n\
+             Option::Some(v) => v,\n\
+             _ if x >= 5 => {{ if x < 9 {{ return x; }} else {{ return 9; }} }}\n\
+             _ => 0,\n\
+         }}\n}}\n"
+    );
+    let manual = format!(
+        "{HEADER}{MATCH_DECLS}fn main(o: Option<u64>, x: u64) -> u64 {{\n\
+         let __match_tmp_0 = o;\n\
+         if case_of(__match_tmp_0) == 1 && 10 < payload_of(__match_tmp_0, Option::Some) {{\n\
+             let v = payload_of(__match_tmp_0, Option::Some);\n\
+             let bonus = v + 1;\n\
+             match x {{ 0 => bonus, _ => bonus + x }}\n\
+         }} else {{\n\
+             if case_of(__match_tmp_0) == 1 {{\n\
+                 let v = payload_of(__match_tmp_0, Option::Some);\n\
+                 return v;\n\
+             }} else {{\n\
+                 if x >= 5 {{\n\
+                     if x < 9 {{ return x; }} else {{ return 9; }}\n\
+                 }} else {{\n\
+                     return 0;\n\
+                 }}\n\
+             }}\n\
+         }}\n}}\n"
+    );
+    let a = compile(&sugar, &cfg02()).expect("guarded/block sugar compiles");
+    let b = compile(&manual, &cfg02()).expect("handwritten equivalent compiles");
+    assert_eq!(a.status, CompilationStatus::Success);
+    assert_eq!(
+        sc_ops(&a),
+        sc_ops(&b),
+        "guarded/block normalization diverged"
+    );
+    assert_eq!(normalized_hash_basis(&a), normalized_hash_basis(&b));
+
+    let option = a
+        .sc_module()
+        .and_then(|module| module.type_table.iter().position(|descriptor| {
+            matches!(descriptor, lbm_sc_core::TypeDescriptor::Enum { name, .. } if name.starts_with("Option_"))
+        }))
+        .expect("Option descriptor")
+        as u32;
+    for input in [
+        vec![
+            ScValue::Enum(option, 1, Some(Box::new(ScValue::U64(12)))),
+            ScValue::U64(0),
+        ],
+        vec![
+            ScValue::Enum(option, 1, Some(Box::new(ScValue::U64(12)))),
+            ScValue::U64(3),
+        ],
+        vec![
+            ScValue::Enum(option, 1, Some(Box::new(ScValue::U64(4)))),
+            ScValue::U64(0),
+        ],
+        vec![ScValue::Enum(option, 0, None), ScValue::U64(7)],
+        vec![ScValue::Enum(option, 0, None), ScValue::U64(9)],
+        vec![ScValue::Enum(option, 0, None), ScValue::U64(2)],
+    ] {
+        assert_eq!(
+            stage_a_evidence(&sugar, &input),
+            stage_a_evidence(&manual, &input),
+            "divergence for {input:?}"
+        );
+    }
+}
+
+#[test]
+fn enhanced_match_rejects_type_bounds_exhaustiveness_guards_and_blocks() {
+    let check = |body: &str| -> (HashSet<String>, Vec<Diagnostic>) {
+        let src = format!(
+            "{HEADER}{MATCH_DECLS}fn main(s: Status, x: u64, f: bool) -> u64 {{\n{body}\n}}\n"
+        );
+        match compile(&src, &cfg02()) {
+            Ok(_) => (HashSet::new(), Vec::new()),
+            Err(error) => (codes(&error), diagnostics(&error)),
+        }
+    };
+    let cases: &[(&str, &str)] = &[
+        ("match f { 0 => 1, _ => 0 }", "K301"),
+        ("match x { 0 => 1, true => 2, _ => 0 }", "K301"),
+        ("match x { 5..=3 => 1, _ => 0 }", "K301"),
+        ("match x { 0 => 1, 1..=3 => 2 }", "K301 non-exhaustive"),
+        ("match x { 0 => 1, 0 => 2, _ => 0 }", "K201"),
+        ("match x { 0..=5 => 1, 3..=9 => 2, _ => 0 }", "K201"),
+        ("match x { 1..3 => 1, 1..3 => 2, _ => 0 }", "K201"),
+        ("match x { _ => 0, 1 => 1 }", "K201"),
+        ("match x { _ => 0, _ => 1 }", "K201"),
+        ("match f { true => 1, true => 2, _ => 0 }", "K201"),
+        ("match x { 0 if x => 1, _ => 0 }", "K301"),
+        ("match x { 0 => { let y = x; } _ => 0 }", "K301"),
+        (
+            "match s { Status::Ok(v) if v > 10 => v }",
+            "K301 non-exhaustive",
+        ),
+        (
+            "match s { Status::Ok(v) if v > 10 => v, Status::Rejected => 0 }",
+            "K301 non-exhaustive",
+        ),
+    ];
+    for (body, expectation) in cases {
+        let (found, diags) = check(body);
+        let (code, needle) = expectation.split_once(' ').unwrap_or((expectation, ""));
+        assert!(found.contains(code), "{body} => {found:?} ({diags:?})");
+        if !needle.is_empty() {
+            assert!(
+                diags.iter().any(|d| d.message.contains(needle)),
+                "{body} => {diags:?} missing `{needle}`"
+            );
+        }
+    }
+}
+
+#[test]
+fn enhanced_match_under_01_preserves_adr_034_boundary() {
+    let scalar = format!("{HEADER}{ENHANCED_MATCH_SUGAR}");
+    let manual = format!("{HEADER}{ENHANCED_MATCH_MANUAL}");
+    assert_same_binary(
+        &compile(&scalar, &cfg01()).expect("scalar match compiles under 0.1"),
+        &compile(&manual, &cfg01()).expect("manual compiles under 0.1"),
+    );
+
+    let structured = format!(
+        "{HEADER}{MATCH_DECLS}fn main(s: Status) -> u64 {{\n\
+         match s {{ Status::Ok(v) if v > 1 => {{ return v; }} _ => 0 }}\n}}\n"
+    );
+    let error =
+        compile(&structured, &cfg01()).expect_err("structured match stays DEFERRED under 0.1");
+    assert!(codes(&error).contains("K301"), "{:?}", codes(&error));
+    assert!(
+        diagnostics(&error)
+            .iter()
+            .any(|d| d.message.contains("ADR-034") || d.message.contains("non-executable")),
+        "{:?}",
+        diagnostics(&error)
+    );
+}
+
+const BLOCK_DECLS: &str = "type Point { property x: u64; property y: u64; }\n\
+fn helper(v: u64) -> u64 { return v + 1; }\n";
+
+const BLOCK_SUGAR: &str = r#"
+fn main(a: u64, b: u64) -> u64 {
+    let v: u64 = { let y = a * 2; let (p, q) = (y, b); p + q };
+    let Point { x, y: renamed } = Point { x: v, y: b };
+    return helper({ let z = renamed + x; z }) + { let t = a; t } + v;
+}
+"#;
+
+const BLOCK_MANUAL: &str = r#"
+fn main(a: u64, b: u64) -> u64 {
+    let y = a * 2;
+    let __destructure_tmp_0 = (y, b);
+    let p = __destructure_tmp_0.0;
+    let q = __destructure_tmp_0.1;
+    let v: u64 = p + q;
+    let __destructure_tmp_1 = Point { x: v, y: b };
+    let x = __destructure_tmp_1.x;
+    let renamed = __destructure_tmp_1.y;
+    let z = renamed + x;
+    let t = a;
+    return helper(z) + t + v;
+}
+"#;
+
+#[test]
+fn block_expressions_and_destructuring_normalize_to_handwritten_statements() {
+    let sugar = format!("{HEADER}{BLOCK_DECLS}{BLOCK_SUGAR}");
+    let manual = format!("{HEADER}{BLOCK_DECLS}{BLOCK_MANUAL}");
+    let a = compile(&sugar, &cfg02()).expect("block/destructure sugar compiles");
+    let b = compile(&manual, &cfg02()).expect("handwritten equivalent compiles");
+    assert_eq!(a.status, CompilationStatus::Success);
+    assert_eq!(
+        sc_ops(&a),
+        sc_ops(&b),
+        "block expression / destructuring normalization diverged"
+    );
+    assert_eq!(normalized_hash_basis(&a), normalized_hash_basis(&b));
+    for input in [
+        vec![ScValue::U64(0), ScValue::U64(0)],
+        vec![ScValue::U64(3), ScValue::U64(5)],
+        vec![ScValue::U64(7), ScValue::U64(11)],
+    ] {
+        assert_eq!(
+            stage_a_evidence(&sugar, &input),
+            stage_a_evidence(&manual, &input),
+            "divergence for {input:?}"
+        );
+    }
+}
+
+#[test]
+fn block_expression_return_and_scope_rules_are_enforced() {
+    let check = |body: &str| -> (HashSet<String>, Vec<Diagnostic>) {
+        let src = format!("{HEADER}{BLOCK_DECLS}fn main(a: u64, b: u64) -> u64 {{\n{body}\n}}\n");
+        match compile(&src, &cfg02()) {
+            Ok(_) => (HashSet::new(), Vec::new()),
+            Err(error) => (codes(&error), diagnostics(&error)),
+        }
+    };
+    let cases: &[(&str, &str)] = &[
+        ("let v = { let local = a; 0 }; return local;", "K201"),
+        ("return { let side = a + b; };", "K301"),
+        ("let v = { let side = a + b; }; return 0;", "K301"),
+        ("let x: u64 = { let side = a + b; }; return x;", "K301"),
+        (
+            "let ok: bool = true && { let t = b; t > 0 }; if ok { return 1; } else { return 0; }",
+            "K301",
+        ),
+    ];
+    for (body, expectation) in cases {
+        let (found, diags) = check(body);
+        assert!(
+            found.contains(*expectation),
+            "{body} => {found:?} ({diags:?})"
+        );
+    }
+    // `return { stmt* };` in a unit-returning function normalizes to `<stmts>; return;`.
+    let unit_fn = format!(
+        "{HEADER}{BLOCK_DECLS}fn noop() {{\n\
+         return {{ let unused: u64 = 1; }};\n\
+         }}\n\
+         fn main(a: u64, b: u64) -> u64 {{ return a + b; }}\n"
+    );
+    compile(&unit_fn, &cfg02()).expect("unit block return compiles");
+}
+
+#[test]
+fn let_destructure_rejects_type_field_arity_and_duplicate_bindings() {
+    let check = |body: &str| -> (HashSet<String>, Vec<Diagnostic>) {
+        let src = format!("{HEADER}{BLOCK_DECLS}fn main(a: u64, b: u64) -> u64 {{\n{body}\n}}\n");
+        match compile(&src, &cfg02()) {
+            Ok(_) => (HashSet::new(), Vec::new()),
+            Err(error) => (codes(&error), diagnostics(&error)),
+        }
+    };
+    let cases: &[(&str, &str, &str)] = &[
+        ("let (p, q) = a; return p;", "K301", "requires tuple"),
+        (
+            "let (p, q) = (a, b, 1); return p;",
+            "K301",
+            "expects 3 elements",
+        ),
+        (
+            "let (p, p) = (a, b); return p;",
+            "K201",
+            "duplicate binding",
+        ),
+        (
+            "let Point { x, y } = (a, b); return x;",
+            "K301",
+            "requires struct value",
+        ),
+        (
+            "let Point { x, z } = Point { x: a, y: b }; return x;",
+            "K301",
+            "unknown field",
+        ),
+        (
+            "let Point { x, x } = Point { x: a, y: b }; return x;",
+            "K201",
+            "duplicate binding",
+        ),
+        (
+            "let Other { x } = Point { x: a, y: b }; return x;",
+            "K201",
+            "",
+        ),
+    ];
+    for (body, code, needle) in cases {
+        let (found, diags) = check(body);
+        assert!(found.contains(*code), "{body} => {found:?} ({diags:?})");
+        if !needle.is_empty() {
+            assert!(
+                diags.iter().any(|d| d.message.contains(needle)),
+                "{body} => {diags:?} missing `{needle}`"
+            );
+        }
+    }
+}
+
+#[test]
+fn block_and_destructure_under_01_preserves_adr_034_boundary() {
+    let scalar_sugar = format!(
+        "{HEADER}fn main(a: u64, b: u64) -> u64 {{\n\
+         let v: u64 = {{ let y = a * 2; y + b }};\n\
+         return helper({{ let z = v + 1; z }}) + v;\n\
+         }}\n\
+         fn helper(v: u64) -> u64 {{ return v + 1; }}\n"
+    );
+    let scalar_manual = format!(
+        "{HEADER}fn main(a: u64, b: u64) -> u64 {{\n\
+         let y = a * 2;\n\
+         let v: u64 = y + b;\n\
+         let z = v + 1;\n\
+         return helper(z) + v;\n\
+         }}\n\
+         fn helper(v: u64) -> u64 {{ return v + 1; }}\n"
+    );
+    assert_same_binary(
+        &compile(&scalar_sugar, &cfg01()).expect("scalar sugar compiles under 0.1"),
+        &compile(&scalar_manual, &cfg01()).expect("manual compiles under 0.1"),
+    );
+
+    let structured = format!("{HEADER}{BLOCK_DECLS}{BLOCK_SUGAR}");
+    let error =
+        compile(&structured, &cfg01()).expect_err("structured sugar stays DEFERRED under 0.1");
+    assert!(codes(&error).contains("K301"), "{:?}", codes(&error));
+    assert!(
+        diagnostics(&error)
+            .iter()
+            .any(|d| d.message.contains("ADR-034")),
+        "{:?}",
+        diagnostics(&error)
+    );
+}

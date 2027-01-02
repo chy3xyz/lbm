@@ -550,6 +550,35 @@ pub enum Stmt {
         /// Source span.
         span: Span,
     },
+    /// Destructuring `let` binding (normalized to temporary `let` + projections).
+    LetDestructure {
+        /// Tuple or struct destructuring pattern.
+        pattern: LetPattern,
+        /// Bound expression.
+        value: Expr,
+        /// Source span.
+        span: Span,
+    },
+}
+
+/// Destructuring target of [`Stmt::LetDestructure`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LetPattern {
+    /// Tuple destructuring `(a, b)`; `None` ignores a position (`_`).
+    Tuple(Vec<Option<Word>>, Span),
+    /// Struct destructuring `Name { field, other: name }`; `None` ignores a field.
+    Struct(String, Vec<(String, Option<Word>)>, Span),
+}
+
+/// Literal value matched by [`MatchPattern::Literal`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MatchLiteral {
+    /// Unsigned integer literal (`u64`).
+    Int(u64),
+    /// Boolean literal (`bool`).
+    Bool(bool),
+    /// Byte-string literal (`bytes`).
+    Bytes(Vec<u8>),
 }
 
 /// Pattern of a [`Stmt::Match`] arm.
@@ -557,8 +586,28 @@ pub enum Stmt {
 pub enum MatchPattern {
     /// `Name::Variant` or `Name::Variant(binding)` pattern.
     Enum(String, String, Option<String>),
+    /// Scalar literal pattern (`u64`, `bool` or `bytes`).
+    Literal(MatchLiteral),
+    /// `lo..=hi` (closed) or `lo..hi` (half-open) `u64` range pattern.
+    Range {
+        /// Inclusive lower bound.
+        lo: u64,
+        /// Upper bound (inclusive or exclusive).
+        hi: u64,
+        /// True for `lo..=hi`, false for `lo..hi`.
+        inclusive: bool,
+    },
     /// `_` catch-all pattern.
     Wildcard,
+}
+
+/// Body of a [`Stmt::Match`] arm.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MatchArmBody {
+    /// Single expression (`Pattern => expr`), normalized to `return expr`.
+    Expr(Expr),
+    /// Braced statement block (`Pattern => { stmt* return expr; }`).
+    Block(Vec<Stmt>),
 }
 
 /// One arm of a [`Stmt::Match`] statement.
@@ -566,8 +615,10 @@ pub enum MatchPattern {
 pub struct MatchArm {
     /// Pattern matched against the scrutinee.
     pub pattern: MatchPattern,
-    /// Expression evaluated when this arm matches.
-    pub body: Expr,
+    /// Optional `if expr` guard evaluated after the pattern matches.
+    pub guard: Option<Expr>,
+    /// Body evaluated when the pattern and guard match.
+    pub body: MatchArmBody,
     /// Source span of the whole arm.
     pub span: Span,
 }
@@ -579,7 +630,8 @@ impl Stmt {
             Self::Let { span, .. }
             | Self::Return { span, .. }
             | Self::If { span, .. }
-            | Self::Match { span, .. } => *span,
+            | Self::Match { span, .. }
+            | Self::LetDestructure { span, .. } => *span,
         }
     }
 }
@@ -706,6 +758,8 @@ pub enum Expr {
     ArrayGet(Box<Expr>, Box<Expr>, Span),
     /// `array_set(expr, index, value)` functional array update (Stage A / ABI 2).
     ArraySet(Box<Expr>, Box<Expr>, Box<Expr>, Span),
+    /// `{ stmt* expr? }` block expression; statements then optional tail value.
+    Block(Vec<Stmt>, Option<Box<Expr>>, Span),
 }
 
 impl Expr {
@@ -727,7 +781,8 @@ impl Expr {
             | Self::TupleGet(_, _, span)
             | Self::ArrayNew(_, span)
             | Self::ArrayGet(_, _, span)
-            | Self::ArraySet(_, _, _, span) => *span,
+            | Self::ArraySet(_, _, _, span)
+            | Self::Block(_, _, span) => *span,
             Self::Unary { span, .. }
             | Self::Binary { span, .. }
             | Self::CapCall { span, .. }

@@ -12,7 +12,7 @@ ADR-034（0.2 Semantic Contract Stage A）,
 ## Context
 
 LBM 0.2 Semantic Contract Stage A（ADR-034）把「语义先于执行、验证先于运行、
-证据先于信任」落到一条独立的解释器与证据链上。运行时已为五类运行期语义违例
+证据先于信任」落到一条独立的解释器与证据链上。运行时已为六类运行期语义违例
 定义了稳定、可诊断的 trap：`SC-T001` 越界、`SC-T002` 深度超限、`SC-T003` 预算耗尽、
 `SC-T004` 类型/形状错配、`SC-T005` 非法 enum case、`SC-T006` 除零
 （`sc/lbm-sc-core/src/types.rs:157-184`）。Trap 会终止执行、输出 `TRAPPED(SC-Tnnn)`

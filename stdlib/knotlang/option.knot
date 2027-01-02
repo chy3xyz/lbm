@@ -16,3 +16,24 @@ pub fn option_is_some(opt: Option<u64>) -> bool {
         _ => false,
     }
 }
+
+pub fn option_is_none(opt: Option<u64>) -> bool {
+    match opt {
+        Option::Some(_) => false,
+        _ => true,
+    }
+}
+
+pub fn option_map_u64(opt: Option<u64>, scale: u64) -> Option<u64> {
+    match opt {
+        Option::Some(v) => Option::Some(v * scale),
+        _ => Option::None,
+    }
+}
+
+pub fn option_to_result(opt: Option<u64>, err: u64) -> Result<u64, u64> {
+    match opt {
+        Option::Some(v) => Result::Ok(v),
+        _ => Result::Err(err),
+    }
+}

@@ -1,6 +1,8 @@
 //! Parser-level checks for the P0–P3 grammar improvements.
 
-use knot_ast::{BinOp, CapabilityRef, Expr, Item, MatchPattern, Stmt, StructuredType, Visibility};
+use knot_ast::{
+    BinOp, CapabilityRef, Expr, Item, MatchArmBody, MatchPattern, Stmt, StructuredType, Visibility,
+};
 use knot_parser::parse;
 use knot_source::{SourceFile, SourceId};
 
@@ -171,14 +173,17 @@ fn match_statement_parses_arms_with_payload_binding_and_trailing_comma() {
         arms[0].pattern,
         MatchPattern::Enum("Status".into(), "Ok".into(), Some("v".into()))
     );
-    assert!(matches!(arms[0].body, Expr::Var(ref name, _) if name == "v"));
+    assert!(matches!(
+        arms[0].body,
+        MatchArmBody::Expr(Expr::Var(ref name, _)) if name == "v"
+    ));
     assert_eq!(
         arms[1].pattern,
         MatchPattern::Enum("Status".into(), "Rejected".into(), None)
     );
-    assert!(matches!(arms[1].body, Expr::Int(7, _)));
+    assert!(matches!(arms[1].body, MatchArmBody::Expr(Expr::Int(7, _))));
     assert_eq!(arms[2].pattern, MatchPattern::Wildcard);
-    assert!(matches!(arms[2].body, Expr::Int(0, _)));
+    assert!(matches!(arms[2].body, MatchArmBody::Expr(Expr::Int(0, _))));
     assert!(result.diagnostics.is_empty());
 }
 
@@ -308,4 +313,97 @@ fn pub_and_private_remain_valid_identifiers() {
     };
     assert!(matches!(lhs.as_ref(), Expr::Var(name, _) if name == "pub"));
     assert!(matches!(rhs.as_ref(), Expr::Var(name, _) if name == "private"));
+}
+
+#[test]
+fn block_expressions_parse_in_let_return_argument_and_operand_positions() {
+    let result = fn_body(
+        "let a: u64 = { let y = x * 2; y + 1 }; \
+         return helper({ let z = a; z }) + (1 + { let w = a; w });",
+    );
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    let module = result.module.as_ref().expect("module");
+    let Item::Function(function) = &module.items[0] else {
+        panic!("expected function");
+    };
+    let Stmt::Let { value, .. } = &function.body[0] else {
+        panic!("expected let");
+    };
+    assert!(matches!(value, Expr::Block(stmts, Some(_), _) if stmts.len() == 1));
+    let Stmt::Return {
+        value: Some(Expr::Binary { lhs, rhs, .. }),
+        ..
+    } = &function.body[1]
+    else {
+        panic!("expected return binary");
+    };
+    let Expr::Call { args, .. } = lhs.as_ref() else {
+        panic!("expected call");
+    };
+    assert!(matches!(args[0], Expr::Block(..)));
+    assert!(
+        matches!(rhs.as_ref(), Expr::Binary { rhs, .. } if matches!(rhs.as_ref(), Expr::Block(..)))
+    );
+}
+
+#[test]
+fn struct_literals_and_if_conditions_remain_unambiguous_with_block_expressions() {
+    let result = fn_body(
+        "let p = Point { x: 1, y: 2 }; \
+         if p.x > 0 { return { let y = p.y; y }; } \
+         return 0;",
+    );
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    let module = result.module.as_ref().expect("module");
+    let Item::Function(function) = &module.items[0] else {
+        panic!("expected function");
+    };
+    let Stmt::Let { value, .. } = &function.body[0] else {
+        panic!("expected let");
+    };
+    assert!(matches!(value, Expr::StructPack(..)));
+    let Stmt::If { then_body, .. } = &function.body[1] else {
+        panic!("expected if");
+    };
+    assert!(matches!(
+        then_body[0],
+        Stmt::Return {
+            value: Some(Expr::Block(..)),
+            ..
+        }
+    ));
+}
+
+#[test]
+fn tuple_and_struct_destructuring_patterns_parse() {
+    let result = fn_body(
+        "let (a, _, c) = t; \
+         let Point { x, y: other } = p; \
+         return a + c + x + other;",
+    );
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    let module = result.module.as_ref().expect("module");
+    let Item::Function(function) = &module.items[0] else {
+        panic!("expected function");
+    };
+    let Stmt::LetDestructure { pattern, .. } = &function.body[0] else {
+        panic!("expected tuple destructure");
+    };
+    let knot_ast::LetPattern::Tuple(items, _) = pattern else {
+        panic!("expected tuple pattern");
+    };
+    assert_eq!(items.len(), 3);
+    assert_eq!(items[0].as_ref().unwrap().text, "a");
+    assert!(items[1].is_none());
+    assert_eq!(items[2].as_ref().unwrap().text, "c");
+    let Stmt::LetDestructure { pattern, .. } = &function.body[1] else {
+        panic!("expected struct destructure");
+    };
+    let knot_ast::LetPattern::Struct(name, fields, _) = pattern else {
+        panic!("expected struct pattern");
+    };
+    assert_eq!(name, "Point");
+    assert_eq!(fields[0].0, "x");
+    assert_eq!(fields[1].0, "y");
+    assert_eq!(fields[1].1.as_ref().unwrap().text, "other");
 }

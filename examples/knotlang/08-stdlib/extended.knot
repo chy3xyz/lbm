@@ -1,0 +1,57 @@
+// Scenario: extended KnotLang standard library catalog (all six modules)
+// Target: --target lbm02-sc (ABI 2), --require-pub, typed JSON inputs
+// Run: scripts/examples.sh --example stdlib
+module "knot.examples.stdlib.extended";
+import "math";
+import "logic";
+import "option";
+import "result";
+import "array";
+import "bytes";
+effect PURE;
+budget fuel 100000 memory 65536 timeout 1000 input 4096 output 4096 capcalls 0;
+
+material Counter {
+    property value: u64;
+    state Ready;
+    effect PURE;
+}
+symbol CountView {
+    representation Scalar;
+    source Counter;
+}
+meaning Compute {
+    intent "evaluate deterministic catalog with the extended standard library";
+    scope Counter;
+    priority 1;
+    authority Declared;
+    evidence PURE;
+    condition "state = Ready";
+}
+harmony material_symbol Counter -> CountView { mapping "scalar projection"; }
+harmony symbol_meaning CountView -> Compute { condition "declared intent"; }
+harmony material_meaning Counter -> Compute { condition "state = Ready"; }
+
+fn main(o: Option<u64>, r: Result<u64, u64>, x: u64, a2: [u64; 2], a3: [u64; 3], a4: [u64; 4], b: bytes, b2: bytes, h: hash256) -> u64 {
+    let mapped: Option<u64> = option_map_u64(o, 3);
+    let from_opt: Result<u64, u64> = option_to_result(o, 7);
+    let none: bool = option_is_none(o);
+    let mapped_res: Result<u64, u64> = result_map_u64(r, 2);
+    let err: u64 = result_err_unwrap_or(r, 999);
+    let from_res: Option<u64> = result_to_option(r);
+    let s3: u64 = sum3(a3);
+    let g4: u64 = get_or4(a4, x, 77);
+    let upd4: [u64; 4] = set4(a4, x, 42);
+    let found: bool = contains4(a4, x);
+    let m2: u64 = max2(a2);
+    let digest: hash256 = hash_of_bytes(b);
+    let p1: u64 = option_unwrap_or(mapped, 0) + select(option_is_some(mapped), 1, 0);
+    let p2: u64 = select(none, 2, 0) + result_unwrap_or(from_opt, 0);
+    let p3: u64 = result_unwrap_or(mapped_res, 0) + err;
+    let p4: u64 = select(result_is_ok(from_opt), 4, 0) + option_unwrap_or(from_res, 0);
+    let p5: u64 = sum4(upd4) + s3 + g4 + select(found, 8, 0);
+    let p6: u64 = m2 + sum2(a2);
+    let p7: u64 = select(bytes_eq(b, b2), 16, 0) + select(bytes_ne(b, b2), 32, 0);
+    let p8: u64 = select(hash_eq(digest, h), 64, 0) + select(hash_eq(digest, hash_of_bytes(b2)), 128, 0);
+    return p1 + p2 + p3 + p4 + p5 + p6 + p7 + p8;
+}

@@ -193,20 +193,49 @@ fn main() -> u64 {
 }
 ```
 
-* Statements: `let [name [: Type]] = expr;`, `return [expr];`,
+* Statements: `let [name [: Type]] = expr;`, `let (a, _, b) = expr;`,
+  `let Point { x, y: renamed } = expr;`, `return [expr];`,
   `if expr { ... } [else if expr { ... }]* [else { ... }]`, and
-  `match expr { Enum::Variant [ (binding) ] => expr, ..., _ => expr }`.
+  `match expr { pattern [if guard] => (expr | { stmt* return expr; }), ..., _ => ... }`.
   `else if` is syntactic sugar for a nested `Stmt::If` inside the `else_body`,
   so KSIR and canonical hashes are identical to the explicitly nested form.
+  `let` destructuring normalizes to a temporary `let __destructure_tmp_N = expr;`
+  plus one `let` per binding using existing `TupleGet` / `StructGet` projections;
+  tuple arity mismatch, struct name mismatch, unknown field, type mismatch and
+  duplicate bindings fail closed with `K201`/`K301`, and spanned diagnostics
+  never expose the internal temporary name.
   `match` is a soft-keyword statement normalized during Harmony Sema to a unique
-  temporary `let` plus `if case_of(tmp) == index { ... return body; } else { ... }`
-  chains (with `payload_of` for payload bindings); no KSIR/BSIR/`ScOp` extension
-  is involved. Exhaustiveness is checked statically: missing variants, unknown
-  enum/variant names, duplicate arms, trailing or repeated `_`, and non-enum
-  scrutinees fail closed with `K201`/`K301`. Every path must return (`K301`).
+  temporary `let` plus `if ... { ... } else { ... }` chains; no KSIR/BSIR/`ScOp`
+  extension is involved. Patterns cover enum variants (`Enum::Variant[(binding)]`),
+  scalar literals (`u64`, `bool`, `bytes`), `u64` ranges (`lo..=hi` closed,
+  `lo..hi` half-open), and `_`. An optional `if expr` guard applies to any
+  pattern and may reference the pattern's payload binding (which is projected via
+  `payload_of` in the guard and bound via `let` in the arm body). Enum arms lower
+  to `case_of(tmp) == index` (plus `&& guard`), literal arms to `tmp == literal`,
+  and range arms to `tmp >= lo && tmp <= hi` (or `tmp < hi` for `lo..hi`). Arm bodies may be a
+  single expression (`return expr;`) or a braced statement block that must return
+  on every path; commas between arms are optional and a trailing comma is allowed.
+  Exhaustiveness is checked statically: enum scrutinees need all variants or an
+  unguarded `_`; scalar literal/range matches require a trailing unguarded `_`;
+  guarded arms never count toward exhaustiveness. Missing variants/fallback,
+  unknown enum/variant names, type mismatches, invalid range bounds, non-bool
+  guards, non-returning arm blocks, and non-enum scrutinees with enum patterns
+  fail closed with `K301`; duplicate or overlapping arms, arms after `_`, and
+  repeated `_` fail closed with `K201`. Every path must return (`K301`).
 * Expressions: `u64` and `bool` literals, `b"..."` byte strings, variables,
-  unary `!`, binary `+ - * / % == != < <= > >= && ||` (`&&`/`||` short-circuit),
+  block expressions `{ stmt* [expr] }`, unary `!`, binary
+  `+ - * / % == != < <= > >= && ||` (`&&`/`||` short-circuit),
   `hash(bytes)`, `cap(cap_ref, bytes)`, and same-module calls.
+  A block expression hoists its statements in order ahead of the enclosing
+  statement, evaluates its tail expression (without a trailing semicolon) as
+  the block value, and isolates block-local `let` bindings in a nested scope.
+  Without a tail expression the block has `unit` type: it is accepted only as
+  `return { stmt* };` (normalized to `<stmts>; return;`) or a unit-typed `match`
+  arm body; any other value position fails closed with `K301` because KSIR has
+  no `unit` value literal. Block statements in `&&`/`||` right operands are
+  rejected with `K301` to preserve short-circuit semantics. `if` conditions and
+  `match` guards keep struct-literal/block parsing disabled so `if flag { ... }`
+  stays unambiguous.
 * Precedence (high to low): `!`; `* / %`; `+ -`; `< <= > >=`; `== !=`; `&&`;
   `||`. All binary operators are left-associative; no implicit conversions.
   The AST preserves `>` as `BinOp::Gt` with source operand order for readable
@@ -384,14 +413,20 @@ harmony_item    ::= "mapping" string ";" | "condition" string ";"
 function_decl   ::= [visibility] "fn" ident "(" [param ("," param)*] ")" ["->" type_expr]
                     "{" stmt* "}"
 param           ::= ident ":" type_expr
-stmt            ::= let_stmt | return_stmt | if_stmt | match_stmt
+stmt            ::= let_stmt | let_destructure_stmt | return_stmt | if_stmt | match_stmt
 let_stmt        ::= "let" ident [":" type_expr] "=" expr ";"
+let_destructure_stmt ::= "let" tuple_pattern "=" expr ";"
+                       | "let" struct_pattern "=" expr ";"
+tuple_pattern   ::= "(" (ident | "_") ("," (ident | "_"))+ ")"
+struct_pattern  ::= ident "{" (ident [":" (ident | "_")]) ("," (ident [":" (ident | "_")]))* "}"
 return_stmt     ::= "return" [expr] ";"
 if_stmt         ::= "if" expr "{" stmt* "}"
                     ["else" (if_stmt | "{" stmt* "}")]
-match_stmt      ::= "match" expr "{" match_arm ("," match_arm)* [","] "}"
-match_arm       ::= match_pattern "=>" expr
-match_pattern   ::= ident "::" ident ["(" ident ")"] | "_"
+match_stmt      ::= "match" expr "{" match_arm ([","] match_arm)* [","] "}"
+match_arm       ::= match_pattern ["if" expr] "=>" (expr | "{" stmt* "}")
+match_pattern   ::= ident "::" ident ["(" ident ")"] | scalar_literal | range_pattern | "_"
+scalar_literal  ::= int | "true" | "false" | bytes
+range_pattern   ::= int ("..=" | "..") int
 
 (* Expression precedence, lowest to highest; all binary operators left-associative *)
 expr            ::= or_expr
@@ -411,6 +446,7 @@ primary_expr    ::= int | float | string | bytes | "true" | "false"
                   | "hash" "(" expr ")"
                   | "cap" "(" cap_ref "," expr ")"
                   | "(" expr ["," expr]* [","] ")"             (* grouping or tuple *)
+                  | "{" stmt* [expr] "}"                       (* block expression *)
                   | "[" [expr ("," expr)* [","]] "]"           (* array *)
 cap_ref         ::= int | string | ident                        (* index | id | operation *)
 field_init      ::= ident ":" expr
@@ -437,8 +473,14 @@ Notes on the grammar:
   sema with `K301`. `&T` parses but is non-executable on both targets.
 * Soft keywords (`type`, `provenance`, `authorized_by`,
   `require_runtime_check`, `struct`, `enum`) remain legal as identifiers in
-  name positions; `if` conditions disable struct-literal parsing so
-  `if flag { ... }` stays unambiguous.
+  name positions; `if` conditions and `match` guards disable struct-literal
+  parsing so `if flag { ... }` stays unambiguous.
+* `..` / `..=` are range tokens only inside `match` patterns; a range requires
+  `lo <= hi`, and range/literal arms must not overlap (`K201`/`K301`).
+* Block expressions are parsed only where `allow_struct_literal` is enabled;
+  `if` conditions, `match` scrutinees and guards disable it so a leading `{`
+  remains the body/guard delimiter. Only `let`, `return`, `if` and `match`
+  statements are accepted inside a block expression before its optional tail.
 * Recursion is bounded by `MAX_DEPTH = 64`; syntax errors are recoverable
   `K101` diagnostics, and untrusted-input ceilings are `K001` / `K101` as
   described in the next section.

@@ -1629,7 +1629,7 @@ fn production_evidence_tooling_is_recorded() {
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("ADR-031"));
     assert!(roadmap.contains("Production validation evidence tooling (ADR-031)"));
-    assert!(roadmap.contains("895 passing"));
+    assert!(roadmap.contains("921 passing"));
     let gate_doc = read("docs/security/RELEASE-GATE.md");
     for needle in [
         "Optional evidence promotion",
@@ -1768,13 +1768,13 @@ fn trust_hardening_batch_is_recorded() {
 
     let readme = read("README.md");
     assert!(readme.contains("ADR-032"));
-    assert!(readme.contains("895 tests"));
+    assert!(readme.contains("921 tests"));
     let changelog = read("CHANGELOG.md");
     assert!(changelog.contains("0.1.1 trust-hardening batch (ADR-032)"));
     assert!(changelog.contains("431 total"));
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("0.1.1 trust-hardening batch (ADR-032)"));
-    assert!(roadmap.contains("895 passing"));
+    assert!(roadmap.contains("921 passing"));
 }
 
 #[test]
@@ -1862,13 +1862,13 @@ fn capability_demo_scenarios_and_sc_benchmark_gate() {
 
     let readme = read("README.md");
     assert!(readme.contains("docs/guide/DEMO-SCENARIOS.md"));
-    assert!(readme.contains("895 tests"));
+    assert!(readme.contains("921 tests"));
     assert!(readme.contains("./scripts/bench-sc.sh 2.0"));
     let changelog = read("CHANGELOG.md");
     assert!(changelog.contains("lbm-sc-bench"));
     assert!(changelog.contains("Stage A same-named and permuted helper parameters"));
     let roadmap = read("docs/ROADMAP-production.md");
-    assert!(roadmap.contains("895 passing"));
+    assert!(roadmap.contains("921 passing"));
     assert!(roadmap.contains("Capability demo scenarios"));
     assert!(
         read("docs/guide/KNOTLANG.md").contains("Capability demos and 0.2 performance baseline")
@@ -2467,4 +2467,110 @@ fn semantic_lsp_navigation_and_import_resolution() {
     assert!(read("docs/guide/TEST-CASES.md").contains("TC-RG-15"));
     assert!(read("docs/guide/TEST-CASES.md").contains("TC-RG-16"));
     assert!(read("scripts/examples.sh").contains("unsaved-buffer overlay OK"));
+}
+
+#[test]
+fn frontend_expressiveness_match_blocks_destructuring_and_stdlib_catalog() {
+    let ast = read("knotlang/knot-ast/src/lib.rs");
+    for needle in [
+        "MatchLiteral",
+        "Literal(",
+        "Range {",
+        "MatchArmBody",
+        "pub guard:",
+        "LetDestructure",
+        "LetPattern",
+        "Block(Vec<Stmt>, Option<Box<Expr>>, Span)",
+    ] {
+        assert!(ast.contains(needle), "knot-ast must contain {needle:?}");
+    }
+    let lexer = read("knotlang/knot-lexer/src/lib.rs");
+    assert!(lexer.contains("DotDot"));
+    assert!(lexer.contains("DotDotEq"));
+    let sema = read("knotlang/knot-sema/src/expr.rs");
+    for needle in [
+        "pending_prefixes",
+        "substitute_var",
+        "__destructure_tmp_",
+        "normalize_match",
+    ] {
+        assert!(sema.contains(needle), "knot-sema must contain {needle:?}");
+    }
+
+    let syntax = read("tests/suite/tests/knotlang_syntax.rs");
+    for needle in [
+        "enhanced_match_literal_and_range_normalize_to_handwritten_if_chain",
+        "enhanced_match_guards_and_block_arms_normalize_and_evaluate",
+        "enhanced_match_rejects_type_bounds_exhaustiveness_guards_and_blocks",
+        "enhanced_match_under_01_preserves_adr_034_boundary",
+        "block_expressions_and_destructuring_normalize_to_handwritten_statements",
+        "block_expression_return_and_scope_rules_are_enforced",
+        "let_destructure_rejects_type_field_arity_and_duplicate_bindings",
+        "block_and_destructure_under_01_preserves_adr_034_boundary",
+    ] {
+        assert!(
+            syntax.contains(needle),
+            "syntax tests must contain {needle:?}"
+        );
+    }
+    let differential = read("tests/suite/tests/knotlang_sc_differential.rs");
+    for needle in [
+        "differential_match_literal_patterns_match_rust_reference",
+        "differential_match_range_patterns_match_rust_reference",
+        "differential_match_guard_with_enum_binding_matches_rust_reference",
+        "differential_match_block_arms_and_literal_guards_match_rust_reference",
+        "differential_match_cli_evidence_matches_lbm_sc_cli",
+        "differential_block_expressions_match_rust_reference",
+        "differential_tuple_destructuring_matches_rust_reference",
+        "differential_struct_destructuring_matches_rust_reference",
+        "differential_block_and_destructure_cli_evidence_matches_lbm_sc_cli",
+    ] {
+        assert!(
+            differential.contains(needle),
+            "differential tests must contain {needle:?}"
+        );
+    }
+
+    for module in ["math", "logic", "option", "result", "array", "bytes"] {
+        assert!(
+            read(&format!("stdlib/knotlang/{module}.knot")).contains("effect PURE;"),
+            "stdlib module {module} must be pure"
+        );
+    }
+    let bytes_mod = read("stdlib/knotlang/bytes.knot");
+    assert!(bytes_mod.contains("pub fn bytes_eq"));
+    assert!(bytes_mod.contains("pub fn hash_of_bytes"));
+    let stdlib_tests = read("tests/suite/tests/knotlang_stdlib.rs");
+    assert!(stdlib_tests.contains("extended.knot"));
+    assert!(stdlib_tests.contains("assert_eq!(expected.len(), 31)"));
+    assert!(read("scripts/examples.sh").contains("extended.knot"));
+    assert!(read("docs/guide/EXAMPLES.md").contains("All six"));
+    assert!(read("docs/guide/EXAMPLES.md").contains("12 typed-JSON inputs"));
+    assert!(read("docs/guide/STDLIB.md").contains("`bytes`"));
+
+    let guide = read("docs/guide/KNOTLANG.md");
+    for needle in [
+        "let_destructure_stmt",
+        "range_pattern",
+        "match_arm       ::= match_pattern [\"if\" expr]",
+        "block expression",
+    ] {
+        assert!(
+            guide.contains(needle),
+            "KNOTLANG.md must contain {needle:?}"
+        );
+    }
+    let cases = read("docs/guide/TEST-CASES.md");
+    for needle in ["TC-FE-21", "TC-FE-22", "TC-FE-23", "TC-FE-24"] {
+        assert!(
+            cases.contains(needle),
+            "TEST-CASES.md must contain {needle:?}"
+        );
+    }
+    assert!(cases.contains("921 tests"));
+    assert!(read("docs/decisions/ADR-035-bounded-loops-proposal.md").contains("SC-T001`–`SC-T007"));
+    assert!(read("docs/decisions/ADR-037-arithmetic-overflow-trap.md").contains("六类"));
+    assert!(read("README.md").contains("921 tests"));
+    assert!(read("docs/ROADMAP-production.md").contains("921 passing"));
+    assert!(read("CHANGELOG.md").contains("110 → 114 cases"));
 }

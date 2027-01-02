@@ -16,3 +16,24 @@ pub fn result_is_ok(res: Result<u64, u64>) -> bool {
         Result::Err(_) => false,
     }
 }
+
+pub fn result_err_unwrap_or(res: Result<u64, u64>, fallback: u64) -> u64 {
+    match res {
+        Result::Ok(_) => fallback,
+        Result::Err(e) => e,
+    }
+}
+
+pub fn result_map_u64(res: Result<u64, u64>, scale: u64) -> Result<u64, u64> {
+    match res {
+        Result::Ok(v) => Result::Ok(v * scale),
+        Result::Err(e) => Result::Err(e),
+    }
+}
+
+pub fn result_to_option(res: Result<u64, u64>) -> Option<u64> {
+    match res {
+        Result::Ok(v) => Option::Some(v),
+        Result::Err(_) => Option::None,
+    }
+}

@@ -11,7 +11,8 @@ Related: `docs/architecture/KNOT-LBM-ARCH-003.md`（§0.2, §5, §8, §9, §11, 
 `docs/guide/EXAMPLES.md`, `examples/knotlang/06-snake-kernel/{main.knot,play.py}`,
 ADR-005（0.1.1 `LOOP.BOUND`）, ADR-010（确定性 fuel 截止）, ADR-013（生产执行引擎）,
 ADR-020（外部安全评审）, ADR-023（72 小时 fuzz 门禁）, ADR-033（capval 语义基线）,
-ADR-034（0.2 Semantic Contract Stage A）
+ADR-034（0.2 Semantic Contract Stage A）,
+ADR-037（0.2 Stage A 算术溢出 append-only trap）
 
 ## Context
 
@@ -36,8 +37,9 @@ Stage A 的关键执行约束包括：
   `LOAD_LOCAL` 以自由复制语义压栈；V3 以单调 CFG 不动点传播 `Uninitialized` / `Maybe` /
   `Initialized` 三类抽象槽态，仅当某槽在所有到达路径上以同一类型初始化时才允许 `LOAD_LOCAL`（§4、§6 V3）。
 * `ARRAY_SET` 为函数式更新，返回新数组值，不原地修改；结构化值可自由复制（§10 Q1）。
-* 静态类型/形状错配由 V3/V4 在执行前拒绝；运行时稳定 trap 为 `SC-T001`–`SC-T006`
-  （越界、深度溢出、预算耗尽、类型/形状错配、非法 enum case、除零），以 `TRAPPED(SC-Txxx)` 记录且不产生部分输出（§4、§10 Q2）。
+* 静态类型/形状错配由 V3/V4 在执行前拒绝；运行时稳定 trap 为 `SC-T001`–`SC-T007`
+  （越界、深度溢出、预算耗尽、类型/形状错配、非法 enum case、除零、`u64` 算术溢出；
+  ADR-037 以 append-only 方式追加），以 `TRAPPED(SC-Txxx)` 记录且不产生部分输出（§4、§10 Q2）。
 * V8 约束预算不超上限，递归与无界循环仍被拒绝，确定性 fuel-only 为默认（§6 V8、§7）；
   ADR-034 D10 明确将「无独立 `while` 构造、无无界循环」列为非目标。
 
@@ -67,7 +69,7 @@ Stage A 的关键执行约束包括：
   `--target lbm02-sc` 仍为显式 opt-in（ADR-034 D1/D7、ARCH-003 §9.2）。
 * `LBM02SC` / ABI 2 Stage A 的 V1–V9、V3 不动点规则、操作码 33/34、
   `MAX_LOCAL_SLOTS = 256`、`BranchIf` 落空路径 `block_index + 1`、`ARRAY_SET` 自由复制、
-  `SC-T001`–`SC-T006` 与 `EVIDENCE_BINDING` 哈希绑定均不变。
+  `SC-T001`–`SC-T007` 与 `EVIDENCE_BINDING` 哈希绑定均不变。
 * 递归与无界循环继续被拒绝（§6 V8；KnotLang 侧以 `K301` 等稳定诊断 fail-closed）；
   不合并 `lbm-capval` 原型，不改变 `pilot ready / production blocked` 与 ADR-034 D9 的
   评审/fuzz 门禁断言（ADR-020、ADR-023）。
@@ -190,8 +192,8 @@ Stage A 的关键执行约束包括：
    回边验证规则（append-only opcode，不得改写操作码 33/34 或 `BranchIf` 落空
    `block_index + 1` 契约）；给出带回边的 V3 类型与局部槽不变式（含
    `Uninitialized/Maybe/Initialized` 在回边上的强更新/冲突诊断）及终止证明或
-   可判定的静态上界论证；明确静态类型错配与运行时 trap（`SC-T001`–`SC-T006`
-   或新增稳定码）的分界。
+   可判定的静态上界论证；明确静态类型错配与运行时 trap（`SC-T001`–`SC-T007`
+   或后续 append-only 新增稳定码）的分界。
 4. **fuel 上界与内存峰值。** 定义 checked 的「迭代上界 × 每轮最坏燃料 + 循环外燃料」
    静态估计、溢出拒绝条件、`max_fuel` / `max_memory` 与 policy ceiling 的关系，
    并单独计量 `ARRAY_SET` 自由复制及结构化值在循环内的峰值分配；确定性 fuel-only

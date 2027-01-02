@@ -386,28 +386,36 @@ branch_helpers() {
 
 stdlib_catalog() {
   echo
-  echo "=== E9 stdlib: curated five-module catalog + formatter + independent oracle ==="
+  echo "=== E9 stdlib: curated six-module catalog + formatter + independent oracle ==="
   local dir="$OUT/stdlib"
   local src="$ROOT/08-stdlib/main.knot"
+  local ext="$ROOT/08-stdlib/extended.knot"
   local stdlib="$PWD/stdlib/knotlang"
   mkdir -p "$dir"
-  # Every catalog module and the example must satisfy canonical formatting.
-  for file in "$stdlib"/*.knot "$src"; do
+  # Every catalog module and example must satisfy canonical formatting.
+  for file in "$stdlib"/*.knot "$ROOT"/08-stdlib/*.knot; do
     "$KNOT" fmt "$file" --check > /dev/null
   done
   expect_ok "$dir/check.json" check --target lbm02-sc --require-pub --module-path "$stdlib" "$src"
+  expect_ok "$dir/check-extended.json" check --target lbm02-sc --require-pub --module-path "$stdlib" "$ext"
   expect_ok "$dir/build.json" build --target lbm02-sc --require-pub --module-path "$stdlib" "$src" --out "$dir/a.lbm02sc"
+  expect_ok "$dir/build-extended.json" build --target lbm02-sc --require-pub --module-path "$stdlib" "$ext" --out "$dir/b.lbm02sc"
   expect_ok "$dir/verify.json" verify --target lbm02-sc "$dir/a.lbm02sc"
+  expect_ok "$dir/verify-extended.json" verify --target lbm02-sc "$dir/b.lbm02sc"
   expect_ok "$dir/inspect.json" inspect --target lbm02-sc --require-pub --module-path "$stdlib" "$src"
+  expect_ok "$dir/inspect-extended.json" inspect --target lbm02-sc --require-pub --module-path "$stdlib" "$ext"
   "$SC_CLI" verify "$dir/a.lbm02sc" > "$dir/sc-verify.json"
   "$SC_CLI" inspect "$dir/a.lbm02sc" > "$dir/sc-inspect.json"
+  "$SC_CLI" verify "$dir/b.lbm02sc" > "$dir/sc-verify-extended.json"
+  "$SC_CLI" inspect "$dir/b.lbm02sc" > "$dir/sc-inspect-extended.json"
   python3 - "$dir" <<'PY'
-import json, pathlib, sys
+import hashlib, json, pathlib, sys
 
 d = pathlib.Path(sys.argv[1])
-inspect = json.loads((d / "inspect.json").read_text())
-assert inspect["entry_signature"]["params"] == ["Option_u64", "Result_u64_u64", "u64"]
-assert inspect["entry_signature"]["returns"] == "u64"
+sha = lambda text: "0x" + hashlib.sha256(bytes.fromhex(text[2:])).hexdigest()
+inp = json.loads((d / "inspect.json").read_text())
+assert inp["entry_signature"]["params"] == ["Option_u64", "Result_u64_u64", "u64"]
+assert inp["entry_signature"]["returns"] == "u64"
 cases = [
     [{"case": "Some", "payload": 10}, {"case": "Ok", "payload": 50}, 4],
     [{"case": "None"}, {"case": "Ok", "payload": 30}, 7],
@@ -433,37 +441,105 @@ def oracle(o, r, x):
 (d / "cases.json").write_text(json.dumps([
     {"input": c, "expected": oracle(*c)} for c in cases
 ], separators=(",", ":")))
+
+ext = json.loads((d / "inspect-extended.json").read_text())
+assert ext["entry_signature"]["params"] == [
+    "Option_u64", "Result_u64_u64", "u64", "[u64; 2]", "[u64; 3]",
+    "[u64; 4]", "bytes", "bytes", "hash256",
+]
+assert ext["entry_signature"]["returns"] == "u64"
+b1, b2, b3 = "0x0102", "0x0102", "0xdeadbeef"
+ext_cases = [
+    [{"case": "Some", "payload": 10}, {"case": "Ok", "payload": 50}, 1,
+     [3, 9], [1, 2, 3], [5, 6, 7, 8], b1, b2, sha(b1)],
+    [{"case": "None"}, {"case": "Err", "payload": 9}, 9,
+     [4, 4], [2, 4, 6], [5, 6, 7, 8], b1, b3, sha(b3)],
+    [{"case": "Some", "payload": 0}, {"case": "Err", "payload": 7}, 2,
+     [1, 2], [3, 0, 1], [1, 2, 3, 4], b1, b3, sha(b3)],
+    [{"case": "None"}, {"case": "Ok", "payload": 30}, 3,
+     [7, 1], [9, 8, 7], [2, 3, 4, 5], b3, b3, sha(b3)],
+    [{"case": "Some", "payload": 17}, {"case": "Err", "payload": 13}, 0,
+     [0, 0], [1, 1, 1], [9, 8, 7, 6], "0x", b3, sha("0x")],
+    [{"case": "Some", "payload": 100}, {"case": "Ok", "payload": 0}, 99,
+     [10, 20], [5, 5, 5], [4, 4, 4, 4], "0x", "0x", sha("0x")],
+]
+
+def ext_oracle(o, r, x, a2, a3, a4, b, b2, h):
+    mapped = {"case": "None"} if o["case"] == "None" else {"case": "Some", "payload": o["payload"] * 3}
+    from_opt = {"case": "Ok", "payload": o["payload"]} if o["case"] == "Some" else {"case": "Err", "payload": 7}
+    mapped_res = {"case": "Ok", "payload": r["payload"] * 2} if r["case"] == "Ok" else r
+    err = 999 if r["case"] == "Ok" else r["payload"]
+    from_res = {"case": "Some", "payload": r["payload"]} if r["case"] == "Ok" else {"case": "None"}
+    updated = a4.copy()
+    if 0 <= x < 4:
+        updated[x] = 42
+    digest = sha(b)
+    p1 = (0 if mapped["case"] == "None" else mapped["payload"]) + (1 if mapped["case"] == "Some" else 0)
+    p2 = (2 if o["case"] == "None" else 0) + (from_opt["payload"] if from_opt["case"] == "Ok" else 0)
+    p3 = (mapped_res["payload"] if mapped_res["case"] == "Ok" else 0) + err
+    p4 = (4 if from_opt["case"] == "Ok" else 0) + (0 if from_res["case"] == "None" else from_res["payload"])
+    p5 = sum(updated) + sum(a3) + (a4[x] if 0 <= x < 4 else 77) + (8 if x in a4 else 0)
+    p6 = max(a2) + sum(a2)
+    p7 = (16 if b == b2 else 0) + (32 if b != b2 else 0)
+    p8 = (64 if digest == h else 0) + (128 if digest == sha(b2) else 0)
+    return p1 + p2 + p3 + p4 + p5 + p6 + p7 + p8
+
+(d / "extended-cases.json").write_text(json.dumps([
+    {"input": c, "expected": ext_oracle(*c)} for c in ext_cases
+], separators=(",", ":")))
 PY
+  # Malformed typed JSON inputs must fail closed on both entry points.
   expect_fail "$dir/bad-input.json" run --target lbm02-sc "$dir/a.lbm02sc" \
     --input '[{"case":"Some","payload":10},{"case":"Ok","payload":50}]'
-  i=0
-  while IFS= read -r record; do
-    input="$(python3 -c 'import json,sys; print(json.dumps(json.loads(sys.argv[1])["input"], separators=(",",":")))' "$record")"
-    expected="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["expected"])' "$record")"
-    expect_ok "$dir/run-$i.json" run --target lbm02-sc "$dir/a.lbm02sc" --input "$input"
-    "$SC_CLI" run "$dir/a.lbm02sc" --input "$input" > "$dir/sc-run-$i.json"
-    python3 - "$dir/run-$i.json" "$dir/sc-run-$i.json" "$expected" <<'PY'
+  expect_fail "$dir/bad-extended-arity.json" run --target lbm02-sc "$dir/b.lbm02sc" \
+    --input '[{"case":"Some","payload":10},{"case":"Ok","payload":50},1,[3,9],[1,2,3],[5,6,7,8],"0x0102","0x0102"]'
+  expect_fail "$dir/bad-extended-hex.json" run --target lbm02-sc "$dir/b.lbm02sc" \
+    --input '[{"case":"Some","payload":10},{"case":"Ok","payload":50},1,[3,9],[1,2,3],[5,6,7,8],"0X0102","0x0102","0x0000000000000000000000000000000000000000000000000000000000000000"]'
+  expect_fail "$dir/bad-extended-hash.json" run --target lbm02-sc "$dir/b.lbm02sc" \
+    --input '[{"case":"Some","payload":10},{"case":"Ok","payload":50},1,[3,9],[1,2,3],[5,6,7,8],"0x0102","0x0102","0x0102"]'
+  expect_fail "$dir/bad-extended-array.json" run --target lbm02-sc "$dir/b.lbm02sc" \
+    --input '[{"case":"Some","payload":10},{"case":"Ok","payload":50},1,[3,9],[1,2],[5,6,7,8],"0x0102","0x0102","0x0000000000000000000000000000000000000000000000000000000000000000"]'
+  run_stdlib_cases() {
+    local bin="$1" cases="$2" prefix="$3" i=0
+    local input expected
+    while IFS= read -r record; do
+      input="$(python3 -c 'import json,sys; print(json.dumps(json.loads(sys.argv[1])["input"], separators=(",",":")))' "$record")"
+      expected="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["expected"])' "$record")"
+      expect_ok "$dir/$prefix-run-$i.json" run --target lbm02-sc "$bin" --input "$input"
+      "$SC_CLI" run "$bin" --input "$input" > "$dir/$prefix-sc-run-$i.json"
+      python3 - "$dir/$prefix-run-$i.json" "$dir/$prefix-sc-run-$i.json" "$expected" <<'PY'
 import json, sys
 expected = int(sys.argv[3])
 for path in sys.argv[1:3]:
     doc = json.load(open(path))
     assert doc["ok"] is True and doc["outputs"] == [expected], (path, doc)
 PY
-    i=$((i + 1))
-  done < <(python3 -c 'import json,sys; [print(json.dumps(c, separators=(",",":"))) for c in json.load(open(sys.argv[1]))]' "$dir/cases.json")
+      i=$((i + 1))
+    done < <(python3 -c 'import json,sys; [print(json.dumps(c, separators=(",",":"))) for c in json.load(open(sys.argv[1]))]' "$cases")
+  }
+  run_stdlib_cases "$dir/a.lbm02sc" "$dir/cases.json" "main"
+  run_stdlib_cases "$dir/b.lbm02sc" "$dir/extended-cases.json" "extended"
   python3 - "$dir" <<'PY'
 import json, pathlib, sys
 d = pathlib.Path(sys.argv[1])
 load = lambda n: json.loads((d / n).read_text())
-build, verify, sc_verify, si = (load(n) for n in ("build.json", "verify.json", "sc-verify.json", "sc-inspect.json"))
-assert si["abi_version"] == 2
-assert verify["module_hash"] == build["module_hash"] == sc_verify["module_hash"]
-assert verify["semantic_contract_hash"] == sc_verify["semantic_contract_hash"]
-for i in range(6):
-    a, b = load(f"run-{i}.json"), load(f"sc-run-{i}.json")
-    assert a["evidence"]["outputs_digest"] == b["evidence"]["outputs_digest"], i
-    assert a["evidence_digest"] == b["evidence_digest"], i
-print("  stdlib: 5 modules, 6 oracle cases, formatter + evidence consistency OK")
+for prefix in ("", "-extended"):
+    build = load(f"build{prefix}.json")
+    verify = load(f"verify{prefix}.json")
+    sc_verify = load(f"sc-verify{prefix}.json")
+    si = load(f"sc-inspect{prefix}.json")
+    ci = load(f"inspect{prefix}.json")
+    assert si["abi_version"] == 2
+    assert si["entry_signature"] == ci["entry_signature"]
+    assert verify["module_hash"] == build["module_hash"] == sc_verify["module_hash"]
+    assert verify["semantic_contract_hash"] == sc_verify["semantic_contract_hash"]
+    assert si["module_hash"] == build["module_hash"]
+for prefix, count in (("main", 6), ("extended", 6)):
+    for i in range(count):
+        a, b = load(f"{prefix}-run-{i}.json"), load(f"{prefix}-sc-run-{i}.json")
+        assert a["evidence"]["outputs_digest"] == b["evidence"]["outputs_digest"], (prefix, i)
+        assert a["evidence_digest"] == b["evidence_digest"], (prefix, i)
+print("  stdlib: 6 modules, 12 oracle cases, formatter + evidence consistency OK")
 PY
 }
 

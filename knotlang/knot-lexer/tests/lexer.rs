@@ -151,3 +151,31 @@ fn oversized_string_and_byte_literals_report_k101_without_panic() {
         "literal at the limit must be accepted"
     );
 }
+
+#[test]
+fn range_punctuation_is_additive_and_preserves_dot_and_float_behavior() {
+    let (file, result) = lex("1..=3 4..9 p.x 1.5 .");
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    let kinds: Vec<_> = result
+        .tokens
+        .iter()
+        .map(|token| (token.kind.clone(), file.slice(token.span)))
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![
+            (TokenKind::Int(1), Some("1")),
+            (TokenKind::Punct(Punct::DotDotEq), Some("..=")),
+            (TokenKind::Int(3), Some("3")),
+            (TokenKind::Int(4), Some("4")),
+            (TokenKind::Punct(Punct::DotDot), Some("..")),
+            (TokenKind::Int(9), Some("9")),
+            (TokenKind::Ident("p".into()), Some("p")),
+            (TokenKind::Punct(Punct::Dot), Some(".")),
+            (TokenKind::Ident("x".into()), Some("x")),
+            (TokenKind::Float("1.5".into()), Some("1.5")),
+            (TokenKind::Punct(Punct::Dot), Some(".")),
+            (TokenKind::Eof, Some("")),
+        ]
+    );
+}

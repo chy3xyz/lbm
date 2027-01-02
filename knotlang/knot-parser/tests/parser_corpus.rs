@@ -1,7 +1,8 @@
 //! Parser test corpus: syntax validity, source spans and recoverable errors (§15 Phase 1).
 
 use knot_ast::{
-    BinOp, Expr, Item, Module, Stmt, StructuredType, TypeExpr, TypeExpression, UnaryOp, Word,
+    BinOp, Expr, Item, MatchArmBody, MatchLiteral, MatchPattern, Module, Stmt, StructuredType,
+    TypeExpr, TypeExpression, UnaryOp, Word,
 };
 use knot_diagnostics::{DiagnosticCode, Severity};
 use knot_lexer::{MAX_LITERAL_BYTES, MAX_TOKENS};
@@ -225,8 +226,42 @@ fn push_stmt_spans(spans: &mut Vec<Span>, stmt: &Stmt) {
             push_expr_spans(spans, scrutinee);
             for arm in arms {
                 spans.push(arm.span);
-                push_expr_spans(spans, &arm.body);
+                if let Some(guard) = &arm.guard {
+                    push_expr_spans(spans, guard);
+                }
+                match &arm.body {
+                    MatchArmBody::Expr(body) => push_expr_spans(spans, body),
+                    MatchArmBody::Block(stmts) => {
+                        for stmt in stmts {
+                            push_stmt_spans(spans, stmt);
+                        }
+                    }
+                }
             }
+        }
+        Stmt::LetDestructure {
+            pattern,
+            value,
+            span,
+        } => {
+            spans.push(*span);
+            match pattern {
+                knot_ast::LetPattern::Tuple(items, pattern_span) => {
+                    spans.push(*pattern_span);
+                    for item in items.iter().flatten() {
+                        word_span(spans, item);
+                    }
+                }
+                knot_ast::LetPattern::Struct(_, fields, pattern_span) => {
+                    spans.push(*pattern_span);
+                    for (_, binding) in fields {
+                        if let Some(binding) = binding {
+                            word_span(spans, binding);
+                        }
+                    }
+                }
+            }
+            push_expr_spans(spans, value);
         }
     }
 }
@@ -278,6 +313,14 @@ fn push_expr_spans(spans: &mut Vec<Span>, expr: &Expr) {
             push_expr_spans(spans, array);
             push_expr_spans(spans, index);
             push_expr_spans(spans, value);
+        }
+        Expr::Block(stmts, tail, _) => {
+            for stmt in stmts {
+                push_stmt_spans(spans, stmt);
+            }
+            if let Some(tail) = tail {
+                push_expr_spans(spans, tail);
+            }
         }
     }
 }
@@ -1031,4 +1074,169 @@ fn visibility_annotations_preserve_exact_declaration_and_keyword_spans() {
             _ => panic!("expected function"),
         }
     );
+}
+
+#[test]
+fn enhanced_match_arms_preserve_exact_spans() {
+    let body = r#"match x {
+        0 => 10,
+        1..=3 => { let y = x + 1; return y; }
+        4..9 if x > 5 => 20,
+        true if x == 1 => 30,
+        b"a" => 40,
+        Option::Some(v) if v > 10 => { return v; }
+        _ => 0,
+    }"#;
+    let text = format!("module \"corpus.match\";\nfn main(x: u64) -> u64 {{\n{body}\n}}\n");
+    let file = source(&text);
+    let result = parse(&file);
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    let module = result.module.as_ref().expect("module");
+    assert_all_spans_valid(&file, module);
+
+    let Item::Function(decl) = &module.items[0] else {
+        panic!("expected function");
+    };
+    let Stmt::Match { arms, span, .. } = &decl.body[0] else {
+        panic!("expected match statement");
+    };
+    assert_eq!(file.slice(*span), Some(body));
+    assert_eq!(arms.len(), 7);
+    assert_eq!(arms[0].pattern, MatchPattern::Literal(MatchLiteral::Int(0)));
+    assert_eq!(
+        arms[1].pattern,
+        MatchPattern::Range {
+            lo: 1,
+            hi: 3,
+            inclusive: true
+        }
+    );
+    assert_eq!(
+        arms[2].pattern,
+        MatchPattern::Range {
+            lo: 4,
+            hi: 9,
+            inclusive: false
+        }
+    );
+    assert_eq!(
+        file.slice(arms[2].guard.as_ref().unwrap().span()),
+        Some("x > 5")
+    );
+    assert_eq!(
+        arms[3].pattern,
+        MatchPattern::Literal(MatchLiteral::Bool(true))
+    );
+    assert_eq!(
+        arms[4].pattern,
+        MatchPattern::Literal(MatchLiteral::Bytes(b"a".to_vec()))
+    );
+    assert_eq!(
+        arms[5].pattern,
+        MatchPattern::Enum("Option".into(), "Some".into(), Some("v".into()))
+    );
+    assert_eq!(arms[6].pattern, MatchPattern::Wildcard);
+
+    assert_eq!(
+        file.slice(arms[1].span),
+        Some("1..=3 => { let y = x + 1; return y; }")
+    );
+    let MatchArmBody::Block(stmts) = &arms[1].body else {
+        panic!("expected block arm");
+    };
+    assert_eq!(stmts.len(), 2);
+    assert!(
+        file.slice(stmts[0].span())
+            .unwrap()
+            .starts_with("let y = x + 1;")
+    );
+    assert!(
+        file.slice(stmts[1].span())
+            .unwrap()
+            .starts_with("return y;")
+    );
+    assert_eq!(
+        file.slice(arms[5].guard.as_ref().unwrap().span()),
+        Some("v > 10")
+    );
+    assert_eq!(
+        file.slice(arms[5].span),
+        Some("Option::Some(v) if v > 10 => { return v; }")
+    );
+}
+
+#[test]
+fn block_expressions_and_destructuring_preserve_exact_spans() {
+    let body = r#"let a: u64 = { let y = x * 2; y + 1 };
+let (p, _, q) = (a, 1, a + 1);
+let Point { x, y: renamed } = Point { x: p, y: q };
+return helper({ let z = renamed + x; z }) + (1 + { let w = p; w });"#;
+    let text = format!("module \"corpus.p03\";\nfn main(x: u64) -> u64 {{\n{body}\n}}\n");
+    let file = source(&text);
+    let result = parse(&file);
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    let module = result.module.as_ref().expect("module");
+    assert_all_spans_valid(&file, module);
+
+    let Item::Function(decl) = &module.items[0] else {
+        panic!("expected function");
+    };
+    assert_eq!(decl.body.len(), 4);
+
+    let Stmt::Let { value, .. } = &decl.body[0] else {
+        panic!("expected let with block expression");
+    };
+    let Expr::Block(stmts, tail, span) = value else {
+        panic!("expected block expression");
+    };
+    assert_eq!(file.slice(*span), Some("{ let y = x * 2; y + 1 }"));
+    assert_eq!(stmts.len(), 1);
+    assert_eq!(
+        tail.as_ref().map(|expr| file.slice(expr.span())),
+        Some(Some("y + 1"))
+    );
+
+    let Stmt::LetDestructure {
+        pattern,
+        value,
+        span,
+        ..
+    } = &decl.body[1]
+    else {
+        panic!("expected tuple destructure");
+    };
+    let knot_ast::LetPattern::Tuple(items, pattern_span) = pattern else {
+        panic!("expected tuple pattern");
+    };
+    assert_eq!(file.slice(*pattern_span), Some("(p, _, q)"));
+    assert_eq!(items.len(), 3);
+    assert!(items[1].is_none());
+    assert_eq!(file.slice(items[0].as_ref().unwrap().span), Some("p"));
+    assert_eq!(file.slice(items[2].as_ref().unwrap().span), Some("q"));
+    assert_eq!(file.slice(*span), Some("let (p, _, q) = (a, 1, a + 1);"));
+    assert!(matches!(value, Expr::TuplePack(_, _)));
+
+    let Stmt::LetDestructure { pattern, .. } = &decl.body[2] else {
+        panic!("expected struct destructure");
+    };
+    let knot_ast::LetPattern::Struct(name, fields, pattern_span) = pattern else {
+        panic!("expected struct pattern");
+    };
+    assert_eq!(name, "Point");
+    assert_eq!(file.slice(*pattern_span), Some("Point { x, y: renamed }"));
+    assert_eq!(fields.len(), 2);
+    assert_eq!(fields[0].0, "x");
+    assert_eq!(fields[1].0, "y");
+    assert_eq!(
+        file.slice(fields[1].1.as_ref().unwrap().span),
+        Some("renamed")
+    );
+
+    let Stmt::Return {
+        value: Some(expr), ..
+    } = &decl.body[3]
+    else {
+        panic!("expected return");
+    };
+    assert!(matches!(expr, Expr::Binary { .. }));
 }
