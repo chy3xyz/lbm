@@ -289,6 +289,11 @@ def rust_string_inner(text: str) -> str:
     return json.dumps(text, ensure_ascii=True)[1:-1]
 
 
+def py_string_inner(text: str) -> str:
+    """Escape text for inclusion inside a Python double-quoted string literal."""
+    return json.dumps(text, ensure_ascii=True)[1:-1]
+
+
 def py_literal(value: object) -> str:
     if value is None:
         return "None"
@@ -1103,9 +1108,9 @@ mod tests {
 def render_python(info: dict, knot_path: str) -> str:
     text = PYTHON_TEMPLATE
     replacements = {
-        "@@KNOT_DEFAULT@@": str(knot_path),
-        "@@BINARY_DEFAULT@@": info["binary_default"],
-        "@@INSPECTED_FILE@@": info["inspected_file"],
+        "@@KNOT_DEFAULT@@": py_string_inner(str(knot_path)),
+        "@@BINARY_DEFAULT@@": py_string_inner(info["binary_default"]),
+        "@@INSPECTED_FILE@@": py_string_inner(info["inspected_file"]),
         "@@MODULE_HASH@@": info["module_hash"],
         "@@SEMANTIC_CONTRACT_HASH@@": info["semantic_contract_hash"],
         "@@ENTRY_SIGNATURE_JSON@@": py_literal(info["entry_signature"]),
