@@ -245,8 +245,11 @@ modules (`math`, `logic`, `option`, `result`, `array`) validated under
 example E9 and an independent Python oracle. In parallel, Stage A CFG-inlined
 branch helpers now reserve each callee's local-slot range in the caller so
 V3's function-wide static local typing never aliases differently typed calls;
-a differential regression locks the fix. Both golden-vector digests, the frozen
-0.1 protocol and the pilot snapshot are unchanged.
+a differential regression locks the fix. `scripts/knot-lsp.py --stdio` rounds
+out editor support with a stdlib-only LSP 3.17 bridge for diagnostics,
+formatting, completion and hover, all delegated to the `knot` CLI.
+Both golden-vector digests, the frozen 0.1 protocol and the pilot snapshot are
+unchanged.
 
 ## Milestones
 

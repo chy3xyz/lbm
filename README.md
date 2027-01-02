@@ -626,6 +626,7 @@ dependency to `lbm-verifier`, `lbm-ir` or `lbm-interpreter`.
 | `docs/guide/HOST-STUBS.md` | generate Python/Rust host skeletons and evidence verifiers from 0.2 `entry_signature` / `input_template` (`scripts/gen-host-stub.py --self-test`) |
 | `docs/guide/STDLIB.md` | curated pure standard library modules (`stdlib/knotlang/`: `math`, `logic`, `option`, `result`, `array`) with target compatibility and `--require-pub` usage |
 | `docs/guide/FORMATTER.md` | deterministic whitespace-only, token- and comment-preserving `knot fmt` (`--check` / `--write`) |
+| `docs/guide/LSP.md` | stdlib-only LSP 3.17 bridge (`scripts/knot-lsp.py --stdio`): diagnostics, formatting, completion and hover backed by the `knot` CLI |
 | `docs/guide/TEST-CASES.md` | 99-case KnotLang test table: capability × scenario matrix with concrete inputs, expected diagnostics/traps/hashes, priority and automated anchors |
 | `docs/guide/differential-oracle.md` | Stage 1 oracle: generated plan corpus, native/interpreter/WASM cross-checks and canonical/hash/verdict invariants |
 | `docs/security/RED-TEAM-CORPUS.md` | deterministic prompt-injection plan corpus: ten attack families, deny-all gateway rejection, benign control and triage |

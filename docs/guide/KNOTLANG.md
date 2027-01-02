@@ -680,7 +680,7 @@ argument order. Covered by
 
 ## Runnable examples
 
-`examples/knotlang/` provides nine scenario-oriented examples with a dedicated
+`examples/knotlang/` provides ten scenario-oriented examples with a dedicated
 acceptance runner (`./scripts/examples.sh`, documented in
 `docs/guide/EXAMPLES.md`):
 
@@ -731,6 +731,9 @@ alias a slot.
    (`math`, `logic`, `option`, `result`, `array`) against an independent Python
    oracle with `--require-pub`, canonical `knot fmt --check` and independent
    TCB evidence agreement (`docs/guide/STDLIB.md`).
+10. `lsp` — `scripts/knot-lsp.py --self-test` plus a stdio handshake for LSP 3.17
+    diagnostics, formatting, completion and hover backed by the `knot` CLI
+    (`docs/guide/LSP.md`).
 
 `scripts/check.sh` runs the full example suite on every CI job. Under 0.2, a
 trap envelope reports `ok: false` with `evidence.status: TRAPPED(SC-Tnnn)` and
@@ -757,3 +760,7 @@ fail-closed on lexical diagnostics (`docs/guide/FORMATTER.md`). Because source
 spans participate in canonical `LBM02SC` encoding, formatting intentionally
 changes `source_hash` and `module_hash` while preserving observable execution
 outputs; do not implicitly reformat frozen fixtures or golden-vector sources.
+
+`scripts/knot-lsp.py --stdio` exposes a stdlib-only LSP 3.17 bridge for editor
+diagnostics, formatting, completion and hover (`docs/guide/LSP.md`); it is a
+thin client of `knot check`/`fmt`/`explain` and never bypasses verification.

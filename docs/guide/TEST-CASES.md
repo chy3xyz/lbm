@@ -12,7 +12,7 @@
 | 自动化锚点 | 仓库内真实向量 ID、测试函数名或脚本；未自动化者标注「手工」 |
 | 判定原则 | `ok:false ⇒ exit 1`；每个正向用例必须配对应 fail-closed 负例；不得用单实现自证 |
 
-**锚点路径缩写**：表中 `knot-cli/tests/cli.rs`、`knot-parser/tests/syntax.rs` 指 `knotlang/` 下同名路径；`knotlang.rs`、`knotlang_syntax.rs`、`knotlang_differential.rs`、`knotlang_sc_differential.rs`、`governance.rs`、`release_gate.rs`、`fuzz_smoke.rs`、`knotlang_fuzz.rs` 均指 `tests/suite/tests/` 下同名文件；`E1`–`E9`、`S1`–`S3` 分别指 `scripts/examples.sh` 与 `scripts/demo-scenarios.sh` 中的场景。
+**锚点路径缩写**：表中 `knot-cli/tests/cli.rs`、`knot-parser/tests/syntax.rs` 指 `knotlang/` 下同名路径；`knotlang.rs`、`knotlang_syntax.rs`、`knotlang_differential.rs`、`knotlang_sc_differential.rs`、`governance.rs`、`release_gate.rs`、`fuzz_smoke.rs`、`knotlang_fuzz.rs` 均指 `tests/suite/tests/` 下同名文件；`E1`–`E10`、`S1`–`S3` 分别指 `scripts/examples.sh` 与 `scripts/demo-scenarios.sh` 中的场景。
 
 ## 执行入口
 
@@ -174,6 +174,7 @@
 | TC-RG-10 | 正常 | `knot --help` 帮助文本 | 声明双目标 `LBM 0.1 / LBM 0.2 Semantic Contract Stage A`，`verify` 说明按 magic 分发，`run` 说明独立验证后执行 | `knotlang/knot-cli/src/main.rs::print_help` | P3 |
 | TC-RG-11 | 正常/异常 | `E8 host-stubs`：`scripts/gen-host-stub.py --self-test`，基于 `entry_signature`/`input_template` 生成 Python/Rust 宿主骨架 | 10 项自检通过：默认输入运行、畸形输入拒绝、`TRAPPED(SC-T005)` envelope 处理、Rust stub 语法检查、4 类畸形 inspect envelope fail-closed；产物仅落临时目录 | `scripts/examples.sh`（`host-stubs`）；`scripts/gen-host-stub.py --self-test`；`docs/guide/HOST-STUBS.md` | P1 |
 | TC-RG-12 | 正常/异常 | `E9 stdlib`：五模块目录 + `knot fmt --check` + 6 组 typed JSON 输入 + 畸形输入 | 目录与示例符合规范格式；`entry_signature` 为 `["Option_u64","Result_u64_u64","u64"] -> u64`；6 组输出与独立 Python oracle 一致；两套 CLI 的 `outputs_digest`/`evidence_digest` 与 `module_hash`/`semantic_contract_hash` 一致；畸形输入 fail-closed | `scripts/examples.sh`（`stdlib`）；`tests/suite/tests/knotlang_stdlib.rs`；`docs/guide/STDLIB.md`、`docs/guide/FORMATTER.md` | P1 |
+| TC-RG-13 | 正常/异常 | `E10 lsp`：`scripts/knot-lsp.py --self-test` 与真实 stdio `initialize`/`shutdown`/`exit` | 合法文档零诊断、非法文档 `K301` 行列映射、格式化编辑与幂等、标准库补全、`K301` hover、未知方法 `-32601`、Content-Length 分帧与 stdio 握手全通过；畸形帧 fail-closed | `scripts/examples.sh`（`lsp`）；`scripts/knot-lsp.py --self-test`；`docs/guide/LSP.md` | P2 |
 
 ---
 

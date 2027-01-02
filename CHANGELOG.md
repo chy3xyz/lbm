@@ -22,8 +22,11 @@ with every entry.
   under frozen 0.1, all five under 0.2 Stage A. Example E9 verifies all five
   modules with `knot fmt --check`, 6 typed-JSON cases against an independent
   Python oracle and independent TCB evidence agreement. Added
-  `docs/guide/FORMATTER.md`, `docs/guide/STDLIB.md` and 12 new test cases
-  (99 → 104); 887 tests passing.
+  `docs/guide/FORMATTER.md`, `docs/guide/STDLIB.md`. Added `scripts/knot-lsp.py`
+  (`--stdio` / `--self-test`), a stdlib-only LSP 3.17 bridge for diagnostics,
+  formatting, completion and hover delegated entirely to the `knot` CLI, with
+  E10 in `scripts/examples.sh` and `docs/guide/LSP.md`. 14 new test cases
+  (99 → 105); 887 tests passing.
 - **Stage A CFG local-slot isolation fix.** `emit_cfg_call` now reserves the
   callee's entire local-slot range in the caller instead of rewinding to the
   parameter base, preventing V3 `conflicting local types` when a program

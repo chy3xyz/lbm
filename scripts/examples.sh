@@ -6,7 +6,7 @@
 # Usage: scripts/examples.sh [--example <name>|all] [--out <dir>]
 # Examples: harmony-ledger, capability-authority, multi-module,
 #           structured-domain, fail-closed, snake-kernel, branch-helpers,
-#           host-stubs, stdlib
+#           host-stubs, stdlib, lsp
 #
 # All generated artifacts stay under target/examples (or EXAMPLES_OUT).
 set -euo pipefail
@@ -35,7 +35,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 case "$EXAMPLE" in
-  all | harmony-ledger | capability-authority | multi-module | structured-domain | fail-closed | snake-kernel | branch-helpers | host-stubs | stdlib) ;;
+  all | harmony-ledger | capability-authority | multi-module | structured-domain | fail-closed | snake-kernel | branch-helpers | host-stubs | stdlib | lsp) ;;
   *) echo "examples: unknown example $EXAMPLE" >&2; exit 2 ;;
 esac
 
@@ -467,6 +467,30 @@ print("  stdlib: 5 modules, 6 oracle cases, formatter + evidence consistency OK"
 PY
 }
 
+lsp_bridge() {
+  echo
+  echo "=== E10 lsp: LSP 3.17 diagnostics, formatting, completion and hover ==="
+  python3 "$PWD/scripts/knot-lsp.py" --self-test
+  python3 - "$PWD/scripts/knot-lsp.py" <<'PY'
+import json, subprocess, sys
+msgs = [
+    {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+    {"jsonrpc": "2.0", "method": "initialized", "params": {}},
+    {"jsonrpc": "2.0", "id": 2, "method": "shutdown", "params": None},
+    {"jsonrpc": "2.0", "method": "exit", "params": None},
+]
+body = b"".join(
+    f"Content-Length: {len(json.dumps(m).encode())}\r\n\r\n".encode() + json.dumps(m).encode()
+    for m in msgs
+)
+p = subprocess.run([sys.executable, sys.argv[1], "--stdio"], input=body, capture_output=True)
+assert p.returncode == 0, (p.returncode, p.stderr)
+text = p.stdout.decode()
+assert "Content-Length:" in text and '"serverInfo"' in text and '"id":2' in text, text
+print("  lsp: stdio initialize/shutdown/exit handshake OK")
+PY
+}
+
 host_stubs() {
   echo
   echo "=== E8 host-stubs: generated Python/Rust host skeleton + evidence verifier ==="
@@ -484,6 +508,7 @@ case "$EXAMPLE" in
     branch_helpers
     host_stubs
     stdlib_catalog
+    lsp_bridge
     ;;
   harmony-ledger) harmony_ledger ;;
   capability-authority) capability_authority ;;
@@ -494,6 +519,7 @@ case "$EXAMPLE" in
   branch-helpers) branch_helpers ;;
   host-stubs) host_stubs ;;
   stdlib) stdlib_catalog ;;
+  lsp) lsp_bridge ;;
 esac
 
 echo

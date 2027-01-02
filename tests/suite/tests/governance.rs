@@ -2378,4 +2378,12 @@ fn deterministic_formatter_standard_library_and_cfg_local_slot_isolation() {
             .contains("stage_a_inlined_callers_with_different_local_types_do_not_alias_slots")
     );
     assert!(read("docs/guide/TEST-CASES.md").contains("TC-DT-10"));
+    let lsp = read("scripts/knot-lsp.py");
+    assert!(lsp.contains("def read_frame"));
+    assert!(lsp.contains("def write_frame"));
+    assert!(lsp.contains("def self_test"));
+    assert!(read("scripts/examples.sh").contains("lsp_bridge"));
+    assert!(read("docs/guide/LSP.md").contains("LSP 3.17"));
+    assert!(read("docs/guide/TEST-CASES.md").contains("TC-RG-13"));
+    assert!(read("README.md").contains("docs/guide/LSP.md"));
 }
