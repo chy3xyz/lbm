@@ -13,6 +13,10 @@ pub const SC_ABI_VERSION: u16 = 2;
 pub const STAGE_A_REJECTION: &str = "Stage A structured values require ADR-034 / LBM 0.2 Semantic Contract (ABI 2); \
      recompile with --target lbm02-sc (LBM 0.1 refuses structured values rather than degrading them)";
 
+/// ABI 1 rejection message for ADR-038 bitwise / bytes primitives.
+pub const ADR_038_REJECTION: &str = "ADR-038 Stage A bitwise and bytes primitives require \
+     LBM 0.2 Semantic Contract (ABI 2); recompile with --target lbm02-sc";
+
 /// Construct the `K301` diagnostic emitted when a Stage A expression reaches
 /// the ABI 1 lowering path.
 pub fn reject_stage_a(feature: &str, span: Option<Span>) -> Diagnostic {
@@ -39,5 +43,15 @@ pub fn is_stage_a_expr(expr: &knot_ksir::KsirExpr) -> bool {
             | KsirExpr::ArrayNew(_, _, _)
             | KsirExpr::ArrayGet(_, _, _, _)
             | KsirExpr::ArraySet(_, _, _, _, _)
+            | KsirExpr::BitOp { .. }
+            | KsirExpr::BytesBuiltin { .. }
+    )
+}
+
+/// True when `expr` is an ADR-038 Stage A bitwise or bytes expression.
+pub fn is_adr038_expr(expr: &knot_ksir::KsirExpr) -> bool {
+    matches!(
+        expr,
+        knot_ksir::KsirExpr::BitOp { .. } | knot_ksir::KsirExpr::BytesBuiltin { .. }
     )
 }

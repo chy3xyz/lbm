@@ -17,6 +17,10 @@ pub const MAX_DEPTH: usize = 32;
 pub const MAX_TYPE_COUNT: usize = 1024;
 /// Maximum total canonical byte size of the constant pool.
 pub const MAX_CONSTANT_BYTES: usize = 64 * 1024;
+/// Maximum byte length of any dynamically constructed `bytes` value (ADR-038).
+///
+/// Aligned with `MAX_CONSTANT_BYTES`.
+pub const MAX_BYTES_LEN: usize = 64 * 1024;
 /// Maximum canonical byte size of a single encoded value.
 pub const MAX_VALUE_BYTES: usize = 1024 * 1024;
 /// Maximum declared length of an array.
@@ -169,10 +173,14 @@ pub enum ScTrap {
     DivideByZero = 6,
     /// `u64` addition, subtraction or multiplication overflow (ADR-037).
     ArithmeticOverflow = 7,
+    /// Shift amount ≥ 64 in `ShlU64` / `ShrU64` (ADR-038).
+    ShiftOverflow = 8,
+    /// Dynamically constructed `bytes` exceeds `MAX_BYTES_LEN` (ADR-038).
+    BytesLimitExceeded = 9,
 }
 
 impl ScTrap {
-    /// Stable diagnostic code (`SC-T001` .. `SC-T007`).
+    /// Stable diagnostic code (`SC-T001` .. `SC-T009`).
     pub fn code(self) -> &'static str {
         match self {
             Self::OutOfBounds => "SC-T001",
@@ -182,6 +190,8 @@ impl ScTrap {
             Self::InvalidCase => "SC-T005",
             Self::DivideByZero => "SC-T006",
             Self::ArithmeticOverflow => "SC-T007",
+            Self::ShiftOverflow => "SC-T008",
+            Self::BytesLimitExceeded => "SC-T009",
         }
     }
 }
@@ -316,6 +326,24 @@ pub enum ScOp {
     },
     /// Return from the function.
     Return,
+    /// Bitwise AND of two `u64` values (ADR-038).
+    BitAndU64,
+    /// Bitwise OR of two `u64` values (ADR-038).
+    BitOrU64,
+    /// Bitwise XOR of two `u64` values (ADR-038).
+    BitXorU64,
+    /// Logical left shift of a `u64` by a `u64` amount (ADR-038).
+    ShlU64,
+    /// Logical (unsigned) right shift of a `u64` by a `u64` amount (ADR-038).
+    ShrU64,
+    /// Byte length of a `bytes` value as `u64` (ADR-038).
+    BytesLen,
+    /// Read the `i`-th byte of a `bytes` value as `u64` (ADR-038).
+    BytesGet,
+    /// Half-open byte slice `[lo, hi)` of a `bytes` value (ADR-038).
+    BytesSlice,
+    /// Concatenate two `bytes` values in order (ADR-038).
+    BytesConcat,
 }
 
 /// One instruction with an optional source span.

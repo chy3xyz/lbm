@@ -179,4 +179,14 @@ mod tests {
         assert_eq!(format_source(&formatted).unwrap(), formatted);
         assert!(is_formatted(&formatted).unwrap());
     }
+
+    #[test]
+    fn adr038_bitwise_and_bytes_tokens_format_idempotently() {
+        let input = "module\"fmt\";\nfn f(x:u64,b:bytes)->u64{\nlet y=(x&255|x^1)<<2>>1;\nreturn bytes_len(bytes_concat(bytes_slice(b,0,y),b\"x\"));\n}\n";
+        let expected = "module\"fmt\";\nfn f(x:u64,b:bytes)->u64{\n    let y=(x&255|x^1)<<2>>1;\n    return bytes_len(bytes_concat(bytes_slice(b,0,y),b\"x\"));\n}\n";
+        let formatted = format_source(input).unwrap();
+        assert_eq!(formatted, expected);
+        assert_eq!(format_source(&formatted).unwrap(), formatted);
+        assert!(is_formatted(&formatted).unwrap());
+    }
 }

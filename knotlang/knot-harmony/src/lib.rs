@@ -303,11 +303,13 @@ fn collect_expr_cap_calls(expr: &KsirExpr, counts: &mut BTreeMap<u32, u32>) {
         | KsirExpr::EnumCase(expr, ..)
         | KsirExpr::TupleGet(expr, ..)
         | KsirExpr::EnumPayload(expr, ..) => collect_expr_cap_calls(expr, counts),
-        KsirExpr::Binary { lhs, rhs, .. } | KsirExpr::ArrayGet(lhs, rhs, ..) => {
+        KsirExpr::Binary { lhs, rhs, .. }
+        | KsirExpr::ArrayGet(lhs, rhs, ..)
+        | KsirExpr::BitOp { lhs, rhs, .. } => {
             collect_expr_cap_calls(lhs, counts);
             collect_expr_cap_calls(rhs, counts);
         }
-        KsirExpr::Call { args, .. } => {
+        KsirExpr::Call { args, .. } | KsirExpr::BytesBuiltin { args, .. } => {
             for arg in args {
                 collect_expr_cap_calls(arg, counts);
             }

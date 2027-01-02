@@ -10,6 +10,18 @@ with every entry.
 
 ### Added
 
+- **ADR-038 Stage A bitwise and `bytes` primitives (append-only).**
+  Adds bitwise operators `&`, `|`, `^`, `<<`, `>>` and `bytes_len` /
+  `bytes_get` / `bytes_slice` / `bytes_concat`, lowering to append-only
+  `ScOp` opcode `35..43` and KSIR expression tags `20`/`21`, with stable
+  traps `SC-T008 ShiftOverflow` and `SC-T009 BytesLimitExceeded` plus
+  `SC-T001` on `bytes` out-of-bounds. Frozen 0.1 rejects the new syntax
+  with `K301 DEFERRED` naming ADR-038 and `--target lbm02-sc`. Specification
+  v0.2.2, `docs/guide/KNOTLANG.md` EBNF, `docs/guide/TEST-CASES.md`
+  (114 → 117 cases), runtime/verifier/parser/sema/KSIR/lowering unit tests,
+  independent Rust oracle differential tests and CLI evidence checks are
+  synchronized; 956 tests passing. Both golden-vector digests, the pilot
+  snapshot and `pilot ready / production blocked` are unchanged.
 - **Frontend expressiveness wave (P0-1 / P0-2 / P0-3), zero ABI drift.**
   `match` gains scalar literal (`u64`/`bool`/`bytes`) and `u64` range
   (`lo..=hi`, `lo..hi`) patterns, `if` guards with payload-binding substitution,

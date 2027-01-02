@@ -1797,10 +1797,10 @@ impl Parser<'_> {
 
     /// `&&` (left-associative).
     fn parse_and(&mut self) -> Option<Expr> {
-        let mut lhs = self.parse_equality()?;
+        let mut lhs = self.parse_bit_or()?;
         while self.eat_punct(Punct::AmpAmp) {
             let start = lhs.span();
-            let rhs = self.parse_equality()?;
+            let rhs = self.parse_bit_or()?;
             let span = Span::new(self.source.id, start.start, rhs.span().end);
             lhs = Expr::Binary {
                 op: BinOp::And,
@@ -1808,6 +1808,42 @@ impl Parser<'_> {
                 rhs: Box::new(rhs),
                 span,
             };
+        }
+        Some(lhs)
+    }
+
+    /// `|` bitwise OR (ADR-038, left-associative, below `&&` and above `^`).
+    fn parse_bit_or(&mut self) -> Option<Expr> {
+        let mut lhs = self.parse_bit_xor()?;
+        while self.eat_punct(Punct::Pipe) {
+            let start = lhs.span();
+            let rhs = self.parse_bit_xor()?;
+            let span = Span::new(self.source.id, start.start, rhs.span().end);
+            lhs = Expr::BitOp(BitOp::Or, Box::new(lhs), Box::new(rhs), span);
+        }
+        Some(lhs)
+    }
+
+    /// `^` bitwise XOR (ADR-038, left-associative).
+    fn parse_bit_xor(&mut self) -> Option<Expr> {
+        let mut lhs = self.parse_bit_and()?;
+        while self.eat_punct(Punct::Caret) {
+            let start = lhs.span();
+            let rhs = self.parse_bit_and()?;
+            let span = Span::new(self.source.id, start.start, rhs.span().end);
+            lhs = Expr::BitOp(BitOp::Xor, Box::new(lhs), Box::new(rhs), span);
+        }
+        Some(lhs)
+    }
+
+    /// `&` bitwise AND (ADR-038, left-associative).
+    fn parse_bit_and(&mut self) -> Option<Expr> {
+        let mut lhs = self.parse_equality()?;
+        while self.eat_punct(Punct::Amp) {
+            let start = lhs.span();
+            let rhs = self.parse_equality()?;
+            let span = Span::new(self.source.id, start.start, rhs.span().end);
+            lhs = Expr::BitOp(BitOp::And, Box::new(lhs), Box::new(rhs), span);
         }
         Some(lhs)
     }
@@ -1840,7 +1876,7 @@ impl Parser<'_> {
     /// `BinOp::Gt`; lowering flips it to `<` so KSIR and canonical hashes stay
     /// identical to the frozen 0.1 encoding (§5.5).
     fn parse_relational(&mut self) -> Option<Expr> {
-        let mut lhs = self.parse_additive()?;
+        let mut lhs = self.parse_shift()?;
         loop {
             let op = if self.eat_punct(Punct::Lt) {
                 BinOp::Lt
@@ -1854,7 +1890,7 @@ impl Parser<'_> {
                 break;
             };
             let start = lhs.span();
-            let rhs = self.parse_additive()?;
+            let rhs = self.parse_shift()?;
             let span = Span::new(self.source.id, start.start, rhs.span().end);
             lhs = Expr::Binary {
                 op,
@@ -1862,6 +1898,25 @@ impl Parser<'_> {
                 rhs: Box::new(rhs),
                 span,
             };
+        }
+        Some(lhs)
+    }
+
+    /// `<<` and `>>` shifts (ADR-038, left-associative, above `<`/`<=`).
+    fn parse_shift(&mut self) -> Option<Expr> {
+        let mut lhs = self.parse_additive()?;
+        loop {
+            let op = if self.eat_punct(Punct::Shl) {
+                BitOp::Shl
+            } else if self.eat_punct(Punct::Shr) {
+                BitOp::Shr
+            } else {
+                break;
+            };
+            let start = lhs.span();
+            let rhs = self.parse_additive()?;
+            let span = Span::new(self.source.id, start.start, rhs.span().end);
+            lhs = Expr::BitOp(op, Box::new(lhs), Box::new(rhs), span);
         }
         Some(lhs)
     }
@@ -2162,6 +2217,34 @@ impl Parser<'_> {
                     Box::new(it.next().expect("arity checked")),
                     full,
                 ))
+            }
+            "bytes_len" => {
+                if args.len() != 1 {
+                    self.error("`bytes_len` expects exactly 1 argument", full);
+                    return None;
+                }
+                Some(Expr::BytesBuiltin(BytesBuiltin::Len, args, full))
+            }
+            "bytes_get" => {
+                if args.len() != 2 {
+                    self.error("`bytes_get` expects exactly 2 arguments", full);
+                    return None;
+                }
+                Some(Expr::BytesBuiltin(BytesBuiltin::Get, args, full))
+            }
+            "bytes_slice" => {
+                if args.len() != 3 {
+                    self.error("`bytes_slice` expects exactly 3 arguments", full);
+                    return None;
+                }
+                Some(Expr::BytesBuiltin(BytesBuiltin::Slice, args, full))
+            }
+            "bytes_concat" => {
+                if args.len() != 2 {
+                    self.error("`bytes_concat` expects exactly 2 arguments", full);
+                    return None;
+                }
+                Some(Expr::BytesBuiltin(BytesBuiltin::Concat, args, full))
             }
             _ => Some(Expr::Call {
                 name,

@@ -1314,3 +1314,289 @@ fn differential_block_and_destructure_cli_evidence_matches_lbm_sc_cli() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// ---------------------------------------------------------------------------
+// ADR-038: append-only bitwise operators and bytes primitives (opcode 35..43)
+// ---------------------------------------------------------------------------
+
+fn compile_verified_sc(header: &str, body: &str) -> (lbm_sc_verifier::VerifiedModule, [u8; 32]) {
+    let source = format!("{header}\n{body}\n");
+    let config = config();
+    let compiled = compile(&source, &config).expect("Stage A program compiles");
+    assert_eq!(
+        compiled.status,
+        knot_compiler::CompilationStatus::Success,
+        "unexpected diagnostics: {:?}",
+        compiled.diagnostics
+    );
+    let sc_policy = sc_policy_from(&config.policy);
+    let verified = verify(&compiled.binary, &sc_policy).expect("independent 0.2 verifier accepts");
+    (verified, policy_hash(&config))
+}
+
+fn assert_sc_trap(header: &str, body: &str, inputs: &[lbm_sc_core::ScValue], expected_code: &str) {
+    let (verified, ph) = compile_verified_sc(header, body);
+    let mut host = DenyAllHost;
+    let outcome = run(&verified, inputs, &mut host, ph);
+    let repeat = run(&verified, inputs, &mut host, ph);
+    assert!(
+        matches!(outcome.result.status, RunStatus::Trapped(_)),
+        "expected trap in:\n{body}"
+    );
+    assert_eq!(outcome.evidence.status, format!("TRAPPED({expected_code})"));
+    assert!(
+        outcome.result.outputs.is_empty(),
+        "traps must not emit outputs"
+    );
+    assert!(
+        outcome.result.trap_span.is_some(),
+        "trap must report a precise source span"
+    );
+    assert_eq!(
+        evidence_digest(&outcome.evidence),
+        evidence_digest(&repeat.evidence),
+        "trapped evidence must be deterministic"
+    );
+}
+
+#[test]
+fn differential_adr038_bitwise_and_shift_match_rust_reference() {
+    assert_differential(
+        "fn main(a: u64, b: u64) -> u64 {\n    \
+             return ((a & b) | (a ^ b)) + ((a & 63) << (b % 8)) + ((a | b) >> (b % 8));\n}",
+        |a, b| {
+            lbm_sc_core::ScValue::U64(
+                ((a & b) | (a ^ b)) + ((a & 63) << (b % 8)) + ((a | b) >> (b % 8)),
+            )
+        },
+    );
+}
+
+#[test]
+fn differential_adr038_bytes_builtins_match_rust_reference() {
+    use lbm_sc_core::ScValue;
+
+    let body = "fn main(a: bytes, a_idx: u64, x: bytes, lo: u64, hi: u64) -> u64 {\n    \
+        let z: bytes = bytes_concat(a, x);\n    \
+        let s: bytes = bytes_slice(z, lo, hi);\n    \
+        return bytes_len(z) * 100000 + bytes_get(a, a_idx) * 1000\n        \
+            + bytes_len(s) * 100 + bytes_get(s, 0);\n}";
+    let (verified, ph) = compile_verified_sc(HEADER, body);
+    struct BytesCase {
+        a: Vec<u8>,
+        a_idx: u64,
+        x: Vec<u8>,
+        lo: u64,
+        hi: u64,
+    }
+    let cases = [
+        BytesCase {
+            a: vec![1, 2, 3, 4],
+            a_idx: 0,
+            x: vec![0xaa, 0xbb],
+            lo: 0,
+            hi: 3,
+        },
+        BytesCase {
+            a: vec![1, 2, 3, 4],
+            a_idx: 3,
+            x: vec![0xaa, 0xbb],
+            lo: 2,
+            hi: 6,
+        },
+        BytesCase {
+            a: vec![1],
+            a_idx: 0,
+            x: vec![9, 8, 7],
+            lo: 1,
+            hi: 3,
+        },
+        BytesCase {
+            a: vec![0xff, 0x00, 0x7f],
+            a_idx: 1,
+            x: vec![],
+            lo: 0,
+            hi: 2,
+        },
+        BytesCase {
+            a: vec![5; 16],
+            a_idx: 15,
+            x: vec![6; 16],
+            lo: 8,
+            hi: 24,
+        },
+    ];
+    for BytesCase {
+        a,
+        a_idx,
+        x,
+        lo,
+        hi,
+    } in cases
+    {
+        let z = [a.as_slice(), x.as_slice()].concat();
+        let s = &z[lo as usize..hi as usize];
+        let expected = ScValue::U64(
+            (z.len() as u64) * 100000
+                + (a[a_idx as usize] as u64) * 1000
+                + (s.len() as u64) * 100
+                + s[0] as u64,
+        );
+        let inputs = [
+            ScValue::Bytes(a),
+            ScValue::U64(a_idx),
+            ScValue::Bytes(x),
+            ScValue::U64(lo),
+            ScValue::U64(hi),
+        ];
+        let mut host = DenyAllHost;
+        let outcome = run(&verified, &inputs, &mut host, ph);
+        let repeat = run(&verified, &inputs, &mut host, ph);
+        assert_eq!(outcome.result.status, RunStatus::Returned);
+        assert_eq!(outcome.result.outputs, vec![expected.clone()]);
+        assert_eq!(outcome.evidence.status, "RETURNED");
+        assert_eq!(
+            evidence_digest(&outcome.evidence),
+            evidence_digest(&repeat.evidence)
+        );
+    }
+}
+
+#[test]
+fn differential_adr038_traps_match_stable_codes_and_evidence() {
+    use lbm_sc_core::ScValue;
+
+    assert_sc_trap(
+        HEADER,
+        "fn main(a: u64, b: u64) -> u64 { return a << b; }",
+        &[ScValue::U64(1), ScValue::U64(64)],
+        "SC-T008",
+    );
+    assert_sc_trap(
+        HEADER,
+        "fn main(a: u64, b: u64) -> u64 { return a >> b; }",
+        &[ScValue::U64(1), ScValue::U64(64)],
+        "SC-T008",
+    );
+    assert_sc_trap(
+        HEADER,
+        "fn main(a: u64, b: u64) -> u64 { let x: bytes = b\"ab\"; return bytes_get(x, a); }",
+        &[ScValue::U64(2), ScValue::U64(0)],
+        "SC-T001",
+    );
+    assert_sc_trap(
+        HEADER,
+        "fn main(a: u64, b: u64) -> u64 { let x: bytes = b\"abc\"; let s: bytes = bytes_slice(x, a, b); return bytes_len(s); }",
+        &[ScValue::U64(2), ScValue::U64(1)],
+        "SC-T001",
+    );
+
+    let big_header = HEADER.replace(
+        "budget fuel 100000 memory 65536 timeout 1000 input 4096 output 4096 capcalls 0;",
+        "budget fuel 100000 memory 1000000 timeout 1000 input 200000 output 4096 capcalls 0;",
+    );
+    let concat_body =
+        "fn main(a: bytes, b: bytes) -> u64 { return bytes_len(bytes_concat(a, b)); }";
+    assert_sc_trap(
+        &big_header,
+        concat_body,
+        &[
+            ScValue::Bytes(vec![0xab; 32768]),
+            ScValue::Bytes(vec![0xcd; 32769]),
+        ],
+        "SC-T009",
+    );
+
+    // Boundary: exactly MAX_BYTES_LEN (65536 bytes) succeeds with canonical u64 output.
+    let (verified, ph) = compile_verified_sc(&big_header, concat_body);
+    let mut host = DenyAllHost;
+    let outcome = run(
+        &verified,
+        &[
+            ScValue::Bytes(vec![0xab; 32768]),
+            ScValue::Bytes(vec![0xcd; 32768]),
+        ],
+        &mut host,
+        ph,
+    );
+    assert_eq!(outcome.result.status, RunStatus::Returned);
+    assert_eq!(outcome.result.outputs, vec![ScValue::U64(65536)]);
+    assert_eq!(outcome.evidence.status, "RETURNED");
+}
+
+#[test]
+fn differential_adr038_cli_evidence_matches_lbm_sc_cli() {
+    use std::process::Command;
+
+    let body = "fn main(a: bytes) -> u64 {\n    \
+        let t: bytes = b\"XY\";\n    \
+        let c: bytes = bytes_concat(a, t);\n    \
+        return bytes_len(c) * 1000 + bytes_get(c, 0) + bytes_get(c, bytes_len(a));\n}";
+    let input_json = serde_json::json!(["0x010204"]).to_string();
+    let dir = std::env::temp_dir().join(format!("knot-adr038-diff-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    let src = dir.join("bytes.knot");
+    let bin = dir.join("bytes.lbm02sc");
+    std::fs::write(&src, program(body)).expect("write source");
+
+    let knot = ensure_cli_binary("knot", "knot-cli");
+    let sc_cli = ensure_cli_binary("lbm-sc-cli", "lbm-sc-cli");
+    let build = Command::new(&knot)
+        .args(["build", "--target", "lbm02-sc", "--json", "--out"])
+        .arg(&bin)
+        .arg(&src)
+        .output()
+        .expect("knot build");
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+
+    let knot_run = Command::new(&knot)
+        .args([
+            "run",
+            "--target",
+            "lbm02-sc",
+            "--json",
+            "--input",
+            &input_json,
+        ])
+        .arg(&bin)
+        .output()
+        .expect("knot run");
+    assert!(
+        knot_run.status.success(),
+        "knot run failed: {}",
+        String::from_utf8_lossy(&knot_run.stderr)
+    );
+    let kv: serde_json::Value = serde_json::from_slice(&knot_run.stdout).expect("knot JSON");
+
+    let sc_run = Command::new(&sc_cli)
+        .arg("run")
+        .arg(&bin)
+        .args(["--input", &input_json])
+        .output()
+        .expect("lbm-sc-cli run");
+    assert!(
+        sc_run.status.success(),
+        "lbm-sc-cli failed: {}",
+        String::from_utf8_lossy(&sc_run.stderr)
+    );
+    let sv: serde_json::Value = serde_json::from_slice(&sc_run.stdout).expect("sc CLI JSON");
+
+    assert_eq!(kv["ok"], true);
+    assert_eq!(kv["outputs"], serde_json::json!([5089]));
+    assert_eq!(sv["outputs"], kv["outputs"]);
+    assert_eq!(kv["evidence_digest"], sv["evidence_digest"]);
+    assert_eq!(
+        kv["evidence"]["outputs_digest"],
+        sv["evidence"]["outputs_digest"]
+    );
+    assert_eq!(kv["evidence"]["module_hash"], sv["evidence"]["module_hash"]);
+    assert_eq!(
+        kv["evidence"]["semantic_contract_hash"],
+        sv["evidence"]["semantic_contract_hash"]
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

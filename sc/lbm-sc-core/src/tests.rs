@@ -857,7 +857,8 @@ fn local_slot_opcodes_roundtrip_and_unknown_opcode_rejected() {
         .position(|window| window == needle)
         .expect("StoreLocal opcode present");
     let mut tampered = bytes.clone();
-    tampered[position] = 35;
+    // 35..=43 are Stage A append-only opcodes (ADR-038); 44 remains unknown.
+    tampered[position] = 44;
     assert_eq!(decode_module(&tampered), Err(ScError::InvalidOpcode));
 }
 
@@ -1208,4 +1209,95 @@ fn typed_inputs_require_canonical_hex_prefix() {
             "unexpected error: {error}"
         );
     }
+}
+
+#[test]
+fn stage_a_append_only_trap_codes_and_max_bytes_len() {
+    assert_eq!(MAX_BYTES_LEN, MAX_CONSTANT_BYTES);
+    assert_eq!(MAX_BYTES_LEN, 64 * 1024);
+    assert_eq!(ScTrap::OutOfBounds as u8, 1);
+    assert_eq!(ScTrap::ArithmeticOverflow as u8, 7);
+    assert_eq!(ScTrap::ShiftOverflow as u8, 8);
+    assert_eq!(ScTrap::ShiftOverflow.code(), "SC-T008");
+    assert_eq!(ScTrap::BytesLimitExceeded as u8, 9);
+    assert_eq!(ScTrap::BytesLimitExceeded.code(), "SC-T009");
+}
+
+#[test]
+fn stage_a_bitwise_and_bytes_opcodes_roundtrip_and_unknown_opcode_rejected() {
+    let new_ops = [
+        (35u8, ScOp::BitAndU64),
+        (36, ScOp::BitOrU64),
+        (37, ScOp::BitXorU64),
+        (38, ScOp::ShlU64),
+        (39, ScOp::ShrU64),
+        (40, ScOp::BytesLen),
+        (41, ScOp::BytesGet),
+        (42, ScOp::BytesSlice),
+        (43, ScOp::BytesConcat),
+    ];
+    for (expected_opcode, op) in new_ops {
+        let mut module = sample_module();
+        module.functions[0].blocks[0].instructions = vec![
+            ScInstr {
+                op,
+                span: Some(ScSpan { start: 4, end: 10 }),
+            },
+            ScInstr {
+                op: ScOp::Return,
+                span: None,
+            },
+        ];
+        module.evidence_binding = compute_evidence_binding(&module).expect("binding");
+        let bytes = encode_module(&module).expect("stage A opcode encodes");
+        assert_eq!(
+            decode_module(&bytes).expect("stage A opcode decodes"),
+            module
+        );
+        // Opcode byte followed by span tag 1, span start 4, span end 10, then Return (32).
+        let mut needle = vec![expected_opcode, 1];
+        needle.extend_from_slice(&4u32.to_le_bytes());
+        needle.extend_from_slice(&10u32.to_le_bytes());
+        needle.push(32);
+        assert!(
+            bytes.windows(needle.len()).any(|w| w == needle),
+            "expected canonical opcode {expected_opcode} encoding for {op:?}"
+        );
+        let mut unknown = bytes.clone();
+        let pos = bytes
+            .windows(needle.len())
+            .position(|w| w == needle)
+            .expect("needle present");
+        unknown[pos] = 44;
+        assert_eq!(decode_module(&unknown), Err(ScError::InvalidOpcode));
+    }
+
+    // Canonical bytes for existing opcodes 1..=34 must not drift.
+    let mut legacy = sample_module();
+    legacy.functions[0].blocks[0].instructions = vec![
+        ScInstr {
+            op: ScOp::LoadLocal { index: 3 },
+            span: None,
+        },
+        ScInstr {
+            op: ScOp::StoreLocal { index: 3 },
+            span: None,
+        },
+        ScInstr {
+            op: ScOp::Return,
+            span: None,
+        },
+    ];
+    legacy.evidence_binding = compute_evidence_binding(&legacy).expect("binding");
+    let bytes = encode_module(&legacy).expect("legacy opcodes encode");
+    let legacy_needle = [33u8, 3, 0, 0, 0, 0, 34, 3, 0, 0, 0, 0, 32];
+    assert!(
+        bytes
+            .windows(legacy_needle.len())
+            .any(|w| w == legacy_needle)
+    );
+    assert_eq!(
+        decode_module(&bytes).expect("legacy opcodes decode"),
+        legacy
+    );
 }

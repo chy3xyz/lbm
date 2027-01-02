@@ -390,12 +390,12 @@ impl Lowerer {
                 self.collect_expr_types(index, visiting)?;
                 self.collect_expr_types(value, visiting)?;
             }
-            KsirExpr::Binary { lhs, rhs, .. } => {
+            KsirExpr::Binary { lhs, rhs, .. } | KsirExpr::BitOp { lhs, rhs, .. } => {
                 self.collect_expr_types(lhs, visiting)?;
                 self.collect_expr_types(rhs, visiting)?;
             }
             KsirExpr::CapCall { arg, .. } => self.collect_expr_types(arg, visiting)?,
-            KsirExpr::Call { args, .. } => {
+            KsirExpr::Call { args, .. } | KsirExpr::BytesBuiltin { args, .. } => {
                 for arg in args {
                     self.collect_expr_types(arg, visiting)?;
                 }

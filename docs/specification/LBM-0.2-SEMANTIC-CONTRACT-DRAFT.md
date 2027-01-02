@@ -1,21 +1,23 @@
-# LBM 0.2 Semantic Contract — Stage A specification v0.2.1
+# LBM 0.2 Semantic Contract — Stage A specification v0.2.2
 
 **Document ID:** LBM-0.2-SEMANTIC-CONTRACT-DRAFT  
-**Version:** 0.2.1 (Stage A accepted; ADR-037 append-only trap revision; binary format remains `0.2.0`)  
+**Version:** 0.2.2 (Stage A accepted; ADR-038 append-only bitwise/bytes primitives and trap revision; binary format remains `0.2.0`)  
 **Status:** Stage A **accepted** by ADR-034 on 2026-12-31 · normatively specifies
 the additive `LBM02SC` / ABI 2 format; production promotion is still blocked  
 **Related:** `docs/decisions/ADR-034-0.2-semantic-contract-proposal.md`,
 `docs/decisions/ADR-037-arithmetic-overflow-trap.md`,
+`docs/decisions/ADR-038-stage-a-bitwise-and-bytes-primitives.md`,
 `docs/architecture/KNOT-LBM-ARCH-003.md` (§5, §6, §8, §9, §14),
 `docs/specification/KNOTLANG-0.1.md` (§5.1),
 `docs/specification/CAP-VALUES-0.2-DRAFT.md` (independent prototype)  
-**Date:** 2026-12-31
+**Date:** 2027-01-02
 
 > This document specifies **Stage A** of the LBM 0.2 Semantic Contract, as
-> accepted by ADR-034 and implemented in `sc/lbm-sc-{core,verifier,runtime,cli}`
-> and `knotlang/knot-sc-lower`. It is **additive** and does **not** change LBM
-> 0.1 (`LBM0`, ABI 1), its verifier, runtime, opcode table, canonical hashes,
-> pinned fixtures or golden vectors. Section 10 records the resolved design
+> accepted by ADR-034, ADR-037 and ADR-038 and implemented in
+> `sc/lbm-sc-{core,verifier,runtime,cli}` and `knotlang/knot-sc-lower`. It is
+> **additive** and **append-only**, and does **not** change LBM 0.1 (`LBM0`,
+> ABI 1), its verifier, runtime, opcode table, canonical hashes, pinned
+> fixtures or golden vectors. Section 10 records the resolved design
 > questions; Section 11 summarizes the Stage A acceptance evidence and the
 > remaining production gates.
 
@@ -132,6 +134,44 @@ target and the fallthrough edge.
 | `STORE_LOCAL` | `index: u32` | `[value] -> []` | slot limit `MAX_LOCAL_SLOTS = 256`, budget |
 | `LOAD_LOCAL` | `index: u32` | `[] -> [value]` | uninitialized on any path, budget |
 
+### 4.1 Append-only bitwise and `bytes` opcodes 35..43 (ADR-038)
+
+All nine instructions below have no operands, are pure, deterministic and
+consume **1 fuel** each. Dynamic `bytes` results are metered by their canonical
+encoded length (`1 + 8 + len` bytes) through the existing `memory_used` /
+`memory_peak` accounting and budget checks. Existing opcode `1..=34` and the
+`ScOp` variant order are unchanged; unknown opcode bytes (including `0` and
+`>= 44`) remain rejected with `InvalidOpcode` (fail-closed).
+
+| Opcode | `ScOp` | V3 stack signature | Semantics / failure mode |
+|---|---|---|---|
+| `35` | `BitAndU64` | `(u64, u64) -> u64` | bitwise AND (`a & b`) |
+| `36` | `BitOrU64` | `(u64, u64) -> u64` | bitwise OR (`a \| b`) |
+| `37` | `BitXorU64` | `(u64, u64) -> u64` | bitwise XOR (`a ^ b`) |
+| `38` | `ShlU64` | `(u64, u64) -> u64` | logical left shift (`a << b`); `b >= 64` ⇒ `SC-T008` |
+| `39` | `ShrU64` | `(u64, u64) -> u64` | logical (unsigned) right shift (`a >> b`); `b >= 64` ⇒ `SC-T008` |
+| `40` | `BytesLen` | `(bytes) -> u64` | byte length of the `bytes` value |
+| `41` | `BytesGet` | `(bytes, u64) -> u64` | read byte `i` as `0..=255`; `i >= len` ⇒ `SC-T001` |
+| `42` | `BytesSlice` | `(bytes, u64, u64) -> bytes` | half-open `[lo, hi)`; `lo > hi` or `hi > len` ⇒ `SC-T001` |
+| `43` | `BytesConcat` | `(bytes, bytes) -> bytes` | ordered concatenation; result length `> MAX_BYTES_LEN` ⇒ `SC-T009` |
+
+Stack signatures are written bottom-to-top, so for `ShlU64` / `BytesGet` the
+shift amount / byte index is on top of the stack, and for `BytesSlice` `hi` is
+on top of `lo`. V3 requires exact types with no implicit conversion; positive
+and negative type-rule cases are covered by the verifier unit tests.
+
+Shift overflow uses an explicit `SC-T008` trap rather than WASM-style
+modulo-64 masking, so illegal shifts can never be silently reinterpreted.
+`MAX_BYTES_LEN = 64 * 1024` (aligned with `MAX_CONSTANT_BYTES`) bounds the
+length of any dynamically constructed `bytes` value; exceeding it traps with
+`SC-T009`. Constant-pool and `parse_typed_inputs` limits remain unchanged.
+`BytesGet` / `BytesSlice` out-of-bounds accesses reuse `SC-T001`.
+
+The opcode 35..43 extension is strictly append-only: `LBM02SC` section layout,
+`module_hash`, `semantic_contract_hash`, `evidence_digest` computation and all
+canonical bytes for opcode `1..=34` are bit-for-bit unchanged; both 0.1
+(`ca646fdb…`) and 0.2 (`3abb2343…`) golden vectors have zero drift.
+
 Local slots are append-only opcode 33 (`LOAD_LOCAL`) and 34 (`STORE_LOCAL`),
 so existing `LBM02SC` binaries keep byte-identical encodings and module hashes.
 At function entry, parameters are moved from the entry stack into local slots
@@ -159,13 +199,16 @@ union of unrelated structured types. Structured values are freely duplicable
 (§10 Q1); `ARRAY_SET` returns a new array value (functional update, no
 in-place mutation). Stable Stage A trap codes: `SC-T001` out-of-bounds,
 `SC-T002` depth overflow, `SC-T003` budget exhaustion, `SC-T004` type/shape
-mismatch, `SC-T005` invalid enum case, `SC-T006` division by zero, and
+mismatch, `SC-T005` invalid enum case, `SC-T006` division by zero,
 `SC-T007` `u64` arithmetic overflow (`ADD_U64`, `SUB_U64`, `MUL_U64` are checked
-and never wrap silently; ADR-037). `SC-T007` is an append-only discriminant and
-diagnostic-code extension that leaves `LBM02SC` encoding, section layout,
-`module_hash`, `semantic_contract_hash` and `evidence_digest` computation
-unchanged. Traps halt execution with `TRAPPED(SC-Txxx)` evidence and no partial
-outputs.
+and never wrap silently; ADR-037), `SC-T008` shift amount `>= 64` (`ShlU64`,
+`ShrU64`) and `SC-T009` dynamic `bytes` length `> MAX_BYTES_LEN`
+(`BytesConcat`; ADR-038). `SC-T007`–`SC-T009` are append-only `ScTrap`
+discriminants and diagnostic-code extensions that leave `LBM02SC` encoding,
+section layout, `module_hash`, `semantic_contract_hash` and `evidence_digest`
+computation unchanged. Traps halt execution with `TRAPPED(SC-Txxx)` evidence
+and no partial outputs, and report the faulting instruction's optional source
+span via `trap_span` (diagnostic only, not part of `evidence_digest`).
 
 ## 5. Semantic Contract section
 
@@ -207,7 +250,11 @@ Rules:
 * **V3** Every instruction's operand and result types match the static type
   table; no implicit conversion; branch join types identical; local slots are
   initialized with the same type on all reaching paths (checked by a monotone
-  CFG fixpoint over every reachable basic block).
+  CFG fixpoint over every reachable basic block). For opcode `35..43` the exact
+  rules are `(u64, u64) -> u64` for `BitAndU64`/`BitOrU64`/`BitXorU64`/
+  `ShlU64`/`ShrU64`, `(bytes) -> u64` for `BytesLen`, `(bytes, u64) -> u64` for
+  `BytesGet`, `(bytes, u64, u64) -> bytes` for `BytesSlice` and
+  `(bytes, bytes) -> bytes` for `BytesConcat`.
 * **V4** Structured constants decode canonically and re-encode byte-identically.
 * **V5** `SEMANTIC_CONTRACT` decodes canonically, `ksir_hash` and
   `semantic_contract_hash` match `EVIDENCE_BINDING`, and all declared
@@ -232,7 +279,14 @@ fields (`module_hash`, `policy_hash`, `verifier_version`, `status`,
 `lbm_sc_core::digest_outputs` definition (`SHA256("LBM02SC-OUTPUTS-V0.1" ||
 u32(count) || [u32(len) || canonical_value(output)]...)`), shared by the
 runtime, CLI and golden-vector replay. `evidence_digest` is computed over the
-canonical JSON of the full evidence object. Deterministic fuel-only mode is the default
+canonical JSON of the full evidence object. Every instruction consumes at least
+1 fuel; structured instructions charge size-based extra fuel, while the
+append-only bitwise/`bytes` instructions (opcode `35..43`) charge exactly
+1 fuel and meter dynamically produced `bytes` into `memory_used` /
+`memory_peak` by their canonical encoded length. A trap yields
+`TRAPPED(SC-Tnnn)` with empty outputs and an optional `trap_span` identifying
+the faulting instruction; `trap_span` is diagnostic only and never enters
+`evidence_digest`. Deterministic fuel-only mode is the default
 (ADR-010); wall-clock deadlines remain opt-in and host-call budgets are still
 handed to the host per ADR-010.
 
@@ -309,14 +363,14 @@ Independent 0.2 Verifier → Interpreter → Evidence`
    returns a new array value. Affine ownership and `cap<E>` capability values
    remain in the independent `lbm-capval` prototype (ADR-034 D5), avoiding
    overlap with ADR-030/033.
-2. **Trap code taxonomy (Q2): `SC-T001`–`SC-T007`.** Out-of-bounds, depth
+2. **Trap code taxonomy (Q2): `SC-T001`–`SC-T009`.** Out-of-bounds, depth
    overflow, budget exhaustion, type/shape mismatch, invalid enum case,
-   division by zero and `u64` arithmetic overflow (ADR-037) are stable runtime
-   trap codes distinct from 0.1 `DiagCode` values; they appear in execution
-   evidence as `TRAPPED(SC-Txxx)` and never fabricate outputs. Static
-   type/shape mismatches are rejected by V3/V4 before execution. `SC-T007`
-   is append-only: `SC-T001`–`SC-T006` retain their numeric values and
-   triggering conditions.
+   division by zero, `u64` arithmetic overflow (ADR-037), shift overflow and
+   dynamic `bytes` length overflow (ADR-038) are stable runtime trap codes
+   distinct from 0.1 `DiagCode` values; they appear in execution evidence as
+   `TRAPPED(SC-Txxx)` and never fabricate outputs. Static type/shape mismatches
+   are rejected by V3/V4 before execution. `SC-T007`–`SC-T009` are append-only:
+   `SC-T001`–`SC-T006` retain their numeric values and triggering conditions.
 3. **Contract signing (Q3): deterministic hash pinning for Stage A.**
    `EVIDENCE_BINDING` pins `ksir_hash`, `semantic_contract_hash` and
    `module_hash`; Ed25519 signing via the ADR-012 trust store is deferred to a
@@ -349,3 +403,7 @@ Independent 0.2 Verifier → Interpreter → Evidence`
 * Production status: **`pilot ready` / `production blocked`** unchanged. 0.1
   remains the sole production ABI until external security review, 72-hour
   fuzz campaign and release-gate promotion complete.
+* ADR-038 append-only extension (v0.2.2): opcode `35..43`, `SC-T008` /
+  `SC-T009`, `MAX_BYTES_LEN = 65536`, V3 rules and trap/span semantics above.
+  No section, hash-domain or canonical-byte changes for opcode `1..=34`;
+  golden vectors `ca646fdb…` (0.1) and `3abb2343…` (0.2) stay zero-drift.

@@ -272,6 +272,34 @@ pub enum KsirUnaryOp {
     Not,
 }
 
+/// Bitwise operator at the KSIR level (ADR-038, Stage A / ABI 2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum KsirBitOp {
+    /// Bitwise AND.
+    And,
+    /// Bitwise OR.
+    Or,
+    /// Bitwise XOR.
+    Xor,
+    /// Logical left shift.
+    Shl,
+    /// Logical right shift.
+    Shr,
+}
+
+/// `bytes` builtin at the KSIR level (ADR-038, Stage A / ABI 2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum KsirBytesBuiltin {
+    /// `bytes_len`.
+    Len,
+    /// `bytes_get`.
+    Get,
+    /// `bytes_slice`.
+    Slice,
+    /// `bytes_concat`.
+    Concat,
+}
+
 /// Structured, typed KSIR expression.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum KsirExpr {
@@ -353,6 +381,30 @@ pub enum KsirExpr {
     ArrayGet(Box<KsirExpr>, Box<KsirExpr>, Type, Span),
     /// Functional array update returning a new array value.
     ArraySet(Box<KsirExpr>, Box<KsirExpr>, Box<KsirExpr>, Type, Span),
+    /// Bitwise or shift operation (ADR-038, discriminant 20).
+    BitOp {
+        /// Operator.
+        op: KsirBitOp,
+        /// Left operand.
+        lhs: Box<KsirExpr>,
+        /// Right operand.
+        rhs: Box<KsirExpr>,
+        /// Result type.
+        ty: Type,
+        /// Source span.
+        span: Span,
+    },
+    /// Stage A `bytes` builtin call (ADR-038, discriminant 21).
+    BytesBuiltin {
+        /// Builtin operator.
+        op: KsirBytesBuiltin,
+        /// Argument expressions.
+        args: Vec<KsirExpr>,
+        /// Result type.
+        ty: Type,
+        /// Source span.
+        span: Span,
+    },
 }
 
 impl KsirExpr {
@@ -378,7 +430,9 @@ impl KsirExpr {
             Self::Unary { ty, .. }
             | Self::Binary { ty, .. }
             | Self::CapCall { ty, .. }
-            | Self::Call { ty, .. } => ty,
+            | Self::Call { ty, .. }
+            | Self::BitOp { ty, .. }
+            | Self::BytesBuiltin { ty, .. } => ty,
         }
     }
 
@@ -404,7 +458,9 @@ impl KsirExpr {
             Self::Unary { span, .. }
             | Self::Binary { span, .. }
             | Self::CapCall { span, .. }
-            | Self::Call { span, .. } => *span,
+            | Self::Call { span, .. }
+            | Self::BitOp { span, .. }
+            | Self::BytesBuiltin { span, .. } => *span,
         }
     }
 }

@@ -27,14 +27,14 @@ pub use module::{
 };
 pub use types::{
     ABI_VERSION, AuthorityEntry, EvidenceBinding, FORMAT_VERSION, HarmonyConstraint,
-    HarmonyEvidence, HarmonyStatus, MAGIC, MAX_ARRAY_LEN, MAX_BLOCKS, MAX_CONSTANT_BYTES,
-    MAX_CONTRACT_ENTRIES, MAX_DEPTH, MAX_FUNCTIONS, MAX_INSTRUCTIONS, MAX_LOCAL_SLOTS,
-    MAX_SECTION_BYTES, MAX_TYPE_COUNT, MAX_VALUE_BYTES, ProvenanceEntry, SECTION_BUDGET,
-    SECTION_CONSTANT_POOL, SECTION_EFFECTS, SECTION_EVIDENCE_BINDING, SECTION_FUNCTIONS,
-    SECTION_HEADER, SECTION_SEMANTIC_CONTRACT, SECTION_TYPE_TABLE, ScBlock, ScBudget,
-    ScCapabilityGrant, ScEffectTable, ScError, ScFunction, ScHash, ScHeader, ScInstr, ScModule,
-    ScOp, ScSpan, ScTrap, ScType, ScValue, SemanticContract, SemanticDomain, SemanticTypeEntry,
-    TypeDescriptor,
+    HarmonyEvidence, HarmonyStatus, MAGIC, MAX_ARRAY_LEN, MAX_BLOCKS, MAX_BYTES_LEN,
+    MAX_CONSTANT_BYTES, MAX_CONTRACT_ENTRIES, MAX_DEPTH, MAX_FUNCTIONS, MAX_INSTRUCTIONS,
+    MAX_LOCAL_SLOTS, MAX_SECTION_BYTES, MAX_TYPE_COUNT, MAX_VALUE_BYTES, ProvenanceEntry,
+    SECTION_BUDGET, SECTION_CONSTANT_POOL, SECTION_EFFECTS, SECTION_EVIDENCE_BINDING,
+    SECTION_FUNCTIONS, SECTION_HEADER, SECTION_SEMANTIC_CONTRACT, SECTION_TYPE_TABLE, ScBlock,
+    ScBudget, ScCapabilityGrant, ScEffectTable, ScError, ScFunction, ScHash, ScHeader, ScInstr,
+    ScModule, ScOp, ScSpan, ScTrap, ScType, ScValue, SemanticContract, SemanticDomain,
+    SemanticTypeEntry, TypeDescriptor,
 };
 pub use value::{
     canonical_eq_values, decode_value_exact, descriptor_depth, digest_outputs, encode_value,

@@ -6,11 +6,13 @@
 use std::collections::{HashMap, HashSet};
 
 use knot_ast::{
-    BinOp, CapabilityRef, ExportKind, Expr, LetPattern, MatchArm, MatchArmBody, MatchLiteral,
-    MatchPattern, Stmt, TypeExpr, Word,
+    BinOp, BitOp, BytesBuiltin, CapabilityRef, ExportKind, Expr, LetPattern, MatchArm,
+    MatchArmBody, MatchLiteral, MatchPattern, Stmt, TypeExpr, Word,
 };
 use knot_diagnostics::{Diagnostic, DiagnosticCode, Span};
-use knot_ksir::{CapabilitySpec, KsirBinaryOp, KsirExpr, KsirParam, KsirStmt};
+use knot_ksir::{
+    CapabilitySpec, KsirBinaryOp, KsirBitOp, KsirBytesBuiltin, KsirExpr, KsirParam, KsirStmt,
+};
 use knot_types::{
     EnumType, PrimitiveType, STAGE_A_MAX_ARRAY_LEN, Type, check_binary, check_unary,
     types_compatible,
@@ -22,6 +24,9 @@ use crate::{VisibilityCheck, binary_op, resolve_type_expr_with, unary_op};
 const MAX_SEMA_DEPTH: usize = 64;
 /// Required diagnostic pointer for deferred Stage A constructs (ADR-034 D7).
 const ADR_034_HINT: &str = "ADR-034: Stage A structured values require `--target lbm02-sc` (ABI 2)";
+/// Required diagnostic pointer for deferred ADR-038 primitives (ADR-038 D3).
+const ADR_038_HINT: &str =
+    "ADR-038: Stage A bitwise and bytes primitives require `--target lbm02-sc` (ABI 2)";
 
 /// Function-level type checker emitting typed KSIR statements.
 pub(crate) struct FunctionChecker<'a> {
@@ -1120,19 +1125,28 @@ impl<'a> FunctionChecker<'a> {
         }
     }
 
-    fn stage_a_error(&mut self, message: impl Into<String>, span: Span) {
+    fn stage_a_error_with_hint(&mut self, message: impl Into<String>, hint: &str, span: Span) {
         let message = message.into();
         let text = if self.target_abi == 2 {
             message
         } else {
-            format!("{message} ({ADR_034_HINT})")
+            format!("{message} ({hint})")
         };
         self.error(DiagnosticCode::K301, text, Some(span));
     }
 
     fn reject_stage_a(&mut self, label: &str, span: Span) -> KsirExpr {
-        self.stage_a_error(
+        self.reject_stage_a_with_hint(label, ADR_034_HINT, span)
+    }
+
+    fn reject_stage_a_adr038(&mut self, label: &str, span: Span) -> KsirExpr {
+        self.reject_stage_a_with_hint(label, ADR_038_HINT, span)
+    }
+
+    fn reject_stage_a_with_hint(&mut self, label: &str, hint: &str, span: Span) -> KsirExpr {
+        self.stage_a_error_with_hint(
             format!("{label} is deferred under the frozen LBM 0.1 ABI"),
+            hint,
             span,
         );
         KsirExpr::Int(0, Type::u64(), span)
@@ -1744,6 +1758,90 @@ impl<'a> FunctionChecker<'a> {
                     }
                 }
             }
+            Expr::BitOp(op, lhs, rhs, span) => {
+                if self.target_abi != 2 {
+                    return self.reject_stage_a_adr038("bitwise operation", *span);
+                }
+                let checked_lhs = self.check_expr(lhs);
+                let checked_rhs = self.check_expr(rhs);
+                let ksir_op = match op {
+                    BitOp::And => KsirBitOp::And,
+                    BitOp::Or => KsirBitOp::Or,
+                    BitOp::Xor => KsirBitOp::Xor,
+                    BitOp::Shl => KsirBitOp::Shl,
+                    BitOp::Shr => KsirBitOp::Shr,
+                };
+                if *checked_lhs.ty() != Type::u64() || *checked_rhs.ty() != Type::u64() {
+                    self.error(
+                        DiagnosticCode::K301,
+                        format!(
+                            "`{}` requires u64 operands, got {} and {}",
+                            bit_op_symbol(*op),
+                            checked_lhs.ty().display(),
+                            checked_rhs.ty().display()
+                        ),
+                        Some(*span),
+                    );
+                }
+                KsirExpr::BitOp {
+                    op: ksir_op,
+                    lhs: Box::new(checked_lhs),
+                    rhs: Box::new(checked_rhs),
+                    ty: Type::u64(),
+                    span: *span,
+                }
+            }
+            Expr::BytesBuiltin(op, args, span) => {
+                if self.target_abi != 2 {
+                    return self.reject_stage_a_adr038("bytes builtin", *span);
+                }
+                let bytes_ty = Type::Primitive(PrimitiveType::Bytes);
+                let expected: Vec<Type> = match op {
+                    BytesBuiltin::Len => vec![bytes_ty.clone()],
+                    BytesBuiltin::Get => vec![bytes_ty.clone(), Type::u64()],
+                    BytesBuiltin::Slice => vec![bytes_ty.clone(), Type::u64(), Type::u64()],
+                    BytesBuiltin::Concat => vec![bytes_ty.clone(), bytes_ty.clone()],
+                };
+                let (ksir_op, ty) = match op {
+                    BytesBuiltin::Len => (KsirBytesBuiltin::Len, Type::u64()),
+                    BytesBuiltin::Get => (KsirBytesBuiltin::Get, Type::u64()),
+                    BytesBuiltin::Slice => (KsirBytesBuiltin::Slice, bytes_ty.clone()),
+                    BytesBuiltin::Concat => (KsirBytesBuiltin::Concat, bytes_ty),
+                };
+                if args.len() != expected.len() {
+                    self.error(
+                        DiagnosticCode::K301,
+                        format!(
+                            "`{}` expects exactly {} argument(s), got {}",
+                            bytes_builtin_name(*op),
+                            expected.len(),
+                            args.len()
+                        ),
+                        Some(*span),
+                    );
+                }
+                let checked: Vec<KsirExpr> = args.iter().map(|arg| self.check_expr(arg)).collect();
+                for (actual, want) in checked.iter().zip(expected.iter()) {
+                    if actual.ty() != want {
+                        self.error(
+                            DiagnosticCode::K301,
+                            format!(
+                                "`{}` expects {}, got {}",
+                                bytes_builtin_name(*op),
+                                want.display(),
+                                actual.ty().display()
+                            ),
+                            Some(*span),
+                        );
+                    }
+                }
+                KsirExpr::BytesBuiltin {
+                    op: ksir_op,
+                    args: checked,
+                    ty,
+                    span: *span,
+                }
+            }
             Expr::Block(stmts, tail, span) => self.check_block_expr(stmts, tail.as_deref(), *span),
         }
     }
@@ -2015,6 +2113,15 @@ fn collect_expr_names(expr: &Expr, names: &mut HashSet<String>) {
             collect_expr_names(value, names);
         }
         Expr::EnumPayload(inner, _, _, _) => collect_expr_names(inner, names),
+        Expr::BitOp(_, lhs, rhs, _) => {
+            collect_expr_names(lhs, names);
+            collect_expr_names(rhs, names);
+        }
+        Expr::BytesBuiltin(_, args, _) => {
+            for arg in args {
+                collect_expr_names(arg, names);
+            }
+        }
         Expr::Block(stmts, tail, _) => {
             collect_stmt_names(stmts, names);
             if let Some(tail) = tail {
@@ -2186,9 +2293,41 @@ fn substitute_var(expr: &Expr, name: &str, replacement: &Expr) -> Expr {
             Box::new(substitute_var(value, name, replacement)),
             *span,
         ),
+        Expr::BitOp(op, lhs, rhs, span) => Expr::BitOp(
+            *op,
+            Box::new(substitute_var(lhs, name, replacement)),
+            Box::new(substitute_var(rhs, name, replacement)),
+            *span,
+        ),
+        Expr::BytesBuiltin(op, args, span) => Expr::BytesBuiltin(
+            *op,
+            args.iter()
+                .map(|arg| substitute_var(arg, name, replacement))
+                .collect(),
+            *span,
+        ),
         // Block expressions are disabled in guards (`allow_struct_literal = false`),
         // so no pattern binding can occur inside one.
         Expr::Block(_, _, _) => expr.clone(),
+    }
+}
+
+fn bit_op_symbol(op: BitOp) -> &'static str {
+    match op {
+        BitOp::And => "&",
+        BitOp::Or => "|",
+        BitOp::Xor => "^",
+        BitOp::Shl => "<<",
+        BitOp::Shr => ">>",
+    }
+}
+
+fn bytes_builtin_name(op: BytesBuiltin) -> &'static str {
+    match op {
+        BytesBuiltin::Len => "bytes_len",
+        BytesBuiltin::Get => "bytes_get",
+        BytesBuiltin::Slice => "bytes_slice",
+        BytesBuiltin::Concat => "bytes_concat",
     }
 }
 

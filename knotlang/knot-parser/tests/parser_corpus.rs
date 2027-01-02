@@ -314,6 +314,15 @@ fn push_expr_spans(spans: &mut Vec<Span>, expr: &Expr) {
             push_expr_spans(spans, index);
             push_expr_spans(spans, value);
         }
+        Expr::BitOp(_, lhs, rhs, _) => {
+            push_expr_spans(spans, lhs);
+            push_expr_spans(spans, rhs);
+        }
+        Expr::BytesBuiltin(_, args, _) => {
+            for arg in args {
+                push_expr_spans(spans, arg);
+            }
+        }
         Expr::Block(stmts, tail, _) => {
             for stmt in stmts {
                 push_stmt_spans(spans, stmt);

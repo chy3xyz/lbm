@@ -3,8 +3,8 @@
 use sha2::{Digest, Sha256};
 
 use lbm_sc_core::{
-    MAX_VALUE_BYTES, ScError, ScHash, ScModule, ScOp, ScSpan, ScTrap, ScType, ScValue,
-    TypeDescriptor, canonical_eq_values, value_encoded_len, value_matches_type,
+    MAX_BYTES_LEN, MAX_VALUE_BYTES, ScError, ScHash, ScModule, ScOp, ScSpan, ScTrap, ScType,
+    ScValue, TypeDescriptor, canonical_eq_values, value_encoded_len, value_matches_type,
 };
 
 use crate::evidence::build_evidence;
@@ -543,6 +543,74 @@ impl Machine<'_> {
                 let mut updated = elems;
                 updated[i] = elem;
                 self.push(ScValue::Array(vidx, updated))
+            }
+            ScOp::BitAndU64 | ScOp::BitOrU64 | ScOp::BitXorU64 | ScOp::ShlU64 | ScOp::ShrU64 => {
+                let rhs = self.pop_of_type(&ScType::U64)?;
+                let lhs = self.pop_of_type(&ScType::U64)?;
+                let (ScValue::U64(a), ScValue::U64(b)) = (lhs, rhs) else {
+                    return Err(ScTrap::TypeMismatch);
+                };
+                let result = match op {
+                    ScOp::BitAndU64 => a & b,
+                    ScOp::BitOrU64 => a | b,
+                    ScOp::BitXorU64 => a ^ b,
+                    ScOp::ShlU64 | ScOp::ShrU64 => {
+                        if b >= 64 {
+                            return Err(ScTrap::ShiftOverflow);
+                        }
+                        if matches!(op, ScOp::ShlU64) {
+                            a << b
+                        } else {
+                            a >> b
+                        }
+                    }
+                    _ => return Err(ScTrap::TypeMismatch),
+                };
+                self.push(ScValue::U64(result))
+            }
+            ScOp::BytesLen => {
+                let value = self.pop_of_type(&ScType::Bytes)?;
+                let ScValue::Bytes(raw) = value else {
+                    return Err(ScTrap::TypeMismatch);
+                };
+                self.push(ScValue::U64(raw.len() as u64))
+            }
+            ScOp::BytesGet => {
+                let index = self.pop_of_type(&ScType::U64)?;
+                let value = self.pop_of_type(&ScType::Bytes)?;
+                let (ScValue::U64(i), ScValue::Bytes(raw)) = (index, value) else {
+                    return Err(ScTrap::TypeMismatch);
+                };
+                let i = usize::try_from(i).map_err(|_| ScTrap::OutOfBounds)?;
+                let byte = raw.get(i).ok_or(ScTrap::OutOfBounds)?;
+                self.push(ScValue::U64(u64::from(*byte)))
+            }
+            ScOp::BytesSlice => {
+                let hi = self.pop_of_type(&ScType::U64)?;
+                let lo = self.pop_of_type(&ScType::U64)?;
+                let value = self.pop_of_type(&ScType::Bytes)?;
+                let (ScValue::U64(hi), ScValue::U64(lo), ScValue::Bytes(raw)) = (hi, lo, value)
+                else {
+                    return Err(ScTrap::TypeMismatch);
+                };
+                let lo = usize::try_from(lo).map_err(|_| ScTrap::OutOfBounds)?;
+                let hi = usize::try_from(hi).map_err(|_| ScTrap::OutOfBounds)?;
+                if lo > hi || hi > raw.len() {
+                    return Err(ScTrap::OutOfBounds);
+                }
+                self.push(ScValue::Bytes(raw[lo..hi].to_vec()))
+            }
+            ScOp::BytesConcat => {
+                let rhs = self.pop_of_type(&ScType::Bytes)?;
+                let lhs = self.pop_of_type(&ScType::Bytes)?;
+                let (ScValue::Bytes(mut lhs), ScValue::Bytes(rhs)) = (lhs, rhs) else {
+                    return Err(ScTrap::TypeMismatch);
+                };
+                if lhs.len().saturating_add(rhs.len()) > MAX_BYTES_LEN {
+                    return Err(ScTrap::BytesLimitExceeded);
+                }
+                lhs.extend_from_slice(&rhs);
+                self.push(ScValue::Bytes(lhs))
             }
             ScOp::Jump { .. } | ScOp::BranchIf { .. } | ScOp::Return => Err(ScTrap::TypeMismatch),
         }

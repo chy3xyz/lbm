@@ -21,7 +21,7 @@ Effort figures are rough engineer-days (one engineer familiar with the code).
 | Area | State at snapshot |
 |------|-------------------|
 | Acceptance criteria | 26 rows in `LBM-0.1.md` §6: 23 MVP rows plus lifecycle (24, ADR-008), registry durability (25, ADR-009) and deterministic deadlines (26, ADR-010); security gate recorded in ADR-011 |
-| Tests | 921 passing, 0 failed (`cargo test --workspace`), green on stable and on MSRV Rust 1.85.0 |
+| Tests | 956 passing, 0 failed (`cargo test --workspace`), green on stable and on MSRV Rust 1.85.0 |
 | Quality gate | `./scripts/check.sh`: fmt, `clippy -D warnings`, workspace tests, 20k deterministic fuzz inputs, functional + security demo scenarios; CI also runs rustdoc (`docs`) and 0.1 + 0.2 benchmark regression (`bench`) jobs |
 | Pinned fixtures | 5 fixtures unchanged; pinned hashes in README |
 | Dependencies | `sha2` 0.10 (+ 0.11.0 pinned in `Cargo.lock` for the `ed25519-dalek` 3 chain), `serde`/`serde_json`, `thiserror`, `hex`, `ed25519-dalek` 3.0.0 (`curve25519-dalek` 5.1.0); no `unsafe` anywhere; `cargo audit` and `cargo deny check` clean |
@@ -286,6 +286,19 @@ divide-by-zero fail-closed behavior. The trap halts execution with
 `evidence_digest`. `LBM02SC` encoding, section layout, `module_hash`,
 `semantic_contract_hash`, `SC-T001`–`SC-T006` and the frozen 0.1 protocol are
 unchanged; both golden-vector digests and the pilot snapshot remain identical.
+
+### Stage A bitwise and `bytes` primitives (ADR-038)
+
+ADR-038 adds append-only Stage A bitwise operators (`&`, `|`, `^`, `<<`, `>>`)
+and four `bytes` primitives (`bytes_len`, `bytes_get`, `bytes_slice`,
+`bytes_concat`) mapped to opcode `35..43`, KSIR expression tags `20`/`21` and
+stable traps `SC-T008 ShiftOverflow` (shift `>= 64`) and `SC-T009
+BytesLimitExceeded` (dynamic `bytes` result `> MAX_BYTES_LEN = 65536`).
+`bytes_get` / `bytes_slice` out-of-bounds reuses `SC-T001`. Under the frozen
+0.1 target the new syntax reports `K301 DEFERRED` pointing to ADR-038 and
+`--target lbm02-sc`. The 0.2 specification is now v0.2.2 (binary format still
+`0.2.0`); 0.1 / 0.2 golden vectors, the pilot snapshot and the
+`pilot ready / production blocked` verdict remain unchanged.
 
 ## Milestones
 

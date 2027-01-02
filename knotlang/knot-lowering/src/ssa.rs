@@ -1054,10 +1054,16 @@ impl SsaBuilder<'_> {
             | KsirExpr::TupleGet(_, _, _, _)
             | KsirExpr::ArrayNew(_, _, _)
             | KsirExpr::ArrayGet(_, _, _, _)
-            | KsirExpr::ArraySet(_, _, _, _, _) => {
+            | KsirExpr::ArraySet(_, _, _, _, _)
+            | KsirExpr::BitOp { .. }
+            | KsirExpr::BytesBuiltin { .. } => {
                 self.error(
                     DiagnosticCode::K301,
-                    crate::sc::STAGE_A_REJECTION,
+                    if crate::sc::is_adr038_expr(expr) {
+                        crate::sc::ADR_038_REJECTION
+                    } else {
+                        crate::sc::STAGE_A_REJECTION
+                    },
                     Some(expr.span()),
                 );
                 None

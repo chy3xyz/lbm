@@ -461,7 +461,8 @@ fn v2_rejects_array_length_and_static_size_over_budget() {
 #[test]
 fn v3_rejects_operand_type_mismatch_and_implicit_conversion() {
     let failures = check_module(|m| {
-        m.functions[0].blocks[0].instructions[0] = instr(ScOp::Const { index: 2 }); // Bool
+        m.functions[0].blocks[0].instructions[0] = instr(ScOp::Const { index: 2 });
+        // Bool
     });
     assert!(
         failures
@@ -1261,4 +1262,162 @@ fn byte_and_module_verification_agree_with_single_pass_binding() {
         verify(&bad_bytes, &policy()).err(),
         verify_module(&bad_decoded, &policy()).err()
     );
+}
+
+fn typed_module(returns: Vec<ScType>, instructions: Vec<ScInstr>) -> ScModule {
+    let mut m = module();
+    m.functions[0].returns = returns;
+    m.functions[0].blocks[0].instructions = instructions;
+    rebind(m)
+}
+
+#[test]
+fn v3_accepts_stage_a_bitwise_and_bytes_type_rules() {
+    // Constant pool in `module()`: 0 = U64(10), 1 = U64(3), 2 = Bool(true), 3 = Bytes([1,2,3]).
+    for op in [
+        ScOp::BitAndU64,
+        ScOp::BitOrU64,
+        ScOp::BitXorU64,
+        ScOp::ShlU64,
+        ScOp::ShrU64,
+    ] {
+        let m = typed_module(
+            vec![ScType::U64],
+            vec![
+                instr(ScOp::Const { index: 0 }),
+                instr(ScOp::Const { index: 1 }),
+                instr(op),
+                instr(ScOp::Return),
+            ],
+        );
+        assert!(
+            verify(&encoded(&m), &policy()).is_ok(),
+            "V3 must accept {op:?}"
+        );
+    }
+
+    let bytes_len = typed_module(
+        vec![ScType::U64],
+        vec![
+            instr(ScOp::Const { index: 3 }),
+            instr(ScOp::BytesLen),
+            instr(ScOp::Return),
+        ],
+    );
+    assert!(verify(&encoded(&bytes_len), &policy()).is_ok());
+
+    let bytes_get = typed_module(
+        vec![ScType::U64],
+        vec![
+            instr(ScOp::Const { index: 3 }),
+            instr(ScOp::Const { index: 0 }),
+            instr(ScOp::BytesGet),
+            instr(ScOp::Return),
+        ],
+    );
+    assert!(verify(&encoded(&bytes_get), &policy()).is_ok());
+
+    let bytes_slice = typed_module(
+        vec![ScType::Bytes],
+        vec![
+            instr(ScOp::Const { index: 3 }),
+            instr(ScOp::Const { index: 1 }),
+            instr(ScOp::Const { index: 0 }),
+            instr(ScOp::BytesSlice),
+            instr(ScOp::Return),
+        ],
+    );
+    assert!(verify(&encoded(&bytes_slice), &policy()).is_ok());
+
+    let bytes_concat = typed_module(
+        vec![ScType::Bytes],
+        vec![
+            instr(ScOp::Const { index: 3 }),
+            instr(ScOp::Const { index: 3 }),
+            instr(ScOp::BytesConcat),
+            instr(ScOp::Return),
+        ],
+    );
+    assert!(verify(&encoded(&bytes_concat), &policy()).is_ok());
+}
+
+#[test]
+fn v3_rejects_stage_a_bitwise_and_bytes_type_mismatches() {
+    let bad_cases: Vec<(Vec<ScInstr>, &str)> = vec![
+        (
+            vec![
+                instr(ScOp::Const { index: 0 }),
+                instr(ScOp::Const { index: 2 }),
+                instr(ScOp::BitAndU64),
+                instr(ScOp::Return),
+            ],
+            "expected U64, got Bool",
+        ),
+        (
+            vec![
+                instr(ScOp::Const { index: 3 }),
+                instr(ScOp::Const { index: 0 }),
+                instr(ScOp::ShlU64),
+                instr(ScOp::Return),
+            ],
+            "expected U64, got Bytes",
+        ),
+        (
+            vec![
+                instr(ScOp::Const { index: 3 }),
+                instr(ScOp::Const { index: 2 }),
+                instr(ScOp::ShrU64),
+                instr(ScOp::Return),
+            ],
+            "expected U64, got Bool",
+        ),
+        (
+            vec![
+                instr(ScOp::Const { index: 0 }),
+                instr(ScOp::BytesLen),
+                instr(ScOp::Return),
+            ],
+            "expected Bytes, got U64",
+        ),
+        (
+            vec![
+                instr(ScOp::Const { index: 3 }),
+                instr(ScOp::Const { index: 3 }),
+                instr(ScOp::BytesGet),
+                instr(ScOp::Return),
+            ],
+            "expected U64, got Bytes",
+        ),
+        (
+            vec![
+                instr(ScOp::Const { index: 3 }),
+                instr(ScOp::Const { index: 0 }),
+                instr(ScOp::Const { index: 2 }),
+                instr(ScOp::BytesSlice),
+                instr(ScOp::Return),
+            ],
+            "expected U64, got Bool",
+        ),
+        (
+            vec![
+                instr(ScOp::Const { index: 3 }),
+                instr(ScOp::Const { index: 0 }),
+                instr(ScOp::BytesConcat),
+                instr(ScOp::Return),
+            ],
+            "expected Bytes, got U64",
+        ),
+        (
+            vec![instr(ScOp::BytesGet), instr(ScOp::Return)],
+            "stack underflow",
+        ),
+    ];
+    for (body, expected) in bad_cases {
+        let m = typed_module(vec![ScType::U64], body);
+        let failures = fails_with_prefix(verify(&encoded(&m), &policy()), "V3");
+        assert!(
+            failures.iter().any(|f| f.contains(expected)),
+            "expected {expected:?} in {failures:?}"
+        );
+    }
 }

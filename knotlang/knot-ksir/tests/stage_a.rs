@@ -208,7 +208,7 @@ fn all_stage_a_expr_variants_round_trip_exactly() {
 }
 
 #[test]
-fn unknown_expr_discriminant_20_is_rejected_fail_closed() {
+fn unknown_expr_discriminant_22_is_rejected_fail_closed() {
     let module = module_with_expr(KsirExpr::Int(1, Type::u64(), span(0, 1)));
     let bytes = canonical_bytes(&module);
     let expr_tag_offset = bytes
@@ -217,9 +217,9 @@ fn unknown_expr_discriminant_20_is_rejected_fail_closed() {
         .expect("expr tag");
     let mut bad = bytes.clone();
     let start = expr_tag_offset + b"expr\n".len();
-    bad[start..start + 4].copy_from_slice(&20u32.to_le_bytes());
+    bad[start..start + 4].copy_from_slice(&22u32.to_le_bytes());
     let error = from_canonical_bytes(&bad).expect_err("unknown discriminant must be rejected");
-    assert!(error.message.contains("unknown expression discriminant 20"));
+    assert!(error.message.contains("unknown expression discriminant 22"));
 }
 
 #[test]

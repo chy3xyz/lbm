@@ -1629,7 +1629,7 @@ fn production_evidence_tooling_is_recorded() {
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("ADR-031"));
     assert!(roadmap.contains("Production validation evidence tooling (ADR-031)"));
-    assert!(roadmap.contains("921 passing"));
+    assert!(roadmap.contains("956 passing"));
     let gate_doc = read("docs/security/RELEASE-GATE.md");
     for needle in [
         "Optional evidence promotion",
@@ -1768,13 +1768,13 @@ fn trust_hardening_batch_is_recorded() {
 
     let readme = read("README.md");
     assert!(readme.contains("ADR-032"));
-    assert!(readme.contains("921 tests"));
+    assert!(readme.contains("956 tests"));
     let changelog = read("CHANGELOG.md");
     assert!(changelog.contains("0.1.1 trust-hardening batch (ADR-032)"));
     assert!(changelog.contains("431 total"));
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("0.1.1 trust-hardening batch (ADR-032)"));
-    assert!(roadmap.contains("921 passing"));
+    assert!(roadmap.contains("956 passing"));
 }
 
 #[test]
@@ -1862,13 +1862,13 @@ fn capability_demo_scenarios_and_sc_benchmark_gate() {
 
     let readme = read("README.md");
     assert!(readme.contains("docs/guide/DEMO-SCENARIOS.md"));
-    assert!(readme.contains("921 tests"));
+    assert!(readme.contains("956 tests"));
     assert!(readme.contains("./scripts/bench-sc.sh 2.0"));
     let changelog = read("CHANGELOG.md");
     assert!(changelog.contains("lbm-sc-bench"));
     assert!(changelog.contains("Stage A same-named and permuted helper parameters"));
     let roadmap = read("docs/ROADMAP-production.md");
-    assert!(roadmap.contains("921 passing"));
+    assert!(roadmap.contains("956 passing"));
     assert!(roadmap.contains("Capability demo scenarios"));
     assert!(
         read("docs/guide/KNOTLANG.md").contains("Capability demos and 0.2 performance baseline")
@@ -2567,11 +2567,108 @@ fn frontend_expressiveness_match_blocks_destructuring_and_stdlib_catalog() {
             "TEST-CASES.md must contain {needle:?}"
         );
     }
-    assert!(cases.contains("921 tests"));
+    assert!(cases.contains("956 tests"));
     assert!(read("docs/decisions/ADR-035-bounded-loops-proposal.md").contains("SC-T001`–`SC-T007"));
     assert!(read("docs/decisions/ADR-037-arithmetic-overflow-trap.md").contains("六类"));
-    assert!(read("README.md").contains("921 tests"));
-    assert!(read("docs/ROADMAP-production.md").contains("921 passing"));
+    assert!(read("README.md").contains("956 tests"));
+    assert!(read("docs/ROADMAP-production.md").contains("956 passing"));
     assert!(read("CHANGELOG.md").contains("110 → 114 cases"));
     assert!(differential.contains("std::env::consts::EXE_SUFFIX"));
+}
+
+#[test]
+fn adr038_append_only_bitwise_and_bytes_primitives() {
+    let adr = read("docs/decisions/ADR-038-stage-a-bitwise-and-bytes-primitives.md");
+    assert!(adr.contains("Status: accepted"));
+    assert!(adr.contains("SC-T008"));
+    assert!(adr.contains("SC-T009"));
+
+    let types = read("sc/lbm-sc-core/src/types.rs");
+    for needle in [
+        "MAX_BYTES_LEN: usize = 64 * 1024",
+        "ShiftOverflow = 8",
+        "BytesLimitExceeded = 9",
+        "\"SC-T008\"",
+        "\"SC-T009\"",
+        "BitAndU64",
+        "BitOrU64",
+        "BitXorU64",
+        "ShlU64",
+        "ShrU64",
+        "BytesLen",
+        "BytesGet",
+        "BytesSlice",
+        "BytesConcat",
+    ] {
+        assert!(types.contains(needle), "types.rs must contain {needle:?}");
+    }
+
+    let module = read("sc/lbm-sc-core/src/module.rs");
+    for needle in [
+        "OP_BIT_AND_U64",
+        "OP_BIT_OR_U64",
+        "OP_BIT_XOR_U64",
+        "OP_SHL_U64",
+        "OP_SHR_U64",
+        "OP_BYTES_LEN",
+        "OP_BYTES_GET",
+        "OP_BYTES_SLICE",
+        "OP_BYTES_CONCAT",
+    ] {
+        assert!(module.contains(needle), "module.rs must contain {needle:?}");
+    }
+
+    let interp = read("sc/lbm-sc-runtime/src/interp.rs");
+    assert!(interp.contains("ScTrap::ShiftOverflow"));
+    assert!(interp.contains("ScTrap::BytesLimitExceeded"));
+    assert!(interp.contains("MAX_BYTES_LEN"));
+    assert!(read("sc/lbm-sc-verifier/src/stack.rs").contains("ScOp::BytesConcat"));
+
+    let lexer = read("knotlang/knot-lexer/src/lib.rs");
+    for needle in ["Punct::Caret", "Punct::Shl", "Punct::Shr"] {
+        assert!(lexer.contains(needle), "lexer must contain {needle:?}");
+    }
+    let ksir = read("knotlang/knot-ksir/src/canonical.rs");
+    assert!(ksir.contains("pub const BIT_OP: u32 = 20;"));
+    assert!(ksir.contains("pub const BYTES_BUILTIN: u32 = 21;"));
+    assert!(ksir.contains("pub const COUNT: u32 = 22;"));
+    assert!(read("knotlang/knot-sema/src/expr.rs").contains("ADR_038_HINT"));
+    let codegen = read("knotlang/knot-sc-lower/src/codegen.rs");
+    assert!(codegen.contains("ScOp::BitAndU64"));
+    assert!(codegen.contains("ScOp::BytesConcat"));
+
+    let spec = read("docs/specification/LBM-0.2-SEMANTIC-CONTRACT-DRAFT.md");
+    assert!(spec.contains("specification v0.2.2"));
+    assert!(spec.contains("Append-only bitwise and `bytes` opcodes 35..43"));
+    let guide = read("docs/guide/KNOTLANG.md");
+    assert!(guide.contains("bit_xor_expr"));
+    assert!(guide.contains("`SC-T008`"));
+    assert!(guide.contains("`SC-T009`"));
+
+    let differential = read("tests/suite/tests/knotlang_sc_differential.rs");
+    for needle in [
+        "differential_adr038_bitwise_and_shift_match_rust_reference",
+        "differential_adr038_bytes_builtins_match_rust_reference",
+        "differential_adr038_traps_match_stable_codes_and_evidence",
+        "differential_adr038_cli_evidence_matches_lbm_sc_cli",
+    ] {
+        assert!(
+            differential.contains(needle),
+            "differential must contain {needle:?}"
+        );
+    }
+    let cli = read("knotlang/knot-cli/tests/cli.rs");
+    assert!(cli.contains("stage_a_adr038_shift_overflow_traps_with_sc_t008_and_exact_location"));
+    assert!(cli.contains("stage_a_adr038_bytes_builtins_deferred_under_frozen_01_with_hint"));
+
+    let cases = read("docs/guide/TEST-CASES.md");
+    for needle in ["TC-02-18", "TC-02-19", "TC-CM-09", "956 tests"] {
+        assert!(
+            cases.contains(needle),
+            "TEST-CASES.md must contain {needle:?}"
+        );
+    }
+    assert!(read("README.md").contains("956 tests"));
+    assert!(read("docs/ROADMAP-production.md").contains("956 passing"));
+    assert!(read("CHANGELOG.md").contains("114 → 117 cases"));
 }

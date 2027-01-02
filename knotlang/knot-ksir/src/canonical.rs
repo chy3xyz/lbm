@@ -4,7 +4,8 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     BudgetSpec, CapabilitySpec, ConstraintId, HarmonyConstraint, HarmonyRelation, KsirBinaryOp,
-    KsirExpr, KsirFunction, KsirHeader, KsirModule, KsirParam, KsirStmt, KsirUnaryOp, RelationId,
+    KsirBitOp, KsirBytesBuiltin, KsirExpr, KsirFunction, KsirHeader, KsirModule, KsirParam,
+    KsirStmt, KsirUnaryOp, RelationId,
 };
 use knot_material::{MaterialNode, MaterialState, Mutability, Provenance};
 use knot_meaning::MeaningNode;
@@ -108,10 +109,37 @@ pub(super) mod table {
         pub const ARRAY_NEW: u32 = 17;
         pub const ARRAY_GET: u32 = 18;
         pub const ARRAY_SET: u32 = 19;
+        pub const BIT_OP: u32 = 20;
+        pub const BYTES_BUILTIN: u32 = 21;
         /// Number of discriminants; unknown codes must be rejected fail-closed.
         // MSRV 1.85.0's dead-code lint does not count uses inside `const _: ()` blocks.
         #[allow(dead_code)]
-        pub const COUNT: u32 = 20;
+        pub const COUNT: u32 = 22;
+    }
+
+    /// `KsirBitOp` discriminants (ADR-038; append only).
+    pub mod bit_op {
+        pub const AND: u32 = 0;
+        pub const OR: u32 = 1;
+        pub const XOR: u32 = 2;
+        pub const SHL: u32 = 3;
+        pub const SHR: u32 = 4;
+        /// Number of discriminants; unknown codes must be rejected fail-closed.
+        // MSRV 1.85.0's dead-code lint does not count uses inside `const _: ()` blocks.
+        #[allow(dead_code)]
+        pub const COUNT: u32 = 5;
+    }
+
+    /// `KsirBytesBuiltin` discriminants (ADR-038; append only).
+    pub mod bytes_builtin {
+        pub const LEN: u32 = 0;
+        pub const GET: u32 = 1;
+        pub const SLICE: u32 = 2;
+        pub const CONCAT: u32 = 3;
+        /// Number of discriminants; unknown codes must be rejected fail-closed.
+        // MSRV 1.85.0's dead-code lint does not count uses inside `const _: ()` blocks.
+        #[allow(dead_code)]
+        pub const COUNT: u32 = 4;
     }
 
     /// `KsirBinaryOp` discriminants (existing values frozen; append only).
@@ -309,6 +337,50 @@ pub(super) const fn unary_op_from_code(code: u32) -> Option<KsirUnaryOp> {
     })
 }
 
+/// Shared `KsirBitOp` discriminant mapping (ADR-038).
+pub(super) const fn bit_op_code(op: KsirBitOp) -> u32 {
+    match op {
+        KsirBitOp::And => table::bit_op::AND,
+        KsirBitOp::Or => table::bit_op::OR,
+        KsirBitOp::Xor => table::bit_op::XOR,
+        KsirBitOp::Shl => table::bit_op::SHL,
+        KsirBitOp::Shr => table::bit_op::SHR,
+    }
+}
+
+/// Fail-closed inverse of [`bit_op_code`].
+pub(super) const fn bit_op_from_code(code: u32) -> Option<KsirBitOp> {
+    Some(match code {
+        table::bit_op::AND => KsirBitOp::And,
+        table::bit_op::OR => KsirBitOp::Or,
+        table::bit_op::XOR => KsirBitOp::Xor,
+        table::bit_op::SHL => KsirBitOp::Shl,
+        table::bit_op::SHR => KsirBitOp::Shr,
+        _ => return None,
+    })
+}
+
+/// Shared `KsirBytesBuiltin` discriminant mapping (ADR-038).
+pub(super) const fn bytes_builtin_code(op: KsirBytesBuiltin) -> u32 {
+    match op {
+        KsirBytesBuiltin::Len => table::bytes_builtin::LEN,
+        KsirBytesBuiltin::Get => table::bytes_builtin::GET,
+        KsirBytesBuiltin::Slice => table::bytes_builtin::SLICE,
+        KsirBytesBuiltin::Concat => table::bytes_builtin::CONCAT,
+    }
+}
+
+/// Fail-closed inverse of [`bytes_builtin_code`].
+pub(super) const fn bytes_builtin_from_code(code: u32) -> Option<KsirBytesBuiltin> {
+    Some(match code {
+        table::bytes_builtin::LEN => KsirBytesBuiltin::Len,
+        table::bytes_builtin::GET => KsirBytesBuiltin::Get,
+        table::bytes_builtin::SLICE => KsirBytesBuiltin::Slice,
+        table::bytes_builtin::CONCAT => KsirBytesBuiltin::Concat,
+        _ => return None,
+    })
+}
+
 // MSRV 1.85.0 dead-code lint ignores uses inside `const _: ()` blocks.
 #[allow(dead_code)]
 const fn binary_op_code_round_trip(code: u32) -> Option<u32> {
@@ -323,6 +395,24 @@ const fn binary_op_code_round_trip(code: u32) -> Option<u32> {
 const fn unary_op_code_round_trip(code: u32) -> Option<u32> {
     match unary_op_from_code(code) {
         Some(op) => Some(unary_op_code(op)),
+        None => None,
+    }
+}
+
+// MSRV 1.85.0 dead-code lint ignores uses inside `const _: ()` blocks.
+#[allow(dead_code)]
+const fn bit_op_code_round_trip(code: u32) -> Option<u32> {
+    match bit_op_from_code(code) {
+        Some(op) => Some(bit_op_code(op)),
+        None => None,
+    }
+}
+
+// MSRV 1.85.0 dead-code lint ignores uses inside `const _: ()` blocks.
+#[allow(dead_code)]
+const fn bytes_builtin_code_round_trip(code: u32) -> Option<u32> {
+    match bytes_builtin_from_code(code) {
+        Some(op) => Some(bytes_builtin_code(op)),
         None => None,
     }
 }
@@ -381,6 +471,68 @@ const _: () = {
         None => panic!("unary op discriminant has no inverse"),
     }
     assert!(unary_op_code_round_trip(table::unary_op::COUNT).is_none());
+
+    let bit_codes = [
+        table::bit_op::AND,
+        table::bit_op::OR,
+        table::bit_op::XOR,
+        table::bit_op::SHL,
+        table::bit_op::SHR,
+    ];
+    assert!(bit_codes.len() as u32 == table::bit_op::COUNT);
+    let bit_variants = [
+        bit_op_code(KsirBitOp::And),
+        bit_op_code(KsirBitOp::Or),
+        bit_op_code(KsirBitOp::Xor),
+        bit_op_code(KsirBitOp::Shl),
+        bit_op_code(KsirBitOp::Shr),
+    ];
+    let mut i = 0;
+    while i < bit_codes.len() {
+        let code = bit_codes[i];
+        assert!(code == bit_variants[i]);
+        match bit_op_code_round_trip(code) {
+            Some(back) => assert!(back == code),
+            None => panic!("bit op discriminant has no inverse"),
+        }
+        let mut j = i + 1;
+        while j < bit_codes.len() {
+            assert!(bit_codes[j] != code);
+            j += 1;
+        }
+        i += 1;
+    }
+    assert!(bit_op_code_round_trip(table::bit_op::COUNT).is_none());
+
+    let bytes_codes = [
+        table::bytes_builtin::LEN,
+        table::bytes_builtin::GET,
+        table::bytes_builtin::SLICE,
+        table::bytes_builtin::CONCAT,
+    ];
+    assert!(bytes_codes.len() as u32 == table::bytes_builtin::COUNT);
+    let bytes_variants = [
+        bytes_builtin_code(KsirBytesBuiltin::Len),
+        bytes_builtin_code(KsirBytesBuiltin::Get),
+        bytes_builtin_code(KsirBytesBuiltin::Slice),
+        bytes_builtin_code(KsirBytesBuiltin::Concat),
+    ];
+    let mut i = 0;
+    while i < bytes_codes.len() {
+        let code = bytes_codes[i];
+        assert!(code == bytes_variants[i]);
+        match bytes_builtin_code_round_trip(code) {
+            Some(back) => assert!(back == code),
+            None => panic!("bytes builtin discriminant has no inverse"),
+        }
+        let mut j = i + 1;
+        while j < bytes_codes.len() {
+            assert!(bytes_codes[j] != code);
+            j += 1;
+        }
+        i += 1;
+    }
+    assert!(bytes_builtin_code_round_trip(table::bytes_builtin::COUNT).is_none());
 };
 
 // Compile-time proof that every `KsirExpr` discriminant is unique and that
@@ -407,6 +559,8 @@ const _: () = {
         table::expr::ARRAY_NEW,
         table::expr::ARRAY_GET,
         table::expr::ARRAY_SET,
+        table::expr::BIT_OP,
+        table::expr::BYTES_BUILTIN,
     ];
     assert!(codes.len() as u32 == table::expr::COUNT);
     let mut i = 0;
@@ -991,6 +1145,30 @@ fn write_expr(w: &mut Writer, expr: &KsirExpr) {
             write_expr(w, array);
             write_expr(w, index);
             write_expr(w, value);
+            write_type(w, ty);
+            w.span(*span);
+        }
+        KsirExpr::BitOp {
+            op,
+            lhs,
+            rhs,
+            ty,
+            span,
+        } => {
+            w.u32(table::expr::BIT_OP);
+            w.u32(bit_op_code(*op));
+            write_expr(w, lhs);
+            write_expr(w, rhs);
+            write_type(w, ty);
+            w.span(*span);
+        }
+        KsirExpr::BytesBuiltin { op, args, ty, span } => {
+            w.u32(table::expr::BYTES_BUILTIN);
+            w.u32(bytes_builtin_code(*op));
+            w.u64(args.len() as u64);
+            for arg in args {
+                write_expr(w, arg);
+            }
             write_type(w, ty);
             w.span(*span);
         }

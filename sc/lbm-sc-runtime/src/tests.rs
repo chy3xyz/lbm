@@ -1203,6 +1203,365 @@ fn nested_depth_boundary_32_executes() {
     assert_eq!(outcome.result.outputs, vec![value]);
 }
 
+fn with_const(m: &mut ScModule, value: ScValue) -> u32 {
+    m.constant_pool.push(value);
+    u32::try_from(m.constant_pool.len() - 1).expect("constant index")
+}
+
+fn bytes_instr(op: ScOp, span: Option<lbm_sc_core::ScSpan>) -> ScInstr {
+    ScInstr { op, span }
+}
+
+#[test]
+fn bitwise_and_or_xor_u64_values_and_boundaries() {
+    let cases = [
+        (ScOp::BitAndU64, 0b1100u64, 0b1010u64, 0b1000u64),
+        (ScOp::BitAndU64, u64::MAX, 0x1234, 0x1234),
+        (ScOp::BitOrU64, 0b1100, 0b1010, 0b1110),
+        (ScOp::BitOrU64, 0, u64::MAX, u64::MAX),
+        (ScOp::BitXorU64, 0b1100, 0b1010, 0b0110),
+        (ScOp::BitXorU64, u64::MAX, u64::MAX, 0),
+    ];
+    for (op, lhs, rhs, expected) in cases {
+        let outcome = execute(
+            |m| {
+                let l = with_const(m, ScValue::U64(lhs));
+                let r = with_const(m, ScValue::U64(rhs));
+                m.functions[0].blocks[0].instructions = vec![
+                    instr(ScOp::Const { index: l }),
+                    instr(ScOp::Const { index: r }),
+                    instr(op),
+                    instr(ScOp::Return),
+                ];
+            },
+            &[],
+            &mut DenyAllHost,
+        );
+        assert_eq!(outcome.result.status, RunStatus::Returned);
+        assert_eq!(outcome.result.outputs, vec![ScValue::U64(expected)]);
+    }
+}
+
+#[test]
+fn shl_shr_u64_boundaries_and_shift_overflow_sc_t008() {
+    let cases = [
+        (ScOp::ShlU64, 1u64, 0u64, 1u64),
+        (ScOp::ShlU64, 1, 63, 1u64 << 63),
+        (ScOp::ShlU64, u64::MAX, 63, 1u64 << 63),
+        (ScOp::ShrU64, u64::MAX, 63, 1),
+        (ScOp::ShrU64, 1u64 << 63, 63, 1),
+        (ScOp::ShrU64, 1u64 << 63, 1, 1u64 << 62),
+    ];
+    for (op, value, shift, expected) in cases {
+        let outcome = execute(
+            |m| {
+                let a = with_const(m, ScValue::U64(value));
+                let b = with_const(m, ScValue::U64(shift));
+                m.functions[0].blocks[0].instructions = vec![
+                    instr(ScOp::Const { index: a }),
+                    instr(ScOp::Const { index: b }),
+                    instr(op),
+                    instr(ScOp::Return),
+                ];
+            },
+            &[],
+            &mut DenyAllHost,
+        );
+        assert_eq!(outcome.result.status, RunStatus::Returned);
+        assert_eq!(outcome.result.outputs, vec![ScValue::U64(expected)]);
+    }
+
+    let span = lbm_sc_core::ScSpan { start: 11, end: 17 };
+    for (op, shift) in [
+        (ScOp::ShlU64, 64u64),
+        (ScOp::ShrU64, 64),
+        (ScOp::ShlU64, u64::MAX),
+        (ScOp::ShrU64, u64::MAX),
+    ] {
+        let outcome = execute(
+            |m| {
+                let a = with_const(m, ScValue::U64(0x8000_0000_0000_0000));
+                let b = with_const(m, ScValue::U64(shift));
+                m.functions[0].blocks[0].instructions = vec![
+                    instr(ScOp::Const { index: a }),
+                    instr(ScOp::Const { index: b }),
+                    bytes_instr(op, Some(span)),
+                    instr(ScOp::Return),
+                ];
+            },
+            &[],
+            &mut DenyAllHost,
+        );
+        assert_trap(&outcome, ScTrap::ShiftOverflow);
+        assert_eq!(outcome.evidence.status, "TRAPPED(SC-T008)");
+        assert_eq!(outcome.result.trap_span, Some(span));
+    }
+}
+
+#[test]
+fn bytes_len_get_slice_and_concat_normal_and_boundaries() {
+    // BytesLen on b"abc" and empty bytes.
+    for (index, expected) in [(4u32, 3u64), (13u32, 0u64)] {
+        let outcome = execute(
+            |m| {
+                let empty = with_const(m, ScValue::Bytes(vec![]));
+                assert_eq!(empty, 13);
+                m.functions[0].blocks[0].instructions = vec![
+                    instr(ScOp::Const { index }),
+                    instr(ScOp::BytesLen),
+                    instr(ScOp::Return),
+                ];
+            },
+            &[],
+            &mut DenyAllHost,
+        );
+        assert_eq!(outcome.result.status, RunStatus::Returned);
+        assert_eq!(outcome.result.outputs, vec![ScValue::U64(expected)]);
+    }
+
+    // BytesGet including the 0..=255 upper boundary.
+    let byte256 = (0u8..=255).collect::<Vec<u8>>();
+    for (value, index, expected) in [
+        (ScValue::Bytes(b"abc".to_vec()), 0u64, u64::from(b'a')),
+        (ScValue::Bytes(b"abc".to_vec()), 2, u64::from(b'c')),
+        (ScValue::Bytes(byte256), 255, 255),
+    ] {
+        let outcome = execute(
+            |m| {
+                let b = with_const(m, value.clone());
+                let i = with_const(m, ScValue::U64(index));
+                m.functions[0].blocks[0].instructions = vec![
+                    instr(ScOp::Const { index: b }),
+                    instr(ScOp::Const { index: i }),
+                    instr(ScOp::BytesGet),
+                    instr(ScOp::Return),
+                ];
+            },
+            &[],
+            &mut DenyAllHost,
+        );
+        assert_eq!(outcome.result.status, RunStatus::Returned);
+        assert_eq!(outcome.result.outputs, vec![ScValue::U64(expected)]);
+    }
+
+    // BytesSlice half-open intervals, including empty slices and full copy.
+    for (lo, hi, expected) in [
+        (0u64, 3u64, b"abc".to_vec()),
+        (1, 3, b"bc".to_vec()),
+        (2, 2, vec![]),
+        (3, 3, vec![]),
+    ] {
+        let outcome = execute(
+            |m| {
+                m.functions[0].returns = vec![ScType::Bytes];
+                let l = with_const(m, ScValue::U64(lo));
+                let h = with_const(m, ScValue::U64(hi));
+                m.functions[0].blocks[0].instructions = vec![
+                    instr(ScOp::Const { index: 4 }),
+                    instr(ScOp::Const { index: l }),
+                    instr(ScOp::Const { index: h }),
+                    instr(ScOp::BytesSlice),
+                    instr(ScOp::Return),
+                ];
+            },
+            &[],
+            &mut DenyAllHost,
+        );
+        assert_eq!(outcome.result.status, RunStatus::Returned);
+        assert_eq!(outcome.result.outputs, vec![ScValue::Bytes(expected)]);
+    }
+
+    // BytesConcat: ordered join, empty operands, and MAX_BYTES_LEN boundary.
+    let concat = execute(
+        |m| {
+            m.functions[0].returns = vec![ScType::Bytes];
+            m.functions[0].blocks[0].instructions = vec![
+                instr(ScOp::Const { index: 4 }),
+                instr(ScOp::Const { index: 11 }),
+                instr(ScOp::BytesConcat),
+                instr(ScOp::Return),
+            ];
+        },
+        &[],
+        &mut DenyAllHost,
+    );
+    assert_eq!(concat.result.status, RunStatus::Returned);
+    assert_eq!(
+        concat.result.outputs,
+        vec![ScValue::Bytes(b"abcxyz".to_vec())]
+    );
+
+    let exact_limit = execute(
+        |m| {
+            m.budget.memory = 1_048_576;
+            m.functions[0].returns = vec![ScType::Bytes];
+            let half = with_const(m, ScValue::Bytes(vec![0xAB; 32_768]));
+            m.functions[0].blocks[0].instructions = vec![
+                instr(ScOp::Const { index: half }),
+                instr(ScOp::Const { index: half }),
+                instr(ScOp::BytesConcat),
+                instr(ScOp::Return),
+            ];
+        },
+        &[],
+        &mut DenyAllHost,
+    );
+    assert_eq!(exact_limit.result.status, RunStatus::Returned);
+    assert_eq!(
+        exact_limit.result.outputs,
+        vec![ScValue::Bytes(vec![0xAB; lbm_sc_core::MAX_BYTES_LEN])]
+    );
+}
+
+#[test]
+fn bytes_get_and_slice_out_of_bounds_trap_sc_t001_with_span() {
+    let span = lbm_sc_core::ScSpan { start: 5, end: 9 };
+    for index in [3u64, u64::MAX] {
+        let outcome = execute(
+            |m| {
+                let i = with_const(m, ScValue::U64(index));
+                m.functions[0].blocks[0].instructions = vec![
+                    instr(ScOp::Const { index: 4 }),
+                    instr(ScOp::Const { index: i }),
+                    bytes_instr(ScOp::BytesGet, Some(span)),
+                    instr(ScOp::Return),
+                ];
+            },
+            &[],
+            &mut DenyAllHost,
+        );
+        assert_trap(&outcome, ScTrap::OutOfBounds);
+        assert_eq!(outcome.evidence.status, "TRAPPED(SC-T001)");
+        assert_eq!(outcome.result.trap_span, Some(span));
+    }
+    for (lo, hi) in [(2u64, 1u64), (0, 4), (4, 4), (u64::MAX, u64::MAX)] {
+        let outcome = execute(
+            |m| {
+                m.functions[0].returns = vec![ScType::Bytes];
+                let l = with_const(m, ScValue::U64(lo));
+                let h = with_const(m, ScValue::U64(hi));
+                m.functions[0].blocks[0].instructions = vec![
+                    instr(ScOp::Const { index: 4 }),
+                    instr(ScOp::Const { index: l }),
+                    instr(ScOp::Const { index: h }),
+                    bytes_instr(ScOp::BytesSlice, Some(span)),
+                    instr(ScOp::Return),
+                ];
+            },
+            &[],
+            &mut DenyAllHost,
+        );
+        assert_trap(&outcome, ScTrap::OutOfBounds);
+        assert_eq!(outcome.evidence.status, "TRAPPED(SC-T001)");
+        assert_eq!(outcome.result.trap_span, Some(span));
+    }
+}
+
+#[test]
+fn bytes_concat_over_max_bytes_len_traps_sc_t009_with_span() {
+    let span = lbm_sc_core::ScSpan { start: 21, end: 30 };
+    let outcome = execute(
+        |m| {
+            m.budget.memory = 1_048_576;
+            m.functions[0].returns = vec![ScType::Bytes];
+            // A single 65519-byte constant sits exactly at MAX_CONSTANT_BYTES
+            // (4-byte count + 4-byte length + 9-byte tag/header + payload).
+            m.constant_pool.clear();
+            let big = with_const(m, ScValue::Bytes(vec![0x11; 65_519]));
+            m.functions[0].blocks[0].instructions = vec![
+                instr(ScOp::Const { index: big }),
+                instr(ScOp::Const { index: big }),
+                bytes_instr(ScOp::BytesConcat, Some(span)),
+                instr(ScOp::Return),
+            ];
+        },
+        &[],
+        &mut DenyAllHost,
+    );
+    assert_trap(&outcome, ScTrap::BytesLimitExceeded);
+    assert_eq!(outcome.evidence.status, "TRAPPED(SC-T009)");
+    assert_eq!(outcome.result.trap_span, Some(span));
+
+    // A dynamically assembled value exceeding MAX_BYTES_LEN traps the same way.
+    let chained = execute(
+        |m| {
+            m.budget.memory = 1_048_576;
+            m.functions[0].returns = vec![ScType::Bytes];
+            m.constant_pool.clear();
+            let half = with_const(m, ScValue::Bytes(vec![0x11; 32_768]));
+            let one = with_const(m, ScValue::Bytes(vec![0x22]));
+            m.functions[0].blocks[0].instructions = vec![
+                instr(ScOp::Const { index: half }),
+                instr(ScOp::Const { index: half }),
+                instr(ScOp::BytesConcat), // 65536 == MAX_BYTES_LEN
+                instr(ScOp::Const { index: one }),
+                bytes_instr(ScOp::BytesConcat, Some(span)), // 65537 > MAX_BYTES_LEN
+                instr(ScOp::Return),
+            ];
+        },
+        &[],
+        &mut DenyAllHost,
+    );
+    assert_trap(&chained, ScTrap::BytesLimitExceeded);
+    assert_eq!(chained.evidence.status, "TRAPPED(SC-T009)");
+    assert_eq!(chained.result.trap_span, Some(span));
+}
+
+#[test]
+fn stage_a_instructions_charge_one_fuel_and_meter_dynamic_bytes() {
+    let bitwise = execute(
+        |m| {
+            m.functions[0].blocks[0].instructions = vec![
+                instr(ScOp::Const { index: 0 }),
+                instr(ScOp::Const { index: 1 }),
+                instr(ScOp::BitAndU64),
+                instr(ScOp::Return),
+            ];
+        },
+        &[],
+        &mut DenyAllHost,
+    );
+    assert_eq!(bitwise.result.status, RunStatus::Returned);
+    assert_eq!(bitwise.result.fuel_consumed, 4);
+    assert_eq!(bitwise.result.memory_peak, 18);
+
+    let concat = execute(
+        |m| {
+            m.functions[0].returns = vec![ScType::Bytes];
+            m.functions[0].blocks[0].instructions = vec![
+                instr(ScOp::Const { index: 4 }),  // b"abc": encoded len 12
+                instr(ScOp::Const { index: 11 }), // b"xyz": encoded len 12
+                instr(ScOp::BytesConcat),         // b"abcxyz": encoded len 15
+                instr(ScOp::Return),
+            ];
+        },
+        &[],
+        &mut DenyAllHost,
+    );
+    assert_eq!(concat.result.status, RunStatus::Returned);
+    assert_eq!(concat.result.fuel_consumed, 4);
+    assert_eq!(concat.result.memory_peak, 24);
+
+    let slice = execute(
+        |m| {
+            m.functions[0].returns = vec![ScType::Bytes];
+            m.functions[0].blocks[0].instructions = vec![
+                instr(ScOp::Const { index: 4 }),  // 12
+                instr(ScOp::Const { index: 12 }), // lo = 1: 9
+                instr(ScOp::Const { index: 1 }),  // hi = 3: 9
+                instr(ScOp::BytesSlice),          // b"bc": 11
+                instr(ScOp::Return),
+            ];
+        },
+        &[],
+        &mut DenyAllHost,
+    );
+    assert_eq!(slice.result.status, RunStatus::Returned);
+    assert_eq!(slice.result.outputs, vec![ScValue::Bytes(b"bc".to_vec())]);
+    assert_eq!(slice.result.fuel_consumed, 5);
+    assert_eq!(slice.result.memory_peak, 30);
+}
+
 #[test]
 fn arbitrary_garbage_never_panics() {
     let mut state = 0x1234_5678_9ABC_DEF0u64;

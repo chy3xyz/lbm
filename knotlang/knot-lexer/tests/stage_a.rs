@@ -99,3 +99,66 @@ fn stage_a_tokens_respect_max_tokens_limit() {
             .any(|d| d.message.contains("MAX_TOKENS"))
     );
 }
+
+#[test]
+fn adr_038_bitwise_punct_is_greedy_and_precise() {
+    assert_eq!(
+        lex("a & b | c ^ d << 2 >> 1"),
+        vec![
+            TokenKind::Ident("a".into()),
+            TokenKind::Punct(Punct::Amp),
+            TokenKind::Ident("b".into()),
+            TokenKind::Punct(Punct::Pipe),
+            TokenKind::Ident("c".into()),
+            TokenKind::Punct(Punct::Caret),
+            TokenKind::Ident("d".into()),
+            TokenKind::Punct(Punct::Shl),
+            TokenKind::Int(2),
+            TokenKind::Punct(Punct::Shr),
+            TokenKind::Int(1),
+            TokenKind::Eof,
+        ]
+    );
+    assert_eq!(
+        lex("x<y<=z>x>=w<<a>>b"),
+        vec![
+            TokenKind::Ident("x".into()),
+            TokenKind::Punct(Punct::Lt),
+            TokenKind::Ident("y".into()),
+            TokenKind::Punct(Punct::LtEq),
+            TokenKind::Ident("z".into()),
+            TokenKind::Punct(Punct::Gt),
+            TokenKind::Ident("x".into()),
+            TokenKind::Punct(Punct::GtEq),
+            TokenKind::Ident("w".into()),
+            TokenKind::Punct(Punct::Shl),
+            TokenKind::Ident("a".into()),
+            TokenKind::Punct(Punct::Shr),
+            TokenKind::Ident("b".into()),
+            TokenKind::Eof,
+        ]
+    );
+    assert_eq!(
+        lex("a&&b||c"),
+        vec![
+            TokenKind::Ident("a".into()),
+            TokenKind::Punct(Punct::AmpAmp),
+            TokenKind::Ident("b".into()),
+            TokenKind::Punct(Punct::PipePipe),
+            TokenKind::Ident("c".into()),
+            TokenKind::Eof,
+        ]
+    );
+    let file = SourceFile::new(SourceId(4), "adr038.knot", "1^2<<3>>4");
+    let result = tokenize(&file);
+    assert!(result.diagnostics.is_empty());
+    let expected = [("^", Punct::Caret), ("<<", Punct::Shl), (">>", Punct::Shr)];
+    for (spelling, punct) in expected {
+        let token = result
+            .tokens
+            .iter()
+            .find(|t| t.kind == TokenKind::Punct(punct))
+            .unwrap_or_else(|| panic!("missing {punct:?}"));
+        assert_eq!(file.slice(token.span), Some(spelling));
+    }
+}

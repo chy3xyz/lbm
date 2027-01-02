@@ -674,6 +674,34 @@ pub enum UnaryOp {
     Not,
 }
 
+/// Bitwise operator (ADR-038, Stage A / ABI 2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BitOp {
+    /// `&`
+    And,
+    /// `|`
+    Or,
+    /// `^`
+    Xor,
+    /// `<<`
+    Shl,
+    /// `>>`
+    Shr,
+}
+
+/// Stage A `bytes` builtin (ADR-038).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BytesBuiltin {
+    /// `bytes_len(e) -> u64`
+    Len,
+    /// `bytes_get(e, i) -> u64`
+    Get,
+    /// `bytes_slice(e, lo, hi) -> bytes`
+    Slice,
+    /// `bytes_concat(a, b) -> bytes`
+    Concat,
+}
+
 /// Symbolic capability reference resolved against the merged capability table.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CapabilityRef {
@@ -760,6 +788,10 @@ pub enum Expr {
     ArraySet(Box<Expr>, Box<Expr>, Box<Expr>, Span),
     /// `{ stmt* expr? }` block expression; statements then optional tail value.
     Block(Vec<Stmt>, Option<Box<Expr>>, Span),
+    /// Bitwise or shift operation (Stage A / ABI 2, ADR-038).
+    BitOp(BitOp, Box<Expr>, Box<Expr>, Span),
+    /// Stage A `bytes` builtin call (ADR-038).
+    BytesBuiltin(BytesBuiltin, Vec<Expr>, Span),
 }
 
 impl Expr {
@@ -782,7 +814,9 @@ impl Expr {
             | Self::ArrayNew(_, span)
             | Self::ArrayGet(_, _, span)
             | Self::ArraySet(_, _, _, span)
-            | Self::Block(_, _, span) => *span,
+            | Self::Block(_, _, span)
+            | Self::BitOp(_, _, _, span)
+            | Self::BytesBuiltin(_, _, span) => *span,
             Self::Unary { span, .. }
             | Self::Binary { span, .. }
             | Self::CapCall { span, .. }

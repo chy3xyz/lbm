@@ -3,7 +3,9 @@
 use std::collections::BTreeMap;
 
 use knot_diagnostics::{DiagnosticCode, Span};
-use knot_ksir::{KsirBinaryOp, KsirExpr, KsirFunction, KsirStmt, KsirUnaryOp};
+use knot_ksir::{
+    KsirBinaryOp, KsirBitOp, KsirBytesBuiltin, KsirExpr, KsirFunction, KsirStmt, KsirUnaryOp,
+};
 use knot_types::{PrimitiveType, Type};
 use lbm_sc_core::{
     MAX_ARRAY_LEN, MAX_BLOCKS, MAX_CONSTANT_BYTES, MAX_INSTRUCTIONS, MAX_LOCAL_SLOTS, ScBlock,
@@ -733,6 +735,31 @@ impl Lowerer {
                 }
                 self.codegen_local_types[idx] = Some(ty);
             }
+            ScOp::BitAndU64 | ScOp::BitOrU64 | ScOp::BitXorU64 | ScOp::ShlU64 | ScOp::ShrU64 => {
+                Self::pop_exact(stack, &ScType::U64)?;
+                Self::pop_exact(stack, &ScType::U64)?;
+                stack.push(ScType::U64);
+            }
+            ScOp::BytesLen => {
+                Self::pop_exact(stack, &ScType::Bytes)?;
+                stack.push(ScType::U64);
+            }
+            ScOp::BytesGet => {
+                Self::pop_exact(stack, &ScType::U64)?;
+                Self::pop_exact(stack, &ScType::Bytes)?;
+                stack.push(ScType::U64);
+            }
+            ScOp::BytesSlice => {
+                Self::pop_exact(stack, &ScType::U64)?;
+                Self::pop_exact(stack, &ScType::U64)?;
+                Self::pop_exact(stack, &ScType::Bytes)?;
+                stack.push(ScType::Bytes);
+            }
+            ScOp::BytesConcat => {
+                Self::pop_exact(stack, &ScType::Bytes)?;
+                Self::pop_exact(stack, &ScType::Bytes)?;
+                stack.push(ScType::Bytes);
+            }
             ScOp::Return => {}
         }
         Ok(())
@@ -1147,6 +1174,32 @@ impl Lowerer {
                 self.emit_expr(index, env, builder, depth + 1)?;
                 self.emit_expr(value, env, builder, depth + 1)?;
                 self.emit_op(builder, ScOp::ArraySet { elem_type_index }, span);
+                Ok(())
+            }
+            KsirExpr::BitOp { op, lhs, rhs, .. } => {
+                let sc_op = match op {
+                    KsirBitOp::And => ScOp::BitAndU64,
+                    KsirBitOp::Or => ScOp::BitOrU64,
+                    KsirBitOp::Xor => ScOp::BitXorU64,
+                    KsirBitOp::Shl => ScOp::ShlU64,
+                    KsirBitOp::Shr => ScOp::ShrU64,
+                };
+                self.emit_expr(lhs, env, builder, depth + 1)?;
+                self.emit_expr(rhs, env, builder, depth + 1)?;
+                self.emit_op(builder, sc_op, span);
+                Ok(())
+            }
+            KsirExpr::BytesBuiltin { op, args, .. } => {
+                let sc_op = match op {
+                    KsirBytesBuiltin::Len => ScOp::BytesLen,
+                    KsirBytesBuiltin::Get => ScOp::BytesGet,
+                    KsirBytesBuiltin::Slice => ScOp::BytesSlice,
+                    KsirBytesBuiltin::Concat => ScOp::BytesConcat,
+                };
+                for arg in args {
+                    self.emit_expr(arg, env, builder, depth + 1)?;
+                }
+                self.emit_op(builder, sc_op, span);
                 Ok(())
             }
         }
@@ -1686,6 +1739,28 @@ impl Lowerer {
                 ty.clone(),
                 *span,
             ),
+            E::BitOp {
+                op,
+                lhs,
+                rhs,
+                ty,
+                span,
+            } => E::BitOp {
+                op: *op,
+                lhs: Box::new(self.resolve_vars(lhs, env, depth)?),
+                rhs: Box::new(self.resolve_vars(rhs, env, depth)?),
+                ty: ty.clone(),
+                span: *span,
+            },
+            E::BytesBuiltin { op, args, ty, span } => E::BytesBuiltin {
+                op: *op,
+                args: args
+                    .iter()
+                    .map(|arg| self.resolve_vars(arg, env, depth))
+                    .collect::<Result<Vec<_>, ()>>()?,
+                ty: ty.clone(),
+                span: *span,
+            },
         })
     }
 }

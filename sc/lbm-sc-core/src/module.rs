@@ -53,6 +53,15 @@ const OP_BRANCH_IF: u8 = 31;
 const OP_RETURN: u8 = 32;
 const OP_LOAD_LOCAL: u8 = 33;
 const OP_STORE_LOCAL: u8 = 34;
+const OP_BIT_AND_U64: u8 = 35;
+const OP_BIT_OR_U64: u8 = 36;
+const OP_BIT_XOR_U64: u8 = 37;
+const OP_SHL_U64: u8 = 38;
+const OP_SHR_U64: u8 = 39;
+const OP_BYTES_LEN: u8 = 40;
+const OP_BYTES_GET: u8 = 41;
+const OP_BYTES_SLICE: u8 = 42;
+const OP_BYTES_CONCAT: u8 = 43;
 
 /// Encode a canonical section stream: `[code: u32 LE][length: u64 LE][payload]...`.
 ///
@@ -634,6 +643,15 @@ fn encode_instr(instr: &ScInstr, w: &mut Writer) -> Result<(), ScError> {
             w.byte(OP_STORE_LOCAL, MAX_SECTION_BYTES)?;
             w.u32_le(index, MAX_SECTION_BYTES)?;
         }
+        ScOp::BitAndU64 => w.byte(OP_BIT_AND_U64, MAX_SECTION_BYTES)?,
+        ScOp::BitOrU64 => w.byte(OP_BIT_OR_U64, MAX_SECTION_BYTES)?,
+        ScOp::BitXorU64 => w.byte(OP_BIT_XOR_U64, MAX_SECTION_BYTES)?,
+        ScOp::ShlU64 => w.byte(OP_SHL_U64, MAX_SECTION_BYTES)?,
+        ScOp::ShrU64 => w.byte(OP_SHR_U64, MAX_SECTION_BYTES)?,
+        ScOp::BytesLen => w.byte(OP_BYTES_LEN, MAX_SECTION_BYTES)?,
+        ScOp::BytesGet => w.byte(OP_BYTES_GET, MAX_SECTION_BYTES)?,
+        ScOp::BytesSlice => w.byte(OP_BYTES_SLICE, MAX_SECTION_BYTES)?,
+        ScOp::BytesConcat => w.byte(OP_BYTES_CONCAT, MAX_SECTION_BYTES)?,
     }
     w.opt_span(&instr.span, MAX_SECTION_BYTES)
 }
@@ -698,6 +716,15 @@ fn decode_instr(r: &mut Reader<'_>) -> Result<ScInstr, ScError> {
         OP_RETURN => ScOp::Return,
         OP_LOAD_LOCAL => ScOp::LoadLocal { index: r.u32_le()? },
         OP_STORE_LOCAL => ScOp::StoreLocal { index: r.u32_le()? },
+        OP_BIT_AND_U64 => ScOp::BitAndU64,
+        OP_BIT_OR_U64 => ScOp::BitOrU64,
+        OP_BIT_XOR_U64 => ScOp::BitXorU64,
+        OP_SHL_U64 => ScOp::ShlU64,
+        OP_SHR_U64 => ScOp::ShrU64,
+        OP_BYTES_LEN => ScOp::BytesLen,
+        OP_BYTES_GET => ScOp::BytesGet,
+        OP_BYTES_SLICE => ScOp::BytesSlice,
+        OP_BYTES_CONCAT => ScOp::BytesConcat,
         _ => return Err(ScError::InvalidOpcode),
     };
     Ok(ScInstr {

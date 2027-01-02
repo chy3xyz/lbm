@@ -409,7 +409,13 @@ fn reject_stage_a_stmts(stmt: &KsirStmt, diagnostics: &mut Vec<Diagnostic>) {
 }
 
 fn reject_stage_a_expr(expr: &KsirExpr, diagnostics: &mut Vec<Diagnostic>) {
-    if sc::is_stage_a_expr(expr) {
+    if sc::is_adr038_expr(expr) {
+        diagnostics.push(Diagnostic::error(
+            DiagnosticCode::K301,
+            sc::ADR_038_REJECTION,
+            Some(expr.span()),
+        ));
+    } else if sc::is_stage_a_expr(expr) {
         diagnostics.push(sc::reject_stage_a(
             "structured expression",
             Some(expr.span()),
@@ -447,12 +453,12 @@ fn reject_stage_a_expr(expr: &KsirExpr, diagnostics: &mut Vec<Diagnostic>) {
             reject_stage_a_expr(index, diagnostics);
             reject_stage_a_expr(value, diagnostics);
         }
-        KsirExpr::Binary { lhs, rhs, .. } => {
+        KsirExpr::Binary { lhs, rhs, .. } | KsirExpr::BitOp { lhs, rhs, .. } => {
             reject_stage_a_expr(lhs, diagnostics);
             reject_stage_a_expr(rhs, diagnostics);
         }
         KsirExpr::CapCall { arg, .. } => reject_stage_a_expr(arg, diagnostics),
-        KsirExpr::Call { args, .. } => {
+        KsirExpr::Call { args, .. } | KsirExpr::BytesBuiltin { args, .. } => {
             for arg in args {
                 reject_stage_a_expr(arg, diagnostics);
             }
@@ -948,7 +954,9 @@ fn estimate_expr_fuel(expr: &KsirExpr) -> u64 {
         | KsirExpr::TupleGet(_, _, _, _)
         | KsirExpr::ArrayNew(_, _, _)
         | KsirExpr::ArrayGet(_, _, _, _)
-        | KsirExpr::ArraySet(_, _, _, _, _) => 0,
+        | KsirExpr::ArraySet(_, _, _, _, _)
+        | KsirExpr::BitOp { .. }
+        | KsirExpr::BytesBuiltin { .. } => 0,
     }
 }
 

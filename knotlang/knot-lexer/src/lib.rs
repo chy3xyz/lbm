@@ -223,6 +223,12 @@ pub enum Punct {
     DotDot,
     /// `..=`
     DotDotEq,
+    /// `^` (ADR-038)
+    Caret,
+    /// `<<` (ADR-038)
+    Shl,
+    /// `>>` (ADR-038)
+    Shr,
 }
 
 /// Token payload.
@@ -628,10 +634,18 @@ impl Lexer<'_> {
                 self.pos += 1;
                 Some(Punct::LtEq)
             }
+            (Some(b'<'), Some(b'<')) => {
+                self.pos += 1;
+                Some(Punct::Shl)
+            }
             (Some(b'<'), _) => Some(Punct::Lt),
             (Some(b'>'), Some(b'=')) => {
                 self.pos += 1;
                 Some(Punct::GtEq)
+            }
+            (Some(b'>'), Some(b'>')) => {
+                self.pos += 1;
+                Some(Punct::Shr)
             }
             (Some(b'>'), _) => Some(Punct::Gt),
             (Some(b'&'), Some(b'&')) => {
@@ -639,6 +653,7 @@ impl Lexer<'_> {
                 Some(Punct::AmpAmp)
             }
             (Some(b'&'), _) => Some(Punct::Amp),
+            (Some(b'^'), _) => Some(Punct::Caret),
             (Some(b'+'), _) => Some(Punct::Plus),
             (Some(b'-'), _) => Some(Punct::Minus),
             (Some(b'*'), _) => Some(Punct::Star),

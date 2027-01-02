@@ -13,3 +13,8 @@ knot-ksir.workspace = true
 knot-types.workspace = true
 lbm-sc-core.workspace = true
 lbm-sc-verifier.workspace = true
+
+[dev-dependencies]
+knot-material.workspace = true
+knot-meaning.workspace = true
+knot-symbol.workspace = true

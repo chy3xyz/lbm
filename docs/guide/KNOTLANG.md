@@ -428,12 +428,18 @@ match_pattern   ::= ident "::" ident ["(" ident ")"] | scalar_literal | range_pa
 scalar_literal  ::= int | "true" | "false" | bytes
 range_pattern   ::= int ("..=" | "..") int
 
-(* Expression precedence, lowest to highest; all binary operators left-associative *)
+(* Expression precedence, lowest to highest; all binary operators left-associative.
+   Bitwise layers are Stage A / ABI 2 only (ADR-038); under --target lbm01 they
+   report K301 DEFERRED naming ADR-038 and `--target lbm02-sc`. *)
 expr            ::= or_expr
 or_expr         ::= and_expr ("||" and_expr)*
-and_expr        ::= eq_expr ("&&" eq_expr)*
+and_expr        ::= bit_or_expr ("&&" bit_or_expr)*
+bit_or_expr     ::= bit_xor_expr ("|" bit_xor_expr)*
+bit_xor_expr    ::= bit_and_expr ("^" bit_and_expr)*
+bit_and_expr    ::= eq_expr ("&" eq_expr)*
 eq_expr         ::= rel_expr (("==" | "!=") rel_expr)*
-rel_expr        ::= add_expr (("<" | "<=" | ">" | ">=") add_expr)*
+rel_expr        ::= shift_expr (("<" | "<=" | ">" | ">=") shift_expr)*
+shift_expr      ::= add_expr (("<<" | ">>") add_expr)*
 add_expr        ::= mul_expr (("+" | "-") mul_expr)*
 mul_expr        ::= unary_expr (("*" | "/" | "%") unary_expr)*
 unary_expr      ::= "!" unary_expr | postfix_expr
@@ -444,6 +450,10 @@ primary_expr    ::= int | float | string | bytes | "true" | "false"
                           | "{" [field_init ("," field_init)*] "}" (* struct pack *)
                           | ε )
                   | "hash" "(" expr ")"
+                  | "bytes_len" "(" expr ")"                    (* Stage A / ADR-038 *)
+                  | "bytes_get" "(" expr "," expr ")"
+                  | "bytes_slice" "(" expr "," expr "," expr ")"
+                  | "bytes_concat" "(" expr "," expr ")"
                   | "cap" "(" cap_ref "," expr ")"
                   | "(" expr ["," expr]* [","] ")"             (* grouping or tuple *)
                   | "{" stmt* [expr] "}"                       (* block expression *)
@@ -655,13 +665,29 @@ execution evidence status `TRAPPED(SC-T00N)` with empty `outputs`:
 | `SC-T005` | `InvalidCase` (`payload_of` on a different variant) |
 | `SC-T006` | `DivideByZero` |
 | `SC-T007` | `ArithmeticOverflow` (`ADD_U64`, `SUB_U64`, `MUL_U64` are checked and never wrap silently; ADR-037) |
+| `SC-T008` | `ShiftOverflow` (`ShlU64`, `ShrU64` with shift amount `>= 64`; ADR-038) |
+| `SC-T009` | `BytesLimitExceeded` (dynamic `bytes` result longer than `MAX_BYTES_LEN = 65536`; ADR-038) |
+
+### Stage A bitwise and `bytes` primitives (ADR-038)
+
+Stage A (ABI 2) adds append-only bitwise operators `&`, `|`, `^`, `<<`, `>>`
+(all operands `u64`, result `u64`) and four `bytes` builtins: `bytes_len(bytes)
+-> u64`, `bytes_get(bytes, u64) -> u64`, `bytes_slice(bytes, u64, u64) -> bytes`
+(half-open `[lo, hi)`) and `bytes_concat(bytes, bytes) -> bytes`. `bytes`
+literals use the `b"..."` form; typed JSON entry inputs use `"0x"`-prefixed
+lowercase hex. Shift amounts `>= 64` trap with `SC-T008`, out-of-bounds
+`bytes_get` / `bytes_slice` traps with `SC-T001`, and dynamic concatenation
+above `MAX_BYTES_LEN = 65536` traps with `SC-T009`. These map to append-only
+`ScOp` opcodes `35..43`, `ScTrap` discriminants `8`/`9` and KSIR expression
+tags `20`/`21`; all existing canonical encodings are unchanged.
 
 ### Compatibility boundary with 0.1
 
 `LBM0` (ABI 1) and `LBM02SC` (ABI 2) are separate formats; there is **no
 automatic cross-ABI conversion** in either direction. Structured Stage A source
-compiled under `--target lbm01` is rejected with `K301` naming ADR-034 and
-`--target lbm02-sc`; `LBM02SC` binaries are rejected by 0.1 readers and `LBM0`
+compiled under `--target lbm01` is rejected with `K301` naming ADR-034 (or
+ADR-038 for bitwise operators and `bytes` builtins) and `--target lbm02-sc`;
+`LBM02SC` binaries are rejected by 0.1 readers and `LBM0`
 binaries by 0.2 readers with `unsupported-format`. `lbm-compat` provides
 read-only `classify_sc_magic` / `sc_section_name` / `negotiate_sc_abi`
 classification that explicitly rejects cross-ABI negotiation while leaving all

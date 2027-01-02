@@ -26,7 +26,8 @@ use crate::{
 };
 
 use crate::canonical::{
-    KSIR_HASH_DOMAIN, binary_op_from_code, representation_from_label, table, unary_op_from_code,
+    KSIR_HASH_DOMAIN, binary_op_from_code, bit_op_from_code, bytes_builtin_from_code,
+    representation_from_label, table, unary_op_from_code,
 };
 
 /// Maximum accepted canonical KSIR byte length.
@@ -708,6 +709,35 @@ fn read_expr(reader: &mut Reader<'_>, depth: usize) -> Result<KsirExpr, KsirDeco
             let ty = read_type(reader, 0)?;
             let span = reader.span()?;
             KsirExpr::ArraySet(array, index, value, ty, span)
+        }
+        table::expr::BIT_OP => {
+            let code = reader.u32()?;
+            let op = bit_op_from_code(code)
+                .ok_or_else(|| reader.fail(format!("unknown bit op {code}")))?;
+            let lhs = Box::new(read_expr(reader, next)?);
+            let rhs = Box::new(read_expr(reader, next)?);
+            let ty = read_type(reader, 0)?;
+            let span = reader.span()?;
+            KsirExpr::BitOp {
+                op,
+                lhs,
+                rhs,
+                ty,
+                span,
+            }
+        }
+        table::expr::BYTES_BUILTIN => {
+            let code = reader.u32()?;
+            let op = bytes_builtin_from_code(code)
+                .ok_or_else(|| reader.fail(format!("unknown bytes builtin {code}")))?;
+            let count = reader.count()?;
+            let mut args = Vec::with_capacity(count);
+            for _ in 0..count {
+                args.push(read_expr(reader, next)?);
+            }
+            let ty = read_type(reader, 0)?;
+            let span = reader.span()?;
+            KsirExpr::BytesBuiltin { op, args, ty, span }
         }
         other => return Err(reader.fail(format!("unknown expression discriminant {other}"))),
     })

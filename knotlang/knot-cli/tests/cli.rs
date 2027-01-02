@@ -1796,3 +1796,91 @@ fn main(a: u64) -> u64 {
     assert_eq!(ok_json["evidence"]["status"], "RETURNED");
     let _ = fs::remove_file(&source);
 }
+
+#[test]
+fn stage_a_adr038_shift_overflow_traps_with_sc_t008_and_exact_location() {
+    let source = temp_file(
+        "stage-a-shift-overflow.knot",
+        br#"module "knot.cli.stage_a.shift_overflow";
+effect PURE;
+budget fuel 100000 memory 65536 timeout 1000 input 4096 output 4096 capcalls 0;
+material Counter { property value: u64; state Ready; effect PURE; }
+symbol CountView { representation Scalar; source Counter; }
+meaning Compute { intent "shift overflow"; scope Counter; priority 1; authority Declared; evidence PURE; condition "pure"; }
+harmony material_symbol Counter -> CountView { mapping "scalar"; }
+harmony symbol_meaning CountView -> Compute { condition "declared"; }
+harmony material_meaning Counter -> Compute { condition "pure"; }
+fn main(a: u64, b: u64) -> u64 {
+    return a << b;
+}
+"#,
+    );
+    let src = source.to_string_lossy().into_owned();
+    let (code, stdout, _) = run_with_code(&[
+        "run", "--target", "lbm02-sc", "--json", "--input", "[1,64]", &src,
+    ]);
+    assert_eq!(code, 1, "ok:false must imply exit code 1");
+    let json: serde_json::Value = serde_json::from_str(&stdout).expect("valid envelope");
+    assert_eq!(json["ok"], false);
+    assert_eq!(json["evidence"]["status"], "TRAPPED(SC-T008)");
+    assert_eq!(json["evidence"]["abi_version"], 2);
+    let location = &json["trap_location"];
+    assert_eq!(location["line"], 11);
+    assert!(location["file"].as_str().is_some());
+    assert_eq!(location["byte_range"].as_array().map(Vec::len), Some(2));
+
+    let (code, stdout, _) = run_with_code(&[
+        "run", "--target", "lbm02-sc", "--json", "--input", "[1,6]", &src,
+    ]);
+    assert_eq!(code, 0);
+    let ok_json: serde_json::Value = serde_json::from_str(&stdout).expect("valid envelope");
+    assert_eq!(ok_json["ok"], true);
+    assert_eq!(ok_json["outputs"], serde_json::json!([64]));
+    let _ = fs::remove_file(&source);
+}
+
+#[test]
+fn stage_a_adr038_bytes_builtins_deferred_under_frozen_01_with_hint() {
+    let source = temp_file(
+        "stage-a-adr038-deferred.knot",
+        br#"module "knot.cli.stage_a.adr038_deferred";
+effect PURE;
+fn main(a: u64, x: bytes) -> u64 {
+    return (a & 3) + bytes_len(x);
+}
+"#,
+    );
+    let src = source.to_string_lossy().into_owned();
+    let (code, stdout, _) = run_with_code(&["check", "--json", &src]);
+    assert_eq!(code, 1);
+    let json: serde_json::Value = serde_json::from_str(&stdout).expect("valid envelope");
+    assert_eq!(json["ok"], false);
+    let diagnostics = json["diagnostics"].as_array().expect("diagnostics array");
+    let deferred: Vec<&serde_json::Value> = diagnostics
+        .iter()
+        .filter(|d| {
+            d["code"] == "K301"
+                && d["message"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("deferred under the frozen LBM 0.1 ABI")
+        })
+        .collect();
+    assert_eq!(
+        deferred.len(),
+        2,
+        "both bitwise and bytes builtin must be deferred: {json}"
+    );
+    for diag in deferred {
+        let message = diag["message"].as_str().unwrap_or_default();
+        assert!(
+            message.contains("ADR-038"),
+            "missing ADR-038 hint: {message}"
+        );
+        assert!(
+            message.contains("--target lbm02-sc"),
+            "missing target hint: {message}"
+        );
+    }
+    let _ = fs::remove_file(&source);
+}

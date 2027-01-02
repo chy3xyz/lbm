@@ -526,5 +526,31 @@ fn step(
             locals[idx] = LocalSlot::Initialized(ty);
             Ok(())
         }
+        ScOp::BitAndU64 | ScOp::BitOrU64 | ScOp::BitXorU64 | ScOp::ShlU64 | ScOp::ShrU64 => {
+            let what = format!("{op:?}");
+            pop_exact(stack, &ScType::U64, &what)?;
+            pop_exact(stack, &ScType::U64, &what)?;
+            push(stack, ScType::U64, table)
+        }
+        ScOp::BytesLen => {
+            pop_exact(stack, &ScType::Bytes, "BytesLen")?;
+            push(stack, ScType::U64, table)
+        }
+        ScOp::BytesGet => {
+            pop_exact(stack, &ScType::U64, "BytesGet")?;
+            pop_exact(stack, &ScType::Bytes, "BytesGet")?;
+            push(stack, ScType::U64, table)
+        }
+        ScOp::BytesSlice => {
+            pop_exact(stack, &ScType::U64, "BytesSlice")?;
+            pop_exact(stack, &ScType::U64, "BytesSlice")?;
+            pop_exact(stack, &ScType::Bytes, "BytesSlice")?;
+            push(stack, ScType::Bytes, table)
+        }
+        ScOp::BytesConcat => {
+            pop_exact(stack, &ScType::Bytes, "BytesConcat")?;
+            pop_exact(stack, &ScType::Bytes, "BytesConcat")?;
+            push(stack, ScType::Bytes, table)
+        }
     }
 }
