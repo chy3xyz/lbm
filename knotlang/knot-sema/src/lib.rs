@@ -619,6 +619,16 @@ fn resolve_type_expr(
             return Some(ty.clone());
         }
     }
+    if let StructuredType::Applied(name, _) = &expr.kind {
+        diagnostics.push(Diagnostic::error(
+            DiagnosticCode::K301,
+            format!(
+                "generic type `{name}<...>` is not supported; only `Option<T>` and `Result<T, E>` are built in"
+            ),
+            Some(expr.span),
+        ));
+        return None;
+    }
     diagnostics.push(Diagnostic::error(
         DiagnosticCode::K301,
         format!("unknown or unsupported type `{spelling}`"),
@@ -645,6 +655,16 @@ pub(crate) fn resolve_type_expr_with(
     }
     if let Some(ty) = Type::parse_expr(&spelling) {
         return Some(ty);
+    }
+    if let StructuredType::Applied(name, _) = &expr.kind {
+        diagnostics.push(Diagnostic::error(
+            DiagnosticCode::K301,
+            format!(
+                "generic type `{name}<...>` is not supported; only `Option<T>` and `Result<T, E>` are built in"
+            ),
+            Some(expr.span),
+        ));
+        return None;
     }
     diagnostics.push(Diagnostic::error(
         DiagnosticCode::K301,
@@ -689,6 +709,14 @@ pub(crate) fn resolve_structured_type(
         StructuredType::Reference(inner) => Some(Type::Reference(Box::new(
             resolve_structured_type(inner, declared, next)?,
         ))),
+        StructuredType::Applied(name, args) => {
+            // Generic type applications are parsed generically but no generic
+            // type declarations exist in ABI 1 or Stage A; only `Option` and
+            // `Result` are built in and they are normalized to their own
+            // `StructuredType` variants by the parser.
+            let _ = (name, args);
+            None
+        }
     }
 }
 
@@ -921,6 +949,8 @@ pub(crate) fn binary_op(op: BinOp) -> (BinaryOp, knot_ksir::KsirBinaryOp) {
         BinOp::Ge => (BinaryOp::Ge, knot_ksir::KsirBinaryOp::Ge),
         BinOp::And => (BinaryOp::And, knot_ksir::KsirBinaryOp::And),
         BinOp::Or => (BinaryOp::Or, knot_ksir::KsirBinaryOp::Or),
+        // `>` is flipped to `<` with swapped operands before reaching this map.
+        BinOp::Gt => (BinaryOp::Lt, knot_ksir::KsirBinaryOp::Lt),
     }
 }
 

@@ -98,6 +98,10 @@ pub enum Keyword {
     AuthorizedBy,
     /// `require_runtime_check`
     RequireRuntimeCheck,
+    /// `struct`
+    Struct,
+    /// `enum`
+    Enum,
 }
 
 impl Keyword {
@@ -144,6 +148,8 @@ impl Keyword {
             "provenance" => Self::Provenance,
             "authorized_by" => Self::AuthorizedBy,
             "require_runtime_check" => Self::RequireRuntimeCheck,
+            "struct" => Self::Struct,
+            "enum" => Self::Enum,
             _ => return None,
         })
     }

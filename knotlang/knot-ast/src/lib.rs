@@ -294,6 +294,8 @@ pub enum StructuredType {
     Result(Box<StructuredType>, Box<StructuredType>),
     /// Reference type, e.g. `&u64`.
     Reference(Box<StructuredType>),
+    /// Named generic type application, e.g. `Box<u64>` (syntax only; not Stage A executable).
+    Applied(String, Vec<StructuredType>),
 }
 
 impl StructuredType {
@@ -309,6 +311,10 @@ impl StructuredType {
             Self::Option(inner) => format!("Option<{}>", inner.display()),
             Self::Result(ok, err) => format!("Result<{}, {}>", ok.display(), err.display()),
             Self::Reference(inner) => format!("&{}", inner.display()),
+            Self::Applied(name, args) => {
+                let parts: Vec<String> = args.iter().map(Self::display).collect();
+                format!("{}<{}>", name, parts.join(", "))
+            }
         }
     }
 }
@@ -472,6 +478,8 @@ pub enum BinOp {
     And,
     /// `||`
     Or,
+    /// `>` (preserved in the AST; lowered as flipped `<` to keep KSIR stable)
+    Gt,
 }
 
 /// Unary operator.
@@ -479,6 +487,15 @@ pub enum BinOp {
 pub enum UnaryOp {
     /// `!` (boolean negation)
     Not,
+}
+
+/// Symbolic capability reference resolved against the merged capability table.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CapabilityRef {
+    /// Matches `CapabilityDecl.id` (the quoted capability id).
+    Id(String),
+    /// Matches `CapabilityDecl.operation` (e.g. `FILE_READ`).
+    Operation(String),
 }
 
 /// Expression in a function body.
@@ -516,10 +533,12 @@ pub enum Expr {
     },
     /// `hash(expr)` SHA-256 computation.
     Hash(Box<Expr>, Span),
-    /// `cap(index, expr)` capability invocation.
+    /// `cap(index, expr)` or `cap("id", expr)` / `cap(OPERATION, expr)` capability invocation.
     CapCall {
-        /// Capability table index in declaration order.
+        /// Capability table index in declaration order; ignored when `capability` is set.
         index: u32,
+        /// Symbolic capability reference resolved against the merged capability table.
+        capability: Option<CapabilityRef>,
         /// Argument expression.
         arg: Box<Expr>,
         /// Source span.

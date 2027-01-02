@@ -141,7 +141,9 @@ budget fuel 50000 memory 32768 timeout 100 input 1024 output 1024 capcalls 2;
   records the external authorizing identity as evidence, never as authority.
 * `budget` requires all six non-zero resource limits under LBM 0.1.
 * `import "<path>";` and `type Name { ... }` / `type Name = A | B(T);`
-  declarations may accompany the header.
+  declarations may accompany the header. The explicit `struct` / `enum`
+  spellings described under [Functions, expressions and types](#functions-expressions-and-types)
+  are accepted in the same positions and normalize to the same `TypeDecl`.
 
 ### Three-source declarations
 
@@ -192,12 +194,18 @@ fn main() -> u64 {
 ```
 
 * Statements: `let [name [: Type]] = expr;`, `return [expr];`,
-  `if expr { ... } [else { ... }]`. Every path must return (`K301`).
+  `if expr { ... } [else if expr { ... }]* [else { ... }]`. `else if` is
+  syntactic sugar for a nested `Stmt::If` inside the `else_body`, so KSIR and
+  canonical hashes are identical to the explicitly nested form. Every path
+  must return (`K301`).
 * Expressions: `u64` and `bool` literals, `b"..."` byte strings, variables,
   unary `!`, binary `+ - * / % == != < <= > >= && ||` (`&&`/`||` short-circuit),
-  `hash(bytes)`, `cap(index, bytes)`, and same-module calls.
+  `hash(bytes)`, `cap(cap_ref, bytes)`, and same-module calls.
 * Precedence (high to low): `!`; `* / %`; `+ -`; `< <= > >=`; `== !=`; `&&`;
   `||`. All binary operators are left-associative; no implicit conversions.
+  The AST preserves `>` as `BinOp::Gt` with source operand order for readable
+  diagnostics; Harmony Sema flips `a > b` to `b < a` before KSIR construction,
+  so KSIR nodes and canonical 0.1 hashes stay byte-identical to `<`.
 * When `main` exists, lowering maps it to BSIR `FunctionId(0)` regardless of
   helper declaration order.
 * **Executable LBM 0.1 type subset:** `unit`, `bool`, `u64`, `bytes`,
@@ -206,10 +214,37 @@ fn main() -> u64 {
   other primitives (`i8`…`i64`, `u8`…`u32`, `f32`, `f64`, `string`) are parsed
   and retained as semantic metadata where legal, but rejected in executable
   signatures and expressions (`K301` / `K801`).
-* Built-ins: `hash(b"...")` produces a `hash256` digest; `cap(i, b"...")`
-  invokes declared capability `i` with a `bytes` argument and returns `bytes`.
-  A `cap` call requires the matching module `effect` and a host grant covering
-  the declared capability.
+* **Explicit `struct` / `enum` declarations:**
+  `struct Name { property x: T; ... }`, `enum Name = A(T) | B;` and
+  `enum Name { A(T); B; }` normalize to the existing `TypeDecl` AST/KSIR shape;
+  legacy `type Name { ... }` and `type Name = A | B(T);` remain supported.
+  The optional `property` prefix is accepted on braced struct fields and enum
+  variants. `struct` requires fields only and `enum` requires variants only;
+  mixing fields and variants in one braced body is a syntax error (`K101`).
+  Value-level construction and field/variant access remain DEFERRED under
+  `--target lbm01` (`K301` naming ADR-034), and are executable on Stage A.
+* **Generic type arguments:** `<...>` parses a comma-separated list of type
+  expressions after any named type atom. `Option<T>` (arity 1) and
+  `Result<T, E>` (arity 2) normalize to `StructuredType::Option` /
+  `StructuredType::Result`; wrong arity is a syntax error (`K101`). Any other
+  `Name<...>` produces `StructuredType::Applied` and is rejected by sema with
+  `K301` stating that only `Option<T>` and `Result<T, E>` are built in. `&T`
+  parses as `StructuredType::Reference` but is non-executable under both 0.1
+  and Stage A (`K301`).
+* **Documentation comments:** `///` and `//!` line comments, alongside `//`
+  and `/* ... */`, are skipped by the lexer; they never alter following token
+  spans or canonical hashes.
+* Built-ins: `hash(b"...")` produces a `hash256` digest; `cap(cap_ref, b"...")`
+  invokes a declared capability with a `bytes` argument and returns `bytes`.
+  `cap_ref` accepts a numeric index (`cap(i, b"...")`), a quoted capability id
+  (`cap("cap-id", b"...")`, bound by `CapabilityDecl.id`) or a bare operation
+  name (`cap(FILE_READ, b"...")`, bound by the unique
+  `CapabilityDecl.operation`). An unknown id/operation or more than one
+  capability with the same operation is `K201` (use the quoted id to
+  disambiguate). Symbolic references are resolved against the merged capability
+  table after import linking, so declaration and module order cannot silently
+  retarget a `cap` call. A `cap` call requires the matching module `effect` and
+  a host grant covering the declared capability.
 
 ### Authorization model: deny by default
 
@@ -243,6 +278,142 @@ with `module_hash`, `policy_hash`, `verifier_version`, `status`,
 `fuel_consumed`, `memory_peak`, `outputs_digest`, `outputs_count`,
 `emitted_count`, `timestamp`) and `evidence_digest`. This is runtime evidence
 for that execution, not a proof of external truth.
+
+## Formal grammar (EBNF)
+
+The following EBNF describes the recursive-descent syntax accepted by
+`knot-parser` / `knot-lexer` (terminals in `"..."`, `*`/`+`/`?` repetition and
+optionality, `|` alternatives). It covers both the frozen 0.1 surface and the
+additive Stage A constructs; semantic restrictions are enforced later by Harmony
+Sema and lowering.
+
+```ebnf
+(* Lexical terminals *)
+ident           ::= [A-Za-z_] [A-Za-z0-9_]*
+int             ::= [0-9]+                              (* u64 range *)
+float           ::= [0-9]+ "." [0-9]+ ([eE] [+-]? [0-9]+)?
+                  | [0-9]+ [eE] [+-]? [0-9]+
+quote           ::= '"'
+string          ::= quote (char | escape)* quote
+bytes           ::= "b" quote (char | escape)* quote
+escape          ::= "\" ("n" | "r" | "t" | quote | "\")
+comment         ::= ("//" | "///" | "//!") char_non_nl* (* to end of line *)
+                  | "/*" ... "*/"                       (* must be closed *)
+char_non_nl     ::= (* any character other than newline *)
+
+(* Module and header declarations *)
+module          ::= "module" string ";" header_decl* item*
+header_decl     ::= effect_decl | capability_decl | budget_decl
+                  | import_decl | type_decl
+item            ::= material_decl | symbol_decl | meaning_decl
+                  | harmony_decl | function_decl
+                  | import_decl | type_decl
+effect_decl     ::= "effect" ident ";"
+capability_decl ::= "capability" string ident string cap_clause* ";"
+cap_clause      ::= "quota" int
+                  | "scope" string
+                  | "expiry" int
+                  | "delegation_policy" int             (* 0..=255 *)
+                  | "revocation_id" string
+                  | "authorized_by" string
+budget_decl     ::= "budget" "fuel" int "memory" int "timeout" int
+                    "input" int "output" int "capcalls" int ";"
+import_decl     ::= "import" string ";"
+
+(* Type declarations: `type` keeps both legacy shapes; `struct`/`enum` are explicit *)
+type_decl       ::= "type" ident (enum_arms | "{" (field | braced_variant)* "}")
+                  | "struct" ident "{" field* "}"
+                  | "enum" ident (enum_arms | "{" braced_variant* "}")
+enum_arms       ::= "=" variant_arm ("|" variant_arm)* ";"
+field           ::= ["property"] ident ":" type_expr ";"
+braced_variant  ::= ["property"] ident ["(" type_expr ")"] ";"
+variant_arm     ::= ident ["(" type_expr ")"]
+
+(* Three-source declarations *)
+material_decl   ::= "material" ident "{" material_item* "}"
+material_item   ::= property_decl | state_decl | effect_decl
+                  | provenance_decl | "type" type_expr ";"
+property_decl   ::= "property" ident ":" type_expr ["mutable"] ";"
+state_decl      ::= "state" ident ";"
+provenance_decl ::= "provenance" string string ";"
+symbol_decl     ::= "symbol" ident "{" symbol_item* "}"
+symbol_item     ::= "representation" ident ";"
+                  | "source" ident ";"
+                  | property_decl
+                  | "type" type_expr ";"
+meaning_decl    ::= "meaning" ident "{" meaning_item* "}"
+meaning_item    ::= "intent" string ";"
+                  | "scope" ident ";"
+                  | "priority" int ";"
+                  | "authority" ident ";"
+                  | "authorized_by" string ";"
+                  | "require_runtime_check" ["true" | "false"] ";"
+                  | "evidence" ident ";"
+                  | "condition" string ";"
+harmony_decl    ::= "harmony" harmony_kind ident "->" ident "{" harmony_item* "}"
+harmony_kind    ::= "material_symbol" | "symbol_meaning"
+                  | "material_meaning" | "cross_source"
+harmony_item    ::= "mapping" string ";" | "condition" string ";"
+
+(* Functions and statements *)
+function_decl   ::= "fn" ident "(" [param ("," param)*] ")" ["->" type_expr]
+                    "{" stmt* "}"
+param           ::= ident ":" type_expr
+stmt            ::= let_stmt | return_stmt | if_stmt
+let_stmt        ::= "let" ident [":" type_expr] "=" expr ";"
+return_stmt     ::= "return" [expr] ";"
+if_stmt         ::= "if" expr "{" stmt* "}"
+                    ["else" (if_stmt | "{" stmt* "}")]
+
+(* Expression precedence, lowest to highest; all binary operators left-associative *)
+expr            ::= or_expr
+or_expr         ::= and_expr ("||" and_expr)*
+and_expr        ::= eq_expr ("&&" eq_expr)*
+eq_expr         ::= rel_expr (("==" | "!=") rel_expr)*
+rel_expr        ::= add_expr (("<" | "<=" | ">" | ">=") add_expr)*
+add_expr        ::= mul_expr (("+" | "-") mul_expr)*
+mul_expr        ::= unary_expr (("*" | "/" | "%") unary_expr)*
+unary_expr      ::= "!" unary_expr | postfix_expr
+postfix_expr    ::= primary_expr ( "." (int | ident) | "[" expr "]" )*
+primary_expr    ::= int | float | string | bytes | "true" | "false"
+                  | ident ( "::" ident ["(" expr ")"]           (* enum variant *)
+                          | "(" [expr ("," expr)*] ")"         (* call / builtin *)
+                          | "{" [field_init ("," field_init)*] "}" (* struct pack *)
+                          | ε )
+                  | "hash" "(" expr ")"
+                  | "cap" "(" cap_ref "," expr ")"
+                  | "(" expr ["," expr]* [","] ")"             (* grouping or tuple *)
+                  | "[" [expr ("," expr)* [","]] "]"           (* array *)
+cap_ref         ::= int | string | ident                        (* index | id | operation *)
+field_init      ::= ident ":" expr
+
+(* Type expressions *)
+type_expr       ::= "&" type_expr
+                  | type_atom ["<" type_expr ("," type_expr)* ">"]
+type_atom       ::= ident
+                  | "(" [type_expr ("," type_expr)* [","]] ")"
+                  | "[" type_expr ";" int "]"
+```
+
+Notes on the grammar:
+
+* `struct` accepts `field` bodies only, `enum` accepts variant bodies only;
+  `type` accepts either shape but fields and variants cannot be mixed. The
+  `property` prefix on braced fields/variants is optional.
+* A single parenthesized expression without a trailing comma is grouping;
+  two or more elements form a tuple (`(T,)` with one element is `K101`). In
+  type expressions `(T)` is `T`, while `(T,)` is a one-element tuple.
+* `<...>` is accepted on any named `type_atom`: `Option<T>` and `Result<T, E>`
+  are normalized to their dedicated AST types (arity errors are `K101`), and
+  every other `Name<...>` becomes `StructuredType::Applied` and is rejected by
+  sema with `K301`. `&T` parses but is non-executable on both targets.
+* Soft keywords (`type`, `provenance`, `authorized_by`,
+  `require_runtime_check`, `struct`, `enum`) remain legal as identifiers in
+  name positions; `if` conditions disable struct-literal parsing so
+  `if flag { ... }` stays unambiguous.
+* Recursion is bounded by `MAX_DEPTH = 64`; syntax errors are recoverable
+  `K101` diagnostics, and untrusted-input ceilings are `K001` / `K101` as
+  described in the next section.
 
 ## Untrusted-input limits and deterministic builds
 
@@ -332,6 +503,16 @@ fn main() -> u64 {
 }
 ```
 
+* The same declarations can be spelled with explicit keywords:
+  `struct Point { property x: u64; property y: u64; }` and
+  `enum Shape { Circle(u64); Rect; }` (or
+  `enum Shape = Circle(u64) | Rect;`). Both normalize to legacy `type`
+  `TypeDecl` nodes, so KSIR, canonical hashes and golden vectors are identical.
+  Generic type arguments are parsed uniformly (`Option<T>`, `Result<T, E>`
+  normalize to the built-in types; other `Name<...>` produce
+  `StructuredType::Applied` and fail with `K301`), `else if` desugars to nested
+  `Stmt::If`, `>` is normalized to flipped `<`, and `///` / `//!` doc comments
+  are ignored by the lexer (see [Formal grammar (EBNF)](#formal-grammar-ebnf)).
 * `p.x`, `t.0`, `a[i]` project struct fields, tuple elements and array slots.
 * `case_of(e)` returns the enum variant index (`u64`);
   `payload_of(e, Enum::Variant)` projects the named variant payload.
@@ -410,6 +591,13 @@ binaries by 0.2 readers with `unsupported-format`. `lbm-compat` provides
 read-only `classify_sc_magic` / `sc_section_name` / `negotiate_sc_abi`
 classification that explicitly rejects cross-ABI negotiation while leaving all
 0.1 inspection behaviour unchanged.
+
+[ADR-035: KnotLang bounded loops and mutable local state proposal](../decisions/ADR-035-bounded-loops-proposal.md)
+is **proposed / NOT ADOPTED**: this round introduces no KnotLang-level bounded
+`for`/`while` syntax, no mutable local assignment, and no new `LBM02SC` opcodes
+or verifier rules. The accepted split remains a pure functional rule kernel
+plus a host-driven frame loop (see `examples/knotlang/06-snake-kernel/`); 0.1
+frozen protocol, Stage A and `pilot ready / production blocked` are unchanged.
 
 ### Production gate status
 
@@ -490,10 +678,11 @@ acceptance runner (`./scripts/examples.sh`, documented in
    parameters/returns; 144 oracle inputs, deterministic build and independent
    TCB evidence agreement, plus `K301` recursion rejection.
 
-Stage A rejects unbounded loops, mutable locals and I/O (§6 V8), so
-interactive programs follow this split: KnotLang compiles, independently
-verifies and executes the pure per-tick transition (typed JSON structured
-state in, structured `StepResult` out, with `abi_version: 2` and
+Stage A rejects unbounded loops, mutable locals and I/O (§6 V8; ADR-035 is
+`proposed / NOT ADOPTED`), so interactive programs follow this split:
+KnotLang compiles, independently verifies and executes the pure per-tick
+transition (typed JSON structured state in, structured `StepResult` out, with
+`abi_version: 2` and
 `semantic_contract_hash` evidence), while the host owns the event loop,
 rendering and runtime state. `let` bindings are materialised into
 `STORE_LOCAL`/`LOAD_LOCAL` slots and every `BranchIf` fallthrough is the

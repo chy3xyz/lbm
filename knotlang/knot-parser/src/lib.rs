@@ -153,6 +153,19 @@ fn canonical_type_name(expr: &TypeExpression) -> String {
                     stack.push(TypeTask::Node(inner));
                     true
                 }
+                StructuredType::Applied(name, args) => {
+                    if !bounded_push(&mut out, name) || !bounded_push(&mut out, "<") {
+                        break;
+                    }
+                    stack.push(TypeTask::Text(">"));
+                    for (index, item) in args.iter().enumerate().rev() {
+                        stack.push(TypeTask::Node(item));
+                        if index > 0 {
+                            stack.push(TypeTask::Text(", "));
+                        }
+                    }
+                    true
+                }
             },
             TypeTask::Text(text) => bounded_push(&mut out, text),
             TypeTask::ArraySuffix(len) => {
@@ -308,6 +321,8 @@ impl Parser<'_> {
                 Keyword::Provenance => "provenance".to_string(),
                 Keyword::AuthorizedBy => "authorized_by".to_string(),
                 Keyword::RequireRuntimeCheck => "require_runtime_check".to_string(),
+                Keyword::Struct => "struct".to_string(),
+                Keyword::Enum => "enum".to_string(),
                 _ => unreachable!("soft keyword expected"),
             },
             _ => unreachable!("soft keyword expected"),
@@ -358,6 +373,8 @@ impl Parser<'_> {
                     | Keyword::Module
                     | Keyword::Type
                     | Keyword::Import
+                    | Keyword::Struct
+                    | Keyword::Enum
             )
         ) || matches!(self.kind(), TokenKind::Eof)
     }
@@ -418,6 +435,8 @@ impl Parser<'_> {
                     | Keyword::Budget
                     | Keyword::Import
                     | Keyword::Type
+                    | Keyword::Struct
+                    | Keyword::Enum
             )
         ) {
             let before = self.pos;
@@ -448,7 +467,9 @@ impl Parser<'_> {
                         self.skip_to_stmt_boundary();
                     }
                 }
-                TokenKind::Keyword(Keyword::Type) => {
+                TokenKind::Keyword(Keyword::Type)
+                | TokenKind::Keyword(Keyword::Struct)
+                | TokenKind::Keyword(Keyword::Enum) => {
                     if let Some(decl) = self.parse_type_decl() {
                         type_decls.push(decl);
                     } else {
@@ -496,7 +517,9 @@ impl Parser<'_> {
                         imports.push(decl);
                     }
                 }
-                TokenKind::Keyword(Keyword::Type) => {
+                TokenKind::Keyword(Keyword::Type)
+                | TokenKind::Keyword(Keyword::Struct)
+                | TokenKind::Keyword(Keyword::Enum) => {
                     if let Some(decl) = self.parse_type_decl() {
                         type_decls.push(decl);
                     }
@@ -690,32 +713,50 @@ impl Parser<'_> {
         let atom = self.parse_type_atom()?;
         if self.at_punct(Punct::Lt) {
             self.bump(); // <
-            match &atom.kind {
-                StructuredType::Base(name) if name == "Option" => {
-                    let value = self.parse_type_expression()?;
-                    let close = self.expect_punct_span(Punct::Gt, ">")?;
-                    return Some(TypeExpression {
-                        kind: StructuredType::Option(Box::new(value.kind)),
-                        span: Span::new(self.source.id, start.start, close.end),
-                    });
-                }
-                StructuredType::Base(name) if name == "Result" => {
-                    let ok = self.parse_type_expression()?;
-                    if !self.expect_punct(Punct::Comma, ",") {
-                        return None;
-                    }
-                    let err = self.parse_type_expression()?;
-                    let close = self.expect_punct_span(Punct::Gt, ">")?;
-                    return Some(TypeExpression {
-                        kind: StructuredType::Result(Box::new(ok.kind), Box::new(err.kind)),
-                        span: Span::new(self.source.id, start.start, close.end),
-                    });
-                }
-                _ => {
-                    self.error("expected `Option` or `Result` before `<`", atom.span);
-                    return None;
+            let mut args = Vec::new();
+            loop {
+                args.push(self.parse_type_expression()?);
+                if !self.eat_punct(Punct::Comma) {
+                    break;
                 }
             }
+            let close = self.expect_punct_span(Punct::Gt, ">")?;
+            let span = Span::new(self.source.id, start.start, close.end);
+            return match &atom.kind {
+                StructuredType::Base(name) if name == "Option" && args.len() != 1 => {
+                    self.error("`Option` expects exactly 1 type argument", span);
+                    None
+                }
+                StructuredType::Base(name) if name == "Result" && args.len() != 2 => {
+                    self.error("`Result` expects exactly 2 type arguments", span);
+                    None
+                }
+                StructuredType::Base(name) if name == "Option" => Some(TypeExpression {
+                    kind: StructuredType::Option(Box::new(args.pop().expect("arity checked").kind)),
+                    span,
+                }),
+                StructuredType::Base(name) if name == "Result" => {
+                    let mut it = args.into_iter();
+                    Some(TypeExpression {
+                        kind: StructuredType::Result(
+                            Box::new(it.next().expect("arity checked").kind),
+                            Box::new(it.next().expect("arity checked").kind),
+                        ),
+                        span,
+                    })
+                }
+                StructuredType::Base(name) => Some(TypeExpression {
+                    kind: StructuredType::Applied(
+                        name.clone(),
+                        args.into_iter().map(|arg| arg.kind).collect(),
+                    ),
+                    span,
+                }),
+                _ => {
+                    self.error("expected a named type before `<`", atom.span);
+                    None
+                }
+            };
         }
         Some(atom)
     }
@@ -730,7 +771,9 @@ impl Parser<'_> {
                 Keyword::Type
                 | Keyword::Provenance
                 | Keyword::AuthorizedBy
-                | Keyword::RequireRuntimeCheck,
+                | Keyword::RequireRuntimeCheck
+                | Keyword::Struct
+                | Keyword::Enum,
             ) => {
                 let name = self.soft_word_text();
                 let span = self.bump().span;
@@ -800,9 +843,21 @@ impl Parser<'_> {
 
     fn parse_type_decl(&mut self) -> Option<TypeDecl> {
         let start = self.span();
-        self.bump(); // type
+        // Explicit `struct` / `enum` keywords normalize to the same `TypeDecl`
+        // shape as legacy `type`, so KSIR, canonical hashes and golden vectors
+        // are byte-identical.
+        let explicit = match self.kind() {
+            TokenKind::Keyword(Keyword::Struct) => Some(true),
+            TokenKind::Keyword(Keyword::Enum) => Some(false),
+            _ => None,
+        };
+        self.bump(); // type / struct / enum
         let name = self.expect_ident("type name")?;
-        if self.eat_punct(Punct::Eq) {
+        if explicit == Some(true) && !self.at_punct(Punct::LBrace) {
+            self.error("expected `{` for `struct` declaration", self.span());
+            return None;
+        }
+        if explicit != Some(true) && self.eat_punct(Punct::Eq) {
             let mut variants = Vec::new();
             loop {
                 let variant_start = self.span();
@@ -848,6 +903,10 @@ impl Parser<'_> {
                 break;
             };
             if self.at_punct(Punct::Colon) {
+                if explicit == Some(false) {
+                    self.error("expected enum variant, not a struct field", decl_name.span);
+                    break;
+                }
                 if kind == Some(true) {
                     self.error(
                         "cannot mix struct fields and enum variants in one type declaration",
@@ -870,6 +929,13 @@ impl Parser<'_> {
                     span: Span::new(self.source.id, decl_start.start, decl_end),
                 });
             } else {
+                if explicit == Some(true) {
+                    self.error(
+                        "expected struct field `name: Type;`, not an enum variant",
+                        decl_name.span,
+                    );
+                    break;
+                }
                 if kind == Some(false) {
                     self.error(
                         "cannot mix struct fields and enum variants in one type declaration",
@@ -1312,10 +1378,15 @@ impl Parser<'_> {
                 let then_body = self.parse_block_body();
                 self.expect_punct(Punct::RBrace, "}");
                 let else_body = if self.eat_keyword(Keyword::Else) {
-                    self.expect_punct(Punct::LBrace, "{");
-                    let body = self.parse_block_body();
-                    self.expect_punct(Punct::RBrace, "}");
-                    body
+                    if self.at_keyword(Keyword::If) {
+                        let inner = self.parse_stmt()?;
+                        vec![inner]
+                    } else {
+                        self.expect_punct(Punct::LBrace, "{");
+                        let body = self.parse_block_body();
+                        self.expect_punct(Punct::RBrace, "}");
+                        body
+                    }
                 } else {
                     Vec::new()
                 };
@@ -1398,30 +1469,30 @@ impl Parser<'_> {
         Some(lhs)
     }
 
-    /// `<`, `<=`, `>` and `>=` (left-associative). `a > b` is desugared to
-    /// `b < a` so the AST keeps one ordering primitive (§5.5).
+    /// `<`, `<=`, `>` and `>=` (left-associative). The AST preserves `>` as
+    /// `BinOp::Gt`; lowering flips it to `<` so KSIR and canonical hashes stay
+    /// identical to the frozen 0.1 encoding (§5.5).
     fn parse_relational(&mut self) -> Option<Expr> {
         let mut lhs = self.parse_additive()?;
         loop {
-            let (op, flipped) = if self.eat_punct(Punct::Lt) {
-                (BinOp::Lt, false)
+            let op = if self.eat_punct(Punct::Lt) {
+                BinOp::Lt
             } else if self.eat_punct(Punct::LtEq) {
-                (BinOp::Le, false)
+                BinOp::Le
             } else if self.eat_punct(Punct::Gt) {
-                (BinOp::Lt, true)
+                BinOp::Gt
             } else if self.eat_punct(Punct::GtEq) {
-                (BinOp::Ge, false)
+                BinOp::Ge
             } else {
                 break;
             };
             let start = lhs.span();
             let rhs = self.parse_additive()?;
             let span = Span::new(self.source.id, start.start, rhs.span().end);
-            let (left, right) = if flipped { (rhs, lhs) } else { (lhs, rhs) };
             lhs = Expr::Binary {
                 op,
-                lhs: Box::new(left),
-                rhs: Box::new(right),
+                lhs: Box::new(lhs),
+                rhs: Box::new(rhs),
                 span,
             };
         }
@@ -1519,7 +1590,8 @@ impl Parser<'_> {
                 self.bump();
                 Expr::Bytes(bytes, span)
             }
-            TokenKind::Ident(name) => {
+            TokenKind::Ident(_) | TokenKind::Keyword(Keyword::Struct | Keyword::Enum) => {
+                let name = self.soft_word_text();
                 self.bump();
                 if self.at_punct(Punct::ColonColon) {
                     self.parse_enum_make(name, span)?
@@ -1544,12 +1616,33 @@ impl Parser<'_> {
             TokenKind::Keyword(Keyword::Cap) => {
                 self.bump();
                 self.expect_punct(Punct::LParen, "(");
-                let index = u32::try_from(self.expect_int("capability index")?).unwrap_or(u32::MAX);
+                let (index, capability) = match self.token().kind.clone() {
+                    TokenKind::Int(value) => {
+                        self.bump();
+                        (u32::try_from(value).unwrap_or(u32::MAX), None)
+                    }
+                    TokenKind::Str(id) => {
+                        self.bump();
+                        (0, Some(CapabilityRef::Id(id)))
+                    }
+                    TokenKind::Ident(operation) => {
+                        self.bump();
+                        (0, Some(CapabilityRef::Operation(operation)))
+                    }
+                    _ => {
+                        self.error(
+                            "expected a capability index, quoted capability id or operation name",
+                            self.span(),
+                        );
+                        (0, None)
+                    }
+                };
                 self.expect_punct(Punct::Comma, ",");
                 let arg = self.parse_expr()?;
                 self.expect_punct(Punct::RParen, ")");
                 Expr::CapCall {
                     index,
+                    capability,
                     arg: Box::new(arg),
                     span: Span::new(self.source.id, span.start, self.span().end),
                 }

@@ -10,6 +10,21 @@ with every entry.
 
 ### Added
 
+- **Symbolic capability references and syntax ergonomics (P0–P3).**
+  `cap("cap-id", expr)` and `cap(OPERATION, expr)` bind against the merged
+  capability table in `knot-sema`, eliminating declaration-order coupling
+  (including across modules) while keeping numeric `cap(index, expr)` fully
+  compatible; unknown or ambiguous names fail closed with `K201`. Explicit
+  `struct` / `enum` declarations normalize to the existing `TypeDecl` shape,
+  `<...>` type arguments are parsed generically (`Option`/`Result` remain the
+  only executable built-ins, other applications report `K301`), `BinOp::Gt` is
+  preserved in the AST and flipped to `<` during sema so KSIR stays byte-stable,
+  `else if` desugars to nested `Stmt::If`, and `///` / `//!` doc comments are
+  skipped by the lexer. Added `docs/decisions/ADR-035-bounded-loops-proposal.md`
+  (`proposed / NOT ADOPTED`), a formal EBNF grammar in the KnotLang guide,
+  `docs/guide/TEST-CASES.md` (82 cases), and 14 parser/end-to-end syntax tests.
+  Both golden-vector digests and all frozen 0.1 canonical hashes remain
+  unchanged; 844 tests passing.
 - **Canonical JSON hex prefix enforcement and allocation-free typed input
   validation in Stage A.** `lbm_sc_core::parse_typed_inputs` now requires the
   `"0x"` prefix on every `bytes` and `hash256` JSON string (bare hex and `"0X"`

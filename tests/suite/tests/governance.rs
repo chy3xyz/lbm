@@ -1627,7 +1627,7 @@ fn production_evidence_tooling_is_recorded() {
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("ADR-031"));
     assert!(roadmap.contains("Production validation evidence tooling (ADR-031)"));
-    assert!(roadmap.contains("830 passing"));
+    assert!(roadmap.contains("844 passing"));
     let gate_doc = read("docs/security/RELEASE-GATE.md");
     for needle in [
         "Optional evidence promotion",
@@ -1766,13 +1766,13 @@ fn trust_hardening_batch_is_recorded() {
 
     let readme = read("README.md");
     assert!(readme.contains("ADR-032"));
-    assert!(readme.contains("830 tests"));
+    assert!(readme.contains("844 tests"));
     let changelog = read("CHANGELOG.md");
     assert!(changelog.contains("0.1.1 trust-hardening batch (ADR-032)"));
     assert!(changelog.contains("431 total"));
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("0.1.1 trust-hardening batch (ADR-032)"));
-    assert!(roadmap.contains("830 passing"));
+    assert!(roadmap.contains("844 passing"));
 }
 
 #[test]
@@ -1860,13 +1860,13 @@ fn capability_demo_scenarios_and_sc_benchmark_gate() {
 
     let readme = read("README.md");
     assert!(readme.contains("docs/guide/DEMO-SCENARIOS.md"));
-    assert!(readme.contains("830 tests"));
+    assert!(readme.contains("844 tests"));
     assert!(readme.contains("./scripts/bench-sc.sh 2.0"));
     let changelog = read("CHANGELOG.md");
     assert!(changelog.contains("lbm-sc-bench"));
     assert!(changelog.contains("Stage A same-named and permuted helper parameters"));
     let roadmap = read("docs/ROADMAP-production.md");
-    assert!(roadmap.contains("830 passing"));
+    assert!(roadmap.contains("844 passing"));
     assert!(roadmap.contains("Capability demo scenarios"));
     assert!(
         read("docs/guide/KNOTLANG.md").contains("Capability demos and 0.2 performance baseline")
@@ -2203,4 +2203,42 @@ fn single_pass_canonical_encoding_and_binding_reuse() {
             .contains("byte_and_module_verification_agree_with_single_pass_binding")
     );
     assert!(read("CHANGELOG.md").contains("Single-pass canonical encoding"));
+}
+
+#[test]
+fn knotlang_syntax_ergonomics_and_bounded_loops_adr() {
+    let ast = read("knotlang/knot-ast/src/lib.rs");
+    assert!(ast.contains("pub enum CapabilityRef"));
+    assert!(ast.contains("Applied(String, Vec<StructuredType>)"));
+    assert!(ast.contains("/// `>` (preserved in the AST"));
+    let lexer = read("knotlang/knot-lexer/src/lib.rs");
+    assert!(lexer.contains("\"struct\" => Self::Struct"));
+    assert!(lexer.contains("\"enum\" => Self::Enum"));
+    let parser = read("knotlang/knot-parser/src/lib.rs");
+    assert!(parser.contains("expected a capability index, quoted capability id or operation name"));
+    assert!(parser.contains("expected `{` for `struct` declaration"));
+    assert!(parser.contains("self.at_keyword(Keyword::If)"));
+    assert!(parser.contains("`Option` expects exactly 1 type argument"));
+    let sema = read("knotlang/knot-sema/src/expr.rs");
+    assert!(sema.contains("CapabilityRef::Id(id)"));
+    assert!(sema.contains("CapabilityRef::Operation(operation)"));
+    assert!(sema.contains("if *op == BinOp::Gt"));
+    assert!(
+        read("knotlang/knot-sema/src/lib.rs")
+            .contains("generic type `{name}<...>` is not supported")
+    );
+    assert!(
+        read("tests/suite/tests/knotlang_syntax.rs")
+            .contains("symbolic_capability_binding_survives_declaration_reordering")
+    );
+    assert!(
+        read("knotlang/knot-parser/tests/syntax.rs")
+            .contains("gt_is_preserved_in_ast_with_source_operand_order")
+    );
+    let adr = read("docs/decisions/ADR-035-bounded-loops-proposal.md");
+    assert!(adr.contains("NOT ADOPTED"));
+    assert!(adr.contains("06-snake-kernel"));
+    assert!(read("docs/guide/TEST-CASES.md").contains("TC-FE-12"));
+    assert!(read("docs/guide/TEST-CASES.md").contains("TC-AU-07"));
+    assert!(read("CHANGELOG.md").contains("Symbolic capability references"));
 }

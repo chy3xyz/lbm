@@ -1,0 +1,172 @@
+# KnotLang 测试用例表
+
+本表按 ARCH-003 §13.1 的测试分层、ADR-034 的双 ABI 边界与 ADR-035（proposed / NOT ADOPTED）的治理边界组织，覆盖 0.1 冻结协议、0.2 Semantic Contract Stage A 及本轮归一化到既有 AST/KSIR 边界的语法改进。目标是让每条用例都有**明确输入、可判定的预期结果和可复现的自动化锚点**，避免「只测通过路径」或「用编译器自证」。
+
+## 使用约定
+
+| 字段 | 约定 |
+|---|---|
+| 场景类型 | 正常 / 边界 / 异常 / 权限 / 兼容 / 回归 |
+| 优先级 | P0 阻断放行；P1 核心能力；P2 重要边界；P3 补充覆盖 |
+| 预期结果 | 明确到诊断码、trap 分类、退出码、哈希字段或证据字段 |
+| 自动化锚点 | 仓库内真实向量 ID、测试函数名或脚本；未自动化者标注「手工」 |
+| 判定原则 | `ok:false ⇒ exit 1`；每个正向用例必须配对应 fail-closed 负例；不得用单实现自证 |
+
+**锚点路径缩写**：表中 `knot-cli/tests/cli.rs`、`knot-parser/tests/syntax.rs` 指 `knotlang/` 下同名路径；`knotlang.rs`、`knotlang_syntax.rs`、`knotlang_differential.rs`、`knotlang_sc_differential.rs`、`governance.rs`、`release_gate.rs`、`fuzz_smoke.rs`、`knotlang_fuzz.rs` 均指 `tests/suite/tests/` 下同名文件；`E1`–`E7`、`S1`–`S3` 分别指 `scripts/examples.sh` 与 `scripts/demo-scenarios.sh` 中的场景。
+
+## 执行入口
+
+```sh
+./scripts/check.sh                                  # 提交前全量门禁
+./scripts/examples.sh                               # E1–E7 场景化验收
+./scripts/demo-scenarios.sh --scenario all           # S1–S3 能力 demo
+./scripts/bench.sh 10.0 && ./scripts/bench-sc.sh 10.0 # 双栈性能门禁
+./scripts/fuzz-targets.sh 60                        # 12 个 cargo-fuzz 目标
+```
+
+---
+
+## A. 前端、类型与诊断（TC-FE）
+
+| ID | 场景 | 输入 / 前置条件 | 预期结果 | 自动化锚点 | 优先级 |
+|---|---|---|---|---|---|
+| TC-FE-01 | 正常 | 合法三源 `u64` 程序、`hello.knot` | `check/explain/inspect/build/verify/run` 全通过，H1–H7 `Valid` | `knot-cli/tests/cli.rs::all_six_commands_work`；`knotlang.json::compile/operators` | P0 |
+| TC-FE-02 | 异常 | 表达式中出现非法字符 | `K001`（Lexical），带精确 `file:line:column` | `knotlang.json::diagnostic/lexical-k001`；`tests/suite/tests/knotlang.rs::diagnostic_K001_lexical_error` | P1 |
+| TC-FE-03 | 异常 | 语句缺少分号 | `K101`（Syntax），Span 指向出错 token | `knotlang.json::diagnostic/syntax-k101`；`diagnostic_K101_syntax_error` | P1 |
+| TC-FE-04 | 异常 | 引用未声明标识符 | `K201`（Resolution） | `knotlang.json::diagnostic/unresolved-name-k201`；`diagnostic_K201_name_resolution_error` | P1 |
+| TC-FE-05 | 异常 | `u64 + bool` 严格类型冲突 | `K301`（Type） | `knotlang.json::diagnostic/type-mismatch-k301`；`knotlang-0.2.json::diagnostic/type-mismatch-k301` | P0 |
+| TC-FE-06 | 边界 | 源码超过 4 MiB 上限 | 词法分析前拒绝，`K001` | `knotlang.json::diagnostic/source-size-k001` | P1 |
+| TC-FE-07 | 边界 | token > 20000、嵌套深度 > 64、字面量 > 64 KiB | fail-closed，返回稳定诊断码且不 panic | `knot-lexer/tests/lexer.rs`；`knot-parser/tests/parser_corpus.rs`；`tests/suite/tests/knotlang_fuzz.rs` | P2 |
+| TC-FE-08 | 兼容 | 0.1 目标下使用 `struct` 值级类型或 `string` 返回 | `K301` DEFERRED，消息含 `ADR-034` 与 `--target lbm02-sc`，`ok:false ⇒ exit 1` | `knotlang.json::diagnostic/deferred-struct-value-k301`、`diagnostic/deferred-base-type-k301`；`E5` | P0 |
+| TC-FE-09 | 正常 | `knot explain` 无文件参数 | 输出 14 个稳定诊断码 K001–K1001 与固定描述 | `knot-cli/tests/cli.rs::explain_without_file_prints_stable_catalog`、`explain_catalog_includes_descriptions`；`knotlang.rs::diagnostic_catalog_is_stable` | P1 |
+| TC-FE-10 | 正常 | 触发带关联位置的诊断 | JSON 含 `related_locations` 与精确 Span | `knot-cli/tests/cli.rs::diagnostic_json_includes_related_locations` | P2 |
+| TC-FE-11 | 边界 | Stage A `let` 声明复合类型 `[Receipt; 2]` | `TypeExpr.structured` 被保留并正确解析，不报 `K301` | `tests/suite/tests/knotlang_sc_differential.rs::stage_a_local_composite_types_resolve_declared_elements` | P1 |
+| TC-FE-12 | 兼容 | 显式 `struct Name { property x: T; }`（含省略 `property`）、`enum Name = A(T) \| B;` 与 `enum Name { A(T); B; }` 对比旧 `type` 写法；`struct` 含变体 / `enum` 含字段 / 混写 | 三种显式写法归一化为同一 `TypeDecl`，Stage A 模块 `type_table`/`constant_pool` 与 opcode 序列逐项相等；形态错误报 `K101`（`expected struct field` / `expected enum variant`） | `knotlang_syntax.rs::explicit_struct_and_enum_keywords_match_legacy_type_declarations`；`knot-parser/tests/syntax.rs::struct_and_enum_declarations_normalize_to_type_decls` | P1 |
+| TC-FE-13 | 异常 | `<...>` 通用类型参数：`Option<u64>`、`Result<u64, bytes>`、`Box<u64>`、`Option<u64, bool>`；`&T` 在 0.1 / 0.2 下使用 | `Option`/`Result` 归一化到既有类型并编译通过；其他 `Name<...>` 产出 `StructuredType::Applied`，sema 报 `K301`（仅内置 `Option<T>`/`Result<T, E>`）；`Option` 元数错误报 `K101`；`&T` 两代均不可执行（`K301`） | `knotlang_syntax.rs::generic_type_arguments_normalize_builtins_and_reject_applied_types`；`knot-parser/tests/syntax.rs::generic_type_arguments_parse_into_builtins_and_applied` | P1 |
+| TC-FE-14 | 回归 | `4096 > b` 与等价 `b < 4096` 编译对比 | AST 保留 `BinOp::Gt` 且操作数保持源码顺序（`7 > 3`）；sema 翻转为 `b < 4096`，canonical LBM binary、`binary_hash` 与 `semantic_contract_hash` 完全相等 | `knotlang_syntax.rs::ast_preserves_gt_and_ksir_matches_flipped_lt`；`knot-parser/tests/syntax.rs::gt_is_preserved_in_ast_with_source_operand_order` | P2 |
+| TC-FE-15 | 兼容 | `if ... else if ... else ...` 与显式嵌套 `else { if ... }` 编译对比 | `else if` 归一化为 `else_body` 中的单个嵌套 `Stmt::If`，canonical LBM binary 与 `binary_hash` 完全相等 | `knotlang_syntax.rs::else_if_sugar_matches_nested_else_blocks`；`knot-parser/tests/syntax.rs::else_if_normalizes_to_nested_if_statement` | P3 |
+| TC-FE-16 | 边界 | 源码头加入 `//!` 模块文档与 `///` 条目文档注释 | 词法器跳过 `///`/`//!`（与 `//`、`/* ... */` 一致），解析零诊断，canonical LBM binary 与 `binary_hash` 不变 | `knotlang_syntax.rs::documentation_comments_do_not_affect_canonical_binary`；`knot-parser/tests/syntax.rs::doc_comments_are_skipped` | P3 |
+
+## B. 三源模型与 Harmony（TC-HM）
+
+| ID | 场景 | 输入 / 前置条件 | 预期结果 | 自动化锚点 | 优先级 |
+|---|---|---|---|---|---|
+| TC-HM-01 | 正常 | T1：物、象、义均合法，H1–H7 全成立 | Harmony `Valid`；`explain` 输出 H1–H7 | `tests/suite/tests/knotlang.rs::T1_legal_three_source_program`；`E1` | P0 |
+| TC-HM-02 | 异常 | T2：象声明映射到物的类型不兼容 | `K701`（H4） | `knotlang.rs::T2_material_symbol_mapping_error`；`knotlang.json::diagnostic/harmony-h4-k701` | P0 |
+| TC-HM-03 | 异常 | T3：象义赋义缺少符合条件的规则 | `K702`（H5） | `knotlang.rs::T3_symbol_meaning_assignment_error`；`knotlang.json::diagnostic/harmony-h5-k702` | P0 |
+| TC-HM-04 | 异常 | T4：义要求的物状态与声明冲突 | `K703`（H6）或 `Undetermined`（依规则） | `knotlang.rs::T4_material_meaning_conflict`；`knotlang.json::diagnostic/harmony-h6-k703` | P0 |
+| TC-HM-05 | 异常 | 物缺状态 / 象属性类型不可执行 / 全局关系不一致 | 分别 `K401`（H1）、`K501`（H2）、`K704`（H7） | `knotlang.json::diagnostic/material-k401`、`symbol-k501`、`harmony-h7-k704`；`knotlang.rs::diagnostic_K401_material_definition_incomplete`、`diagnostic_K501_symbol_mapping_incomplete`、`diagnostic_K704_global_harmony_failure` | P1 |
+| TC-HM-06 | 异常 | T6：关系依赖运行时外部事实 | `Undetermined`，不得产出可执行模块 | `knotlang.rs::T6_undetermined_semantics_are_never_promoted`；`E5`；`sc/lbm-sc-verifier/src/tests.rs::v6_rejects_invalid_and_undetermined_statuses` | P0 |
+| TC-HM-07 | 权限 | 义声明直接断言 `Verified` authority | `K601`（H3），不因声明而获得权限 | `knotlang.json::diagnostic/meaning-k601`；`knotlang.rs::verified_authority_is_rejected_by_compiler`；`E5` | P0 |
+| TC-HM-08 | 权限 | 自然语言 `intent`/`mapping`/`condition` 试图授权 | 拒绝，不能替代显式关系与授权 | `sc/lbm-sc-verifier/src/tests.rs::v6_rejects_asserted_authority_and_natural_language_authorization` | P0 |
+| TC-HM-09 | 正常 | `knot explain` 带源码 | 输出 H1–H7 对应关系与诊断解释 | `knot-cli/tests/cli.rs::explain_with_file_reports_code_explanations`；`E1` | P2 |
+| TC-HM-10 | 兼容 | 0.2 模块 V6 校验 H1–H7 证据 | 拒绝 `Invalid`/`Undetermined` 与断言 authority | `sc/lbm-sc-verifier/src/tests.rs::v6_requires_h1_through_h7_relation_evidence`、`v6_accepts_equivalent_harmony_names` | P1 |
+
+## C. 能力授权与权限（TC-AU）
+
+| ID | 场景 | 输入 / 前置条件 | 预期结果 | 自动化锚点 | 优先级 |
+|---|---|---|---|---|---|
+| TC-AU-01 | 权限 | T5：程序要求 `FILE_READ` 副作用，默认纯策略 | `K1001`，含 `EffectNotAllowed`/`CapabilityNotAllowed`，`ok:false ⇒ exit 1` | `knotlang.rs::T5_capability_missing`；`knotlang.json::diagnostic/capability-ungranted-k1001`；`E2` | P0 |
+| TC-AU-02 | 正常 | 显式 `--effect` + `--grant` 匹配策略 | `build`/`verify` 通过，policy hash 一致 | `E2`；`knotlang.json::compile/cap-authorization` | P0 |
+| TC-AU-03 | 权限 | 已授权二进制在缺少 grant 时 `verify` | `K1001` 拒绝（`verify` 与 `build` 策略必须一致） | `E2`（`verify-without-grant.json`） | P0 |
+| TC-AU-04 | 权限 | 策略已授予但宿主为 `DenyAllHost` | 运行时 `CAPABILITY_DENIED`，`ok:false` | `E2`；`knotlang.rs::cap_builtin_requires_matching_host_grant_and_deny_all_host` | P0 |
+| TC-AU-05 | 权限 | 0.2 V7：未声明 effect 或 grant 未覆盖 CapCall | fail-closed 拒绝 | `sc/lbm-sc-verifier/src/tests.rs::v7_rejects_undeclared_effects_and_unlisted_grants`、`v7_checks_capcall_indices_and_grant_coverage` | P0 |
+| TC-AU-06 | 边界 | `--host-grant` 格式错误或超上限 | 拒绝，不静默忽略 | `knot-cli/tests/cli.rs::host_grant_option_is_accepted_and_bounded` | P2 |
+| TC-AU-07 | 异常 | `cap("cap-read", b"...")` 按 `CapabilityDecl.id`、`cap(FILE_READ, b"...")` 按唯一 `operation`；未知 id、未知 operation、多个同 operation 的歧义引用 | 符号引用解析到合并后能力表对应下标；未知 id/operation 或歧义均报 `K201`（歧义提示改用带引号 id），`ok:false ⇒ exit 1` | `knotlang_syntax.rs::symbolic_capability_id_operation_and_index_are_hash_identical`、`symbolic_capability_rejects_missing_and_ambiguous_targets`；`knot-parser/tests/syntax.rs::cap_accepts_index_quoted_id_and_operation` | P0 |
+| TC-AU-08 | 兼容 | `cap(0, b"...")` 数字下标与 `cap("cap-read", b"...")` / `cap(FILE_READ, b"...")` 等价；交换 `capability` 声明顺序 | 三种写法生成的 KSIR `CapCall.index` 指向同一 `CapabilitySpec`，canonical LBM binary、`binary_hash` 与 `semantic_contract_hash` 全等；顺序变化不改写符号引用目标 | `knotlang_syntax.rs::symbolic_capability_id_operation_and_index_are_hash_identical`、`symbolic_capability_binding_survives_declaration_reordering` | P0 |
+
+## D. 多文件模块链接（TC-MM）
+
+| ID | 场景 | 输入 / 前置条件 | 预期结果 | 自动化锚点 | 优先级 |
+|---|---|---|---|---|---|
+| TC-MM-01 | 正常 | 3 模块 `import` 拓扑链接 | DFS 后序 `["policy","math","knot.examples.multi_module"]`，6 组 oracle 一致 | `E3`；`knotlang.rs::multi_module_linking_merges_all_declarations_into_one_binary` | P0 |
+| TC-MM-02 | 正常 | 0.2 Stage A 跨模块 `Point` struct 与函数链接 | 哈希确定，输出与 Rust oracle 一致 | `E4`；`knot-cli/tests/cli.rs::stage_a_multi_module_links_cross_module_struct_types_deterministically` | P0 |
+| TC-MM-03 | 异常 | 循环导入 `cycle_a.knot` / `cycle_b.knot` | `K201` fail-closed，不死锁 | `knotlang.json::fixture/errors/cycle_a`、`fixture/errors/cycle_b`；`knot-cli/tests/cli.rs::circular_import_reports_k201` | P0 |
+| TC-MM-04 | 异常 | 缺失导入 / 模块名不匹配 / 名称不一致 | `K201`，带精确来源位置与 `related_locations` | `knotlang.json::fixture/errors/missing_import`、`wrong_name`、`name_mismatch`；`knot-cli/tests/cli.rs::missing_import_reports_k201_with_exact_location`、`module_name_mismatch_reports_k201_with_related_location` | P1 |
+| TC-MM-05 | 异常 | 路径穿越 `../`、重复声明、重复模块名、重复 `main` | `K201` fail-closed | `knotlang.json::fixture/errors/traversal`、`dup`、`duplicate_main`、`duplicate_module_name`、`same_name`；`knot-cli/tests/cli.rs::path_traversal_imports_fail_closed`、`duplicate_declaration_across_modules_reports_k201` | P0 |
+| TC-MM-06 | 回归 | 修改传递依赖 `base.knot` 后重新构建 | `source_hash`/`ksir_hash`/`module_hash`/`semantic_contract_hash` 全部变化，输出随之变化 | `E3`；`knot-cli/tests/cli.rs::multi_module_rebuild_is_deterministic_and_dependency_change_changes_hashes`；`knotlang.rs::multi_module_deterministic_rebuild_and_dependency_hash_propagation` | P0 |
+| TC-MM-07 | 边界 | `--module-path` 重复指定、文件数 > 64、总源码 > 4 MiB、深度 > 32 | 合法路径正常合并；越限 fail-closed | `knot-cli/tests/cli.rs::module_path_is_repeatable_and_rejects_missing_value`；`knotlang.rs::multi_module_module_paths_and_resource_limits_are_enforced` | P2 |
+| TC-MM-08 | 兼容 | `.knot` 夹具 CRLF 与 LF 换行 | canonical 摘要一致，不漂移 | `knotlang/knot-vectors/src/cases.rs`；`scripts/check.sh`（`knot-vectors --check --replay`） | P1 |
+| TC-MM-09 | 兼容 | 跨模块 `import` 合并后按 `cap("id", e)` / `cap(OP, e)` 引用能力，并调换能力声明次序 | 符号引用在合并后的能力表解析，与声明及模块顺序无关；KSIR `CapCall.index` 指向目标 `CapabilitySpec`，不产生 `K201` 误报或静默改绑；两套 golden vectors 摘要零漂移 | `knotlang_syntax.rs::symbolic_capability_binding_survives_declaration_reordering`；`knotlang.rs::multi_module_linking_merges_all_declarations_into_one_binary`；`E3`；`scripts/check.sh` | P1 |
+
+## E. 确定性构建与执行证据（TC-DT）
+
+| ID | 场景 | 输入 / 前置条件 | 预期结果 | 自动化锚点 | 优先级 |
+|---|---|---|---|---|---|
+| TC-DT-01 | 正常 | T8：同源码与环境重复构建两次 | `binary_hash`/`ksir_hash`/`source_hash` 完全一致 | `knotlang.rs::T8_deterministic_build`；`knot-cli/tests/cli.rs::build_is_deterministic`；`E1/E3/E4` | P0 |
+| TC-DT-02 | 正常 | 重复 `run` 同一二进制与输入 | `evidence_digest` 一致，`timestamp: 0` | `E1/E4/S1`；`scripts/demo-scenarios.sh`（`r7` vs `r7b`） | P0 |
+| TC-DT-03 | 正常 | `build` 与 `verify` 与 `run` 证据交叉核对 | `module_hash` 三处一致；0.1 `verifier_version = lbm-verifier/0.1.0` | `E1`；`knot-cli/tests/cli.rs::run_reports_structured_execution_evidence` | P0 |
+| TC-DT-04 | 正常 | 0.2 `check/build/inspect/verify/run` + `lbm-sc-cli` | `abi_version: 2`、`module_hash`、`semantic_contract_hash`、`outputs_digest`、`evidence_digest` 全一致 | `E4`；`S1`；`scripts/demo-scenarios.sh` | P0 |
+| TC-DT-05 | 回归 | 两套 golden vectors `--check --replay` | 0.1 digest `ca646fdb…`（36 向量）、0.2 `3abb2343…`（24 向量）不变 | `scripts/check.sh`（`knot-vectors` 两次调用） | P0 |
+| TC-DT-06 | 正常 | 0.2 `inspect` 源码视图、二进制视图、TCB 视图 | `entry_signature` 与 `input_template` 三处一致，模板可直接送入两套 CLI 运行 | `knot-cli/tests/cli.rs::stage_a_inspect_exposes_entry_signature_and_runnable_input_template`；`E4` | P1 |
+| TC-DT-07 | 正常 | 0.2 canonical 编码与证据绑定 | 8 section 严格升序、`encode_module_with_binding` 与分离调用字节等价、`verify(bytes)` 与 `verify_module` 一致 | `sc/lbm-sc-core/src/tests.rs::encode_module_with_binding_matches_separate_calls`；`sc/lbm-sc-verifier/src/tests.rs::byte_and_module_verification_agree_with_single_pass_binding` | P1 |
+| TC-DT-08 | 异常 | 任意 CLI 命令传入非法输入或畸形二进制 | JSON envelope `ok:false` 且进程 `exit 1` | `knot-cli/tests/cli.rs::check_failure_returns_json_envelope_and_exit_one` 等 6 项；`scripts/examples.sh::expect_fail` | P0 |
+
+## F. LBM 0.1 冻结协议（TC-01）
+
+| ID | 场景 | 输入 / 前置条件 | 预期结果 | 自动化锚点 | 优先级 |
+|---|---|---|---|---|---|
+| TC-01-01 | 正常 | `hello.knot` 经六命令闭环 | 输出 `U64(2097152)`，`evidence.module_hash == binary_hash` | `E1`；`S1`；`knotlang.json::fixture/hello` | P0 |
+| TC-01-02 | 正常 | 算术、取模、比较、逻辑与/逻辑或/逻辑非、短路与嵌套 diamond | 5 组程序 × 7 组输入与独立 Rust oracle 一致；被短路的除零不触发 trap | `tests/suite/tests/knotlang_differential.rs`；`knotlang.rs::operators_*`（5 项）；`knotlang.json::compile/control-flow` | P0 |
+| TC-01-03 | 正常 | helper 声明在 `main` 之前 | `main` 稳定映射到 `FunctionId(0)` | `knotlang.json::compile/multi-function`；`knotlang_differential.rs::differential_helper_functions_and_entry_order_match_rust_reference`；`knotlang.rs::main_is_entry_function_even_when_helpers_precede_it` | P0 |
+| TC-01-04 | 异常 | 除零与无符号溢出 | `TRAPPED(1)`，0.1 envelope 仍 `ok:true`、`outputs: []` | `knotlang_differential.rs::differential_division_by_zero_trap_matches_rust_reference`；`E1`；`knotlang.json::compile/division-trap` | P0 |
+| TC-01-05 | 正常 | `hash(bytes)` 内建 | 返回 `hash256`，确定性 | `knotlang.json::compile/hash-builtin`；`knotlang.rs::hash_builtin_compiles_verifies_and_runs` | P2 |
+| TC-01-06 | 权限 | 200 例 0.1 红队语料 | 全部在授权前拒绝，语料与基线可复现 | `tests/suite/tests/redteam.rs`；`S3`（`scripts/demo-scenarios.sh`） | P0 |
+| TC-01-07 | 回归 | `crates/` 下冻结 crate、`tests/vectors/vectors.json`、`knotlang.json` | 0.1 协议与摘要零漂移，无新增 unsafe | `tests/suite/tests/governance.rs`；`tests/suite/tests/vectors.rs` | P0 |
+
+## G. LBM 0.2 Semantic Contract Stage A（TC-02）
+
+| ID | 场景 | 输入 / 前置条件 | 预期结果 | 自动化锚点 | 优先级 |
+|---|---|---|---|---|---|
+| TC-02-01 | 正常 | `struct` 打包与链式字段投影、嵌套 struct | 结构化值与 Rust oracle 一致 | `knotlang-0.2.json::compile/nested-struct`；`knotlang_sc_differential.rs::differential_nested_struct_projection_matches_rust_reference` | P0 |
+| TC-02-02 | 正常 | `enum` 构造、`case_of`、`payload_of`、Option/Result 嵌套 | 分支与 payload 投影正确 | `knotlang-0.2.json::compile/enum-case-payload`、`nested-option-result`；`knotlang_sc_differential.rs::differential_enum_option_result_and_payloads_match_rust_reference` | P0 |
+| TC-02-03 | 正常 | `array_set` 函数式更新 + 索引读取 | 原数组不变，更新结果正确 | `knotlang-0.2.json::compile/array-set`；`knotlang_sc_differential.rs::differential_array_set_is_functional_and_matches_rust_reference` | P0 |
+| TC-02-04 | 正常 | 嵌套 tuple 打包/投影、结构化 `main` 返回值 | 顺序敏感、结果正确 | `knotlang-0.2.json::compile/nested-tuple`、`structural-return`；`knotlang_sc_differential.rs::differential_nested_tuple_structural_return_matches_rust_reference` | P1 |
+| TC-02-05 | 正常 | Stage A `hash(bytes)` 返回 `hash256` | 确定性 | `knotlang-0.2.json::compile/hash-builtin` | P2 |
+| TC-02-06 | 正常 | 结构化输入分支与分支 join | 输入相关分支与局部槽传播正确 | `knotlang_sc_differential.rs::differential_structured_control_flow_matches_rust_reference`、`differential_structured_inputs_and_branch_join_match_rust_reference` | P0 |
+| TC-02-07 | 正常 | typed JSON 输入覆盖 `unit/bool/u64/bytes/hash256/struct/enum/tuple/array` | `parse_typed_inputs` 解码后执行与 Rust oracle 一致 | `knot-cli/tests/cli.rs::stage_a_run_accepts_typed_json_inputs_and_rejects_malformed`；`sc/lbm-sc-core/src/tests.rs::typed_inputs_decode_all_stage_a_shapes_and_reject_malformed`；`E4` | P0 |
+| TC-02-08 | 异常 | 裸 hex、`0X` 前缀、非 canonical hex、额外字段、缺失字段、越界数组、错误 enum 变体 | fail-closed 拒绝，不允许隐式转换 | `sc/lbm-sc-core/src/tests.rs::typed_inputs_require_canonical_hex_prefix`；`knot-cli/tests/cli.rs::stage_a_run_accepts_typed_json_inputs_and_rejects_malformed`；`E4` | P0 |
+| TC-02-09 | 正常 | `entry_signature` 与 `input_template` 回环 | 模板经 `parse_typed_inputs` 回环成功并可直接运行 | `sc/lbm-sc-core/src/tests.rs::entry_signature_and_input_template_roundtrip_all_stage_a_types`、`entry_signature_and_template_fail_closed_on_malformed_metadata`；`E4` | P1 |
+| TC-02-10 | 正常 | CFG 内联分支辅助函数（含 `if`/`return`、短路条件、嵌套表达式内调用） | 与 Rust oracle 一致，维持 `BranchIf` fallthrough = `block_index + 1` | `knotlang_sc_differential.rs::stage_a_cfg_inlined_helpers_match_rust_reference`、`stage_a_cfg_helpers_return_structured_values_inside_expressions`；`E7` | P0 |
+| TC-02-11 | 回归 | 同名/重排 helper 参数、长短路逻辑或链 | 无参数自引用、无 `LoadLocal` 未初始化误报 | `knotlang_sc_differential.rs::differential_same_named_helper_parameters_match_rust_reference`、`stage_a_cfg_fallthrough_local_slots_and_same_name_parameters`；`E6` | P0 |
+| TC-02-12 | 异常 | 直接/相互递归、缺返回路径、超 `MAX_BLOCKS`/`MAX_LOCAL_SLOTS` | `K301` fail-closed | `knotlang_sc_differential.rs::stage_a_cfg_inlining_rejects_recursion_and_missing_returns`；`E7`；`sc/lbm-sc-verifier/src/tests.rs::local_slots_require_initialization_on_all_paths`、`store_local_enforces_slot_limit` | P1 |
+| TC-02-13 | 异常 | 数组越界 `SC-T001`、非法 enum case/payload `SC-T005`、除零 `SC-T006` | `TRAPPED(SC-Tnnn)`、`ok:false ⇒ exit 1`、保留完整 evidence | `knotlang-0.2.json::trap/divide-by-zero`、`trap/array-out-of-bounds`、`trap/invalid-enum-case`；`knotlang_sc_differential.rs::differential_*_trap_matches_rust_reference`；`knot-cli/tests/cli.rs::stage_a_trap_envelope_exits_nonzero_with_evidence`；`E4` | P0 |
+| TC-02-14 | 正常 | V1–V9 验证与 V3 局部槽不动点 | 合法分支/join 通过，冲突或未初始化路径拒绝 | `sc/lbm-sc-verifier/src/tests.rs::v3_*`、`v4_*`、`v5_*`、`v6_*`、`v7_*`、`v8_*`、`v9_*`、`local_slot_fixpoint_propagates_through_branch_and_join` | P0 |
+| TC-02-15 | 回归 | 零分配值计量与单次编码绑定复用 | `value_encoded_len`/`canonical_eq_values` 与 `encode_value` 逐项等价；哈希不变 | `sc/lbm-sc-core/src/tests.rs::zero_allocation_length_and_canonical_equality_match_encoding`、`encode_module_with_binding_matches_separate_calls`；`governance.rs` | P2 |
+| TC-02-16 | 正常 | 贪吃蛇单步内核 `play.py --replay` | score 20、7 步、final_len 5、6 例负例、6 帧、`evidence_digest` 逐帧一致，独立 TCB 证据一致 | `E6`（`examples/knotlang/06-snake-kernel/play.py`） | P1 |
+
+## H. 兼容性与 fail-closed（TC-CM）
+
+| ID | 场景 | 输入 / 前置条件 | 预期结果 | 自动化锚点 | 优先级 |
+|---|---|---|---|---|---|
+| TC-CM-01 | 兼容 | 0.1 目标下编译 Stage A 源码；0.2 目标下读 `LBM0` 二进制 | 双向拒绝，`K301/ADR-034` 或 `unsupported-format` | `knotlang-0.2.json::diagnostic/abi1-rejects-structure-k301`、`diagnostic/abi1-rejects-array-set-k301`；`knot-cli/tests/cli.rs::stage_a_source_rejected_by_lbm01_target_with_adr034`、`cross_abi_binaries_are_rejected_by_magic_dispatch`；`S3` | P0 |
+| TC-CM-02 | 异常 | LBM02SC 截断、magic/ABI/版本/section code 篡改、binding 位翻转、尾部追加字节 | decode 与 verify 确定性拒绝（10 类向量） | `knotlang-0.2.json::binary/truncate-empty`、`truncate-header`、`truncate-section`、`magic-tamper`、`lbm0-magic`、`abi-tamper`、`version-tamper`、`section-code-tamper`、`binding-bit-flip`、`trailing-byte`；`sc/lbm-sc-core/src/tests.rs::decode_module_rejects_*` | P0 |
+| TC-CM-03 | 异常 | 未知 opcode、非法 bool、未知 tag、长度/深度溢出、重复或乱序 section、type index 越界 | fail-closed 且不 panic | `sc/lbm-sc-core/src/tests.rs::truncated_values_fail_closed` 等；`sc/lbm-sc-verifier/src/tests.rs::arbitrary_garbage_never_panics` | P0 |
+| TC-CM-04 | 异常 | 4 种 0.2 畸形变异 + 双向跨 ABI 混淆（共 6 组） | 6/6 `ok=false, exit 1` | `S3`（`scripts/demo-scenarios.sh` security） | P0 |
+| TC-CM-05 | 权限 | scratch 中伪造 `gate_eligible=true` 但 `capability_escapes=1` 的 rollout 报告 | `lbm-release-gate --mode pilot` 拒绝 | `S3`；`tests/suite/tests/release_gate.rs` | P0 |
+| TC-CM-06 | 回归 | 12 个 cargo-fuzz 目标冒烟（11 个纳入 ADR-034 D9 campaign，`capval_codec` 除外） | 无崩溃、无 panic、无断言违例 | `scripts/fuzz-targets.sh`；`tests/suite/tests/fuzz_smoke.rs`、`knotlang_fuzz.rs`、`crates/lbm-fuzz/tests/campaign.rs` | P0 |
+| TC-CM-07 | 边界 | 确定性不可信输入变异（≤200 次固定种子） | 仅产出稳定诊断或拒绝，无 panic | `tests/suite/tests/knotlang_fuzz.rs` | P2 |
+| TC-CM-08 | 异常 | 未知 CLI flag、多余位置参数、非法 `--input`、提供给 `verify` 的源码文件 | JSON envelope `ok:false, exit 1` | `knot-cli/tests/cli.rs::unknown_flag_and_extra_positional_are_rejected`、`verify_rejects_source_input`；`E1` | P2 |
+
+## I. 场景化验收、性能与放行（TC-RG）
+
+| ID | 场景 | 输入 / 前置条件 | 预期结果 | 自动化锚点 | 优先级 |
+|---|---|---|---|---|---|
+| TC-RG-01 | 正常 | `E1 harmony-ledger`、`E2 capability-authority` | H1–H7 全 Valid、7 组 oracle、deny-by-default + 授权 + 宿主拒绝 | `scripts/examples.sh` | P0 |
+| TC-RG-02 | 正常 | `E3 multi-module`、`E4 structured-domain`、`E5 fail-closed` | 拓扑与传递哈希、7 组 typed JSON + 独立 TCB、三类负例门禁 | `scripts/examples.sh` | P0 |
+| TC-RG-03 | 正常 | `E6 snake-kernel`、`E7 branch-helpers` | 确定性回放 + 递归/缺返回拒绝 | `scripts/examples.sh` | P1 |
+| TC-RG-04 | 正常 | `S1 functional`、`S2 performance`、`S3 security` | 三场景能力 demo 全通过，产物留在 `target/demo-scenarios/` | `scripts/demo-scenarios.sh --scenario all` | P0 |
+| TC-RG-05 | 回归 | 双栈性能门禁与跨语言对比 | 0.1 12 项 + 0.2 6 项在 CI 10.0 因子内；`step(12345)=903711` 经 Rust oracle 校正 | `scripts/bench.sh 10.0`、`scripts/bench-sc.sh 10.0`、`scripts/bench-compare.sh --skip-competitors`；`tests/suite/tests/performance.rs` | P1 |
+| TC-RG-06 | 回归 | 治理断言与依赖策略 | `governance.rs` 全过（830 tests、18 KnotLang crates、12 fuzz targets / 11 campaign、17 评审 crate）、`cargo deny check` 通过 | `tests/suite/tests/governance.rs`；`./scripts/check.sh` | P0 |
+| TC-RG-07 | 权限 | 生产放行外部证据（手工 / 组织流程） | 72h × 11 目标 campaign、17 crate 外部评审、真实五阶段 rollout 证据齐备；`pilot ready / production blocked` 仅在此后改变 | `scripts/fuzz-campaign.sh`、`crates/lbm-release-gate`、ADR-020/023/034 D9（手工核验，不得伪造） | P0 |
+| TC-RG-08 | 回归 | pilot 放行门禁快照 | digest `a21a745d…` 在未提交真实生产证据前保持不变 | `tests/suite/tests/release_gate.rs`；`lbm-release-gate --mode pilot` | P0 |
+| TC-RG-09 | 权限 | ADR-035 有界循环与可变局部赋值提案的治理边界；尝试在 KnotLang 层引入 `for`/`while` 或复用 `STORE_LOCAL` 槽可变赋值 | ADR-035 明确 `proposed / NOT ADOPTED`，本轮不引入有界循环与可变局部赋值，不扩展 `LBM02SC` 指令或 V3/V8 规则；维持纯函数式规则内核 + 宿主驱动帧循环（`06-snake-kernel`），0.1 冻结协议、Stage A 与 `pilot ready / production blocked` 门禁不变 | `docs/decisions/ADR-035-bounded-loops-proposal.md`；`tests/suite/tests/governance.rs::snake_kernel_example_and_stage_a_cfg_local_slot_repair`；`E6`；`sc/lbm-sc-verifier/src/tests.rs::v8_rejects_budgets_over_policy_and_core_ceilings`；`TC-02-12` | P0 |
+
+---
+
+## 测试准备与缺陷流转提醒
+
+1. 本表可作为测试执行清单上传到项目资料库，并创建测试执行事项分配给测试同学；建议按模块（前端 / Harmony / 授权 / 模块链接 / 0.1 / 0.2 / 安全 / 性能）拆分事项，关联回 ARCH-003 §13、ADR-034 与对应用例 ID。
+2. 执行中发现缺陷时，按标准 Bug 描述记录：复现环境、版本、账号/策略、前置条件、复现步骤、实际结果、期望结果、截图/日志、影响范围及对应 TC-ID；创建事项分配研发并关联原需求或用例。
+3. 研发修复后需补充修复说明与影响范围，并针对该 TC-ID 及其相邻场景执行回归，再把结果更新到事项中通知产品或测试负责人验收。
+4. 所有本地 demo 与门禁全绿均**不构成**生产放行结论；涉及线上事故时优先确认影响范围、止损方案与回滚预案。

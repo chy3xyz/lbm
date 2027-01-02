@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use knot_ast::{Expr, Stmt, TypeExpr};
+use knot_ast::{BinOp, CapabilityRef, Expr, Stmt, TypeExpr};
 use knot_diagnostics::{Diagnostic, DiagnosticCode, Span};
 use knot_ksir::{CapabilitySpec, KsirBinaryOp, KsirExpr, KsirParam, KsirStmt};
 use knot_types::{
@@ -362,9 +362,17 @@ impl<'a> FunctionChecker<'a> {
                 }
             }
             Expr::Binary { op, lhs, rhs, span } => {
+                // Preserve `>` in the AST for readable diagnostics, then flip
+                // to `<` with swapped operands so KSIR / canonical hashes stay
+                // byte-identical to the frozen 0.1 encoding.
+                let (op, lhs, rhs) = if *op == BinOp::Gt {
+                    (BinOp::Lt, rhs.as_ref(), lhs.as_ref())
+                } else {
+                    (*op, lhs.as_ref(), rhs.as_ref())
+                };
                 let lhs_checked = self.check_expr(lhs);
                 let rhs_checked = self.check_expr(rhs);
-                let (type_op, ksir_op): (knot_types::BinaryOp, KsirBinaryOp) = binary_op(*op);
+                let (type_op, ksir_op): (knot_types::BinaryOp, KsirBinaryOp) = binary_op(op);
                 // Stage A `ScOp::Eq`/`Ne` is structural equality over the whole
                 // executable value universe; ABI 1 keeps its frozen scalar rules.
                 let binary_result = if self.target_abi == 2
@@ -402,7 +410,12 @@ impl<'a> FunctionChecker<'a> {
                 }
                 KsirExpr::Hash(Box::new(inner_checked), Type::Hash256, *span)
             }
-            Expr::CapCall { index, arg, span } => {
+            Expr::CapCall {
+                index,
+                capability: symbolic,
+                arg,
+                span,
+            } => {
                 let arg_checked = self.check_expr(arg);
                 if *arg_checked.ty() != Type::Primitive(PrimitiveType::Bytes) {
                     self.error(
@@ -414,14 +427,76 @@ impl<'a> FunctionChecker<'a> {
                         Some(*span),
                     );
                 }
-                let Some(capability) = self.capabilities.get(*index as usize) else {
+                // Symbolic capability references resolve against the merged
+                // capability table, so declaration order cannot silently change
+                // the target of a `cap` call (including across modules).
+                let resolved_index = match symbolic {
+                    Some(CapabilityRef::Id(id)) => {
+                        match self.capabilities.iter().position(|cap| cap.id == *id) {
+                            Some(found) => found as u32,
+                            None => {
+                                self.error(
+                                    DiagnosticCode::K201,
+                                    format!("undeclared capability id `{id}`"),
+                                    Some(*span),
+                                );
+                                return KsirExpr::CapCall {
+                                    index: *index,
+                                    arg: Box::new(arg_checked),
+                                    ty: Type::Primitive(PrimitiveType::Bytes),
+                                    span: *span,
+                                };
+                            }
+                        }
+                    }
+                    Some(CapabilityRef::Operation(operation)) => {
+                        let mut matched = self
+                            .capabilities
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, cap)| cap.operation == *operation);
+                        match (matched.next(), matched.next()) {
+                            (Some((found, _)), None) => found as u32,
+                            (Some(_), Some(_)) => {
+                                self.error(
+                                    DiagnosticCode::K201,
+                                    format!(
+                                        "ambiguous capability operation `{operation}`; use the quoted capability id"
+                                    ),
+                                    Some(*span),
+                                );
+                                return KsirExpr::CapCall {
+                                    index: *index,
+                                    arg: Box::new(arg_checked),
+                                    ty: Type::Primitive(PrimitiveType::Bytes),
+                                    span: *span,
+                                };
+                            }
+                            (None, _) => {
+                                self.error(
+                                    DiagnosticCode::K201,
+                                    format!("undeclared capability operation `{operation}`"),
+                                    Some(*span),
+                                );
+                                return KsirExpr::CapCall {
+                                    index: *index,
+                                    arg: Box::new(arg_checked),
+                                    ty: Type::Primitive(PrimitiveType::Bytes),
+                                    span: *span,
+                                };
+                            }
+                        }
+                    }
+                    None => *index,
+                };
+                let Some(capability) = self.capabilities.get(resolved_index as usize) else {
                     self.error(
                         DiagnosticCode::K601,
-                        format!("capability index {index} is not declared"),
+                        format!("capability index {resolved_index} is not declared"),
                         Some(*span),
                     );
                     return KsirExpr::CapCall {
-                        index: *index,
+                        index: resolved_index,
                         arg: Box::new(arg_checked),
                         ty: Type::Primitive(PrimitiveType::Bytes),
                         span: *span,
@@ -440,7 +515,7 @@ impl<'a> FunctionChecker<'a> {
                 }
                 self.effects |= required_effect;
                 KsirExpr::CapCall {
-                    index: *index,
+                    index: resolved_index,
                     arg: Box::new(arg_checked),
                     ty: Type::Primitive(PrimitiveType::Bytes),
                     span: *span,
