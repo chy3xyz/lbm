@@ -1,6 +1,6 @@
 //! Parser-level checks for the P0–P3 grammar improvements.
 
-use knot_ast::{BinOp, CapabilityRef, Expr, Item, Stmt, StructuredType};
+use knot_ast::{BinOp, CapabilityRef, Expr, Item, MatchPattern, Stmt, StructuredType, Visibility};
 use knot_parser::parse;
 use knot_source::{SourceFile, SourceId};
 
@@ -150,4 +150,162 @@ fn doc_comments_are_skipped() {
     );
     assert!(result.module.is_some());
     assert!(result.diagnostics.is_empty());
+}
+
+#[test]
+fn match_statement_parses_arms_with_payload_binding_and_trailing_comma() {
+    let result = fn_body("match s { Status::Ok(v) => v, Status::Rejected => 7, _ => 0, }");
+    let module = result.module.as_ref().expect("module");
+    let Item::Function(function) = &module.items[0] else {
+        panic!("expected function");
+    };
+    let Stmt::Match {
+        scrutinee, arms, ..
+    } = &function.body[0]
+    else {
+        panic!("expected match statement");
+    };
+    assert!(matches!(scrutinee, Expr::Var(name, _) if name == "s"));
+    assert_eq!(arms.len(), 3);
+    assert_eq!(
+        arms[0].pattern,
+        MatchPattern::Enum("Status".into(), "Ok".into(), Some("v".into()))
+    );
+    assert!(matches!(arms[0].body, Expr::Var(ref name, _) if name == "v"));
+    assert_eq!(
+        arms[1].pattern,
+        MatchPattern::Enum("Status".into(), "Rejected".into(), None)
+    );
+    assert!(matches!(arms[1].body, Expr::Int(7, _)));
+    assert_eq!(arms[2].pattern, MatchPattern::Wildcard);
+    assert!(matches!(arms[2].body, Expr::Int(0, _)));
+    assert!(result.diagnostics.is_empty());
+}
+
+#[test]
+fn match_patterns_accept_soft_keywords_as_variant_and_binding_names() {
+    let result = fn_body("match s { Status::type(enum) => enum, Status::match => 1, _ => 0 }");
+    let module = result.module.as_ref().expect("module");
+    let Item::Function(function) = &module.items[0] else {
+        panic!("expected function");
+    };
+    let Stmt::Match { arms, .. } = &function.body[0] else {
+        panic!("expected match statement");
+    };
+    assert_eq!(
+        arms[0].pattern,
+        MatchPattern::Enum("Status".into(), "type".into(), Some("enum".into()))
+    );
+    assert_eq!(
+        arms[1].pattern,
+        MatchPattern::Enum("Status".into(), "match".into(), None)
+    );
+    assert!(result.diagnostics.is_empty());
+}
+
+#[test]
+fn match_remains_usable_as_an_identifier() {
+    let result = fn_body("let match = 1; return match + 2;");
+    let module = result.module.as_ref().expect("module");
+    let Item::Function(function) = &module.items[0] else {
+        panic!("expected function");
+    };
+    let Stmt::Let { name, .. } = &function.body[0] else {
+        panic!("expected let statement");
+    };
+    assert_eq!(name.text, "match");
+    let Stmt::Return {
+        value: Some(Expr::Binary { lhs, .. }),
+        ..
+    } = &function.body[1]
+    else {
+        panic!("expected binary return");
+    };
+    assert!(matches!(lhs.as_ref(), Expr::Var(name, _) if name == "match"));
+    assert!(result.diagnostics.is_empty());
+}
+
+#[test]
+fn visibility_soft_keywords_decorate_fn_type_struct_enum() {
+    let source = r#"module "syntax.visibility";
+effect PURE;
+pub fn exported() -> u64 { return 1; }
+private fn hidden() -> u64 { return 2; }
+pub type PublicAmount { property value: u64; }
+private type HiddenAmount { property value: u64; }
+pub struct PublicPoint { property x: u64; }
+private struct InternalTag { property tag: u64; }
+pub enum PublicMode = On | Off;
+private enum InternalMode = A | B;
+"#;
+    let result = parse_text(source);
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    let module = result.module.as_ref().expect("module");
+    assert_eq!(module.type_decls.len(), 6);
+    assert_eq!(module.items.len(), 2);
+    let annotations: Vec<(Visibility, String)> = result
+        .visibility
+        .iter()
+        .map(|entry| {
+            let text = source[entry.keyword_span.start as usize..entry.keyword_span.end as usize]
+                .to_string();
+            (entry.visibility, text)
+        })
+        .collect();
+    assert_eq!(
+        annotations,
+        vec![
+            (Visibility::Pub, "pub".into()),
+            (Visibility::Private, "private".into()),
+            (Visibility::Pub, "pub".into()),
+            (Visibility::Private, "private".into()),
+            (Visibility::Pub, "pub".into()),
+            (Visibility::Private, "private".into()),
+            (Visibility::Pub, "pub".into()),
+            (Visibility::Private, "private".into()),
+        ]
+    );
+    let decl_starts: Vec<u32> = result
+        .visibility
+        .iter()
+        .map(|entry| entry.decl_span.start)
+        .collect();
+    assert!(
+        module
+            .type_decls
+            .iter()
+            .all(|decl| decl_starts.contains(&decl.span.start))
+    );
+    assert!(module.items.iter().all(|item| match item {
+        Item::Function(decl) => decl_starts.contains(&decl.span.start),
+        _ => false,
+    }));
+}
+
+#[test]
+fn pub_and_private_remain_valid_identifiers() {
+    let result = fn_body("let pub = 1; let private = 2; return pub + private;");
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    assert!(result.visibility.is_empty());
+    let module = result.module.as_ref().expect("module");
+    let Item::Function(function) = &module.items[0] else {
+        panic!("expected function");
+    };
+    let Stmt::Let { name, .. } = &function.body[0] else {
+        panic!("expected let statement");
+    };
+    assert_eq!(name.text, "pub");
+    let Stmt::Let { name, .. } = &function.body[1] else {
+        panic!("expected let statement");
+    };
+    assert_eq!(name.text, "private");
+    let Stmt::Return {
+        value: Some(Expr::Binary { lhs, rhs, .. }),
+        ..
+    } = &function.body[2]
+    else {
+        panic!("expected return");
+    };
+    assert!(matches!(lhs.as_ref(), Expr::Var(name, _) if name == "pub"));
+    assert!(matches!(rhs.as_ref(), Expr::Var(name, _) if name == "private"));
 }

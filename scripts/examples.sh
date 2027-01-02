@@ -5,7 +5,8 @@
 #
 # Usage: scripts/examples.sh [--example <name>|all] [--out <dir>]
 # Examples: harmony-ledger, capability-authority, multi-module,
-#           structured-domain, fail-closed, snake-kernel, branch-helpers
+#           structured-domain, fail-closed, snake-kernel, branch-helpers,
+#           host-stubs
 #
 # All generated artifacts stay under target/examples (or EXAMPLES_OUT).
 set -euo pipefail
@@ -24,7 +25,7 @@ while [ $# -gt 0 ]; do
       shift 2
       ;;
     --help | -h)
-      sed -n '2,13p' "$0"
+      sed -n '2,14p' "$0"
       exit 0
       ;;
     *)
@@ -34,7 +35,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 case "$EXAMPLE" in
-  all | harmony-ledger | capability-authority | multi-module | structured-domain | fail-closed | snake-kernel | branch-helpers) ;;
+  all | harmony-ledger | capability-authority | multi-module | structured-domain | fail-closed | snake-kernel | branch-helpers | host-stubs) ;;
   *) echo "examples: unknown example $EXAMPLE" >&2; exit 2 ;;
 esac
 
@@ -383,6 +384,12 @@ branch_helpers() {
     --recursive "$ROOT/07-branch-helpers/recursive.knot"
 }
 
+host_stubs() {
+  echo
+  echo "=== E8 host-stubs: generated Python/Rust host skeleton + evidence verifier ==="
+  python3 "$PWD/scripts/gen-host-stub.py" --self-test
+}
+
 case "$EXAMPLE" in
   all)
     harmony_ledger
@@ -392,6 +399,7 @@ case "$EXAMPLE" in
     fail_closed
     snake_kernel
     branch_helpers
+    host_stubs
     ;;
   harmony-ledger) harmony_ledger ;;
   capability-authority) capability_authority ;;
@@ -400,6 +408,7 @@ case "$EXAMPLE" in
   fail-closed) fail_closed ;;
   snake-kernel) snake_kernel ;;
   branch-helpers) branch_helpers ;;
+  host-stubs) host_stubs ;;
 esac
 
 echo

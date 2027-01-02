@@ -3,9 +3,11 @@
 //! ABI 2 (ADR-034 Stage A) adds structured values to the checked expression
 //! grammar while leaving ABI 1 diagnostics and KSIR byte-for-byte unchanged.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use knot_ast::{BinOp, CapabilityRef, Expr, Stmt, TypeExpr};
+use knot_ast::{
+    BinOp, CapabilityRef, ExportKind, Expr, MatchArm, MatchPattern, Stmt, TypeExpr, Word,
+};
 use knot_diagnostics::{Diagnostic, DiagnosticCode, Span};
 use knot_ksir::{CapabilitySpec, KsirBinaryOp, KsirExpr, KsirParam, KsirStmt};
 use knot_types::{
@@ -13,7 +15,7 @@ use knot_types::{
     types_compatible,
 };
 
-use crate::{binary_op, resolve_type_expr_with, unary_op};
+use crate::{VisibilityCheck, binary_op, resolve_type_expr_with, unary_op};
 
 /// Maximum recursion depth for expression checking (matches parser `MAX_DEPTH`).
 const MAX_SEMA_DEPTH: usize = 64;
@@ -27,9 +29,14 @@ pub(crate) struct FunctionChecker<'a> {
     capabilities: &'a [CapabilitySpec],
     module_effects: u64,
     target_abi: u16,
+    visibility: Option<&'a VisibilityCheck>,
     diagnostics: &'a mut Vec<Diagnostic>,
     scopes: Vec<HashMap<String, Type>>,
     depth: usize,
+    /// Local names occurring in the current function (reserved for match temps).
+    reserved_names: HashSet<String>,
+    /// Monotonic counter for fresh `match` temporary bindings.
+    match_counter: usize,
     /// Union of effect bits exercised by the function body.
     pub effects: u64,
 }
@@ -42,6 +49,7 @@ impl<'a> FunctionChecker<'a> {
         capabilities: &'a [CapabilitySpec],
         module_effects: u64,
         target_abi: u16,
+        visibility: Option<&'a VisibilityCheck>,
         diagnostics: &'a mut Vec<Diagnostic>,
     ) -> Self {
         Self {
@@ -50,9 +58,12 @@ impl<'a> FunctionChecker<'a> {
             capabilities,
             module_effects,
             target_abi,
+            visibility,
             diagnostics,
             scopes: Vec::new(),
             depth: 0,
+            reserved_names: HashSet::new(),
+            match_counter: 0,
             effects: 0,
         }
     }
@@ -67,7 +78,9 @@ impl<'a> FunctionChecker<'a> {
         let mut scope = HashMap::new();
         for param in params {
             scope.insert(param.name.clone(), param.ty.clone());
+            self.reserved_names.insert(param.name.clone());
         }
+        collect_stmt_names(body, &mut self.reserved_names);
         self.scopes.push(scope);
         let checked = self.check_stmts(body, expected_returns);
         self.scopes.pop();
@@ -84,14 +97,12 @@ impl<'a> FunctionChecker<'a> {
     fn check_stmts(&mut self, body: &[Stmt], expected_returns: &[Type]) -> Vec<KsirStmt> {
         let mut checked = Vec::new();
         for stmt in body {
-            if let Some(item) = self.check_stmt(stmt, expected_returns) {
-                checked.push(item);
-            }
+            checked.extend(self.check_stmt(stmt, expected_returns));
         }
         checked
     }
 
-    fn check_stmt(&mut self, stmt: &Stmt, expected_returns: &[Type]) -> Option<KsirStmt> {
+    fn check_stmt(&mut self, stmt: &Stmt, expected_returns: &[Type]) -> Vec<KsirStmt> {
         match stmt {
             Stmt::Let {
                 name,
@@ -134,12 +145,12 @@ impl<'a> FunctionChecker<'a> {
                 if let Some(scope) = self.scopes.last_mut() {
                     scope.insert(name.text.clone(), final_ty.clone());
                 }
-                Some(KsirStmt::Let {
+                vec![KsirStmt::Let {
                     name: name.text.clone(),
                     ty: final_ty,
                     value: expression,
                     span: *span,
-                })
+                }]
             }
             Stmt::Return { value, span } => {
                 let checked_value = value.as_ref().map(|expr| self.check_expr(expr));
@@ -176,10 +187,10 @@ impl<'a> FunctionChecker<'a> {
                         Some(*span),
                     );
                 }
-                Some(KsirStmt::Return {
+                vec![KsirStmt::Return {
                     value: checked_value,
                     span: *span,
-                })
+                }]
             }
             Stmt::If {
                 condition,
@@ -204,12 +215,223 @@ impl<'a> FunctionChecker<'a> {
                 self.scopes.push(HashMap::new());
                 let else_checked = self.check_stmts(else_body, expected_returns);
                 self.scopes.pop();
-                Some(KsirStmt::If {
+                vec![KsirStmt::If {
                     condition: checked_condition,
                     then_body: then_checked,
                     else_body: else_checked,
                     span: *span,
-                })
+                }]
+            }
+            Stmt::Match {
+                scrutinee,
+                arms,
+                span,
+            } => self.normalize_match(scrutinee, arms, *span, expected_returns),
+        }
+    }
+
+    /// Normalize `match` into a single temporary `let` binding plus a chain of
+    /// `if case_of(tmp) == index { ... } else { ... }` statements, then type
+    /// check the generated statements through the existing KSIR path.
+    fn normalize_match(
+        &mut self,
+        scrutinee: &Expr,
+        arms: &[MatchArm],
+        span: Span,
+        expected_returns: &[Type],
+    ) -> Vec<KsirStmt> {
+        // Infer the scrutinee type once without emitting diagnostics: the
+        // generated temporary `let` below checks it again as part of the
+        // normalized statement chain.
+        let saved_diagnostics = std::mem::take(self.diagnostics);
+        let checked_scrutinee = self.check_expr(scrutinee);
+        let scrutinee_diagnostics = std::mem::replace(self.diagnostics, saved_diagnostics);
+        let Some((enum_name, variants)) = checked_scrutinee.ty().enum_variants() else {
+            self.diagnostics.extend(scrutinee_diagnostics);
+            self.error(
+                DiagnosticCode::K301,
+                format!(
+                    "`match` scrutinee must be an enum, `Option` or `Result`, got {}",
+                    checked_scrutinee.ty().display()
+                ),
+                Some(scrutinee.span()),
+            );
+            return Vec::new();
+        };
+        let mut seen = HashSet::new();
+        let mut wildcard_seen = false;
+        let mut invalid = false;
+        for arm in arms {
+            match &arm.pattern {
+                MatchPattern::Wildcard => {
+                    if wildcard_seen {
+                        self.error(
+                            DiagnosticCode::K201,
+                            "duplicate `_` wildcard arm in `match`",
+                            Some(arm.span),
+                        );
+                        invalid = true;
+                    }
+                    wildcard_seen = true;
+                }
+                MatchPattern::Enum(name, variant, binding) => {
+                    self.check_visibility(name, ExportKind::Type, arm.span);
+                    if wildcard_seen {
+                        self.error(
+                            DiagnosticCode::K201,
+                            "unreachable arm after `_` wildcard in `match`",
+                            Some(arm.span),
+                        );
+                        invalid = true;
+                    }
+                    if name.as_str() != enum_name {
+                        self.error(
+                            DiagnosticCode::K201,
+                            format!(
+                                "unknown enum `{name}` in `match` pattern (expected `{enum_name}`)"
+                            ),
+                            Some(arm.span),
+                        );
+                        invalid = true;
+                        continue;
+                    }
+                    let Some((_, payload)) =
+                        variants.iter().find(|(candidate, _)| candidate == variant)
+                    else {
+                        self.error(
+                            DiagnosticCode::K201,
+                            format!("unknown variant `{name}::{variant}` in `match` pattern"),
+                            Some(arm.span),
+                        );
+                        invalid = true;
+                        continue;
+                    };
+                    if !seen.insert(variant.clone()) {
+                        self.error(
+                            DiagnosticCode::K201,
+                            format!("duplicate `match` arm for variant `{name}::{variant}`"),
+                            Some(arm.span),
+                        );
+                        invalid = true;
+                    }
+                    if let Some(binding) = binding.as_deref().filter(|name| *name != "_") {
+                        if payload.len() != 1 {
+                            self.error(
+                                DiagnosticCode::K301,
+                                format!(
+                                    "variant `{name}::{variant}` has no payload for binding `{binding}`"
+                                ),
+                                Some(arm.span),
+                            );
+                            invalid = true;
+                        }
+                    }
+                }
+            }
+        }
+        if !wildcard_seen {
+            let missing: Vec<&str> = variants
+                .iter()
+                .filter(|(variant, _)| !seen.contains(variant))
+                .map(|(variant, _)| variant.as_str())
+                .collect();
+            if !missing.is_empty() {
+                self.error(
+                    DiagnosticCode::K301,
+                    format!(
+                        "non-exhaustive `match` on `{enum_name}`: missing variants {}",
+                        missing.join(", ")
+                    ),
+                    Some(span),
+                );
+                invalid = true;
+            }
+        }
+        if invalid || arms.is_empty() {
+            self.diagnostics.extend(scrutinee_diagnostics);
+            return Vec::new();
+        }
+        drop(scrutinee_diagnostics);
+
+        let temp = self.fresh_match_temp();
+        let temp_span = span;
+        // The final arm is unconditional: exhaustive enums need no redundant
+        // trailing case check, and `_` is necessarily the final arm.
+        let last = arms.last().expect("arms checked non-empty");
+        let mut tail = Self::arm_return(&temp, temp_span, last);
+        for arm in arms[..arms.len() - 1].iter().rev() {
+            let MatchPattern::Enum(_, variant, _) = &arm.pattern else {
+                // Wildcard arms are only legal as the last arm (validated above).
+                continue;
+            };
+            let Some(index) = variants
+                .iter()
+                .position(|(candidate, _)| candidate == variant)
+            else {
+                continue;
+            };
+            let condition = Expr::Binary {
+                op: BinOp::Eq,
+                lhs: Box::new(Expr::EnumCase(
+                    Box::new(Expr::Var(temp.clone(), temp_span)),
+                    arm.span,
+                )),
+                rhs: Box::new(Expr::Int(index as u64, arm.span)),
+                span: arm.span,
+            };
+            tail = vec![Stmt::If {
+                condition,
+                then_body: Self::arm_return(&temp, temp_span, arm),
+                else_body: tail,
+                span: arm.span,
+            }];
+        }
+        let mut normalized = vec![Stmt::Let {
+            name: Word {
+                text: temp,
+                span: temp_span,
+            },
+            ty: None,
+            value: scrutinee.clone(),
+            span: temp_span,
+        }];
+        normalized.extend(tail);
+        self.check_stmts(&normalized, expected_returns)
+    }
+
+    fn arm_return(temp: &str, temp_span: Span, arm: &MatchArm) -> Vec<Stmt> {
+        let mut body = Vec::new();
+        if let MatchPattern::Enum(name, variant, Some(binding)) = &arm.pattern {
+            if binding != "_" {
+                body.push(Stmt::Let {
+                    name: Word {
+                        text: binding.clone(),
+                        span: arm.span,
+                    },
+                    ty: None,
+                    value: Expr::EnumPayload(
+                        Box::new(Expr::Var(temp.to_string(), temp_span)),
+                        name.clone(),
+                        variant.clone(),
+                        arm.span,
+                    ),
+                    span: arm.span,
+                });
+            }
+        }
+        body.push(Stmt::Return {
+            value: Some(arm.body.clone()),
+            span: arm.span,
+        });
+        body
+    }
+
+    fn fresh_match_temp(&mut self) -> String {
+        loop {
+            let name = format!("__match_tmp_{}", self.match_counter);
+            self.match_counter += 1;
+            if self.reserved_names.insert(name.clone()) {
+                return name;
             }
         }
     }
@@ -238,6 +460,7 @@ impl<'a> FunctionChecker<'a> {
                 &type_expr,
                 self.declared,
                 self.target_abi,
+                self.visibility,
                 self.diagnostics,
             );
         }
@@ -524,6 +747,7 @@ impl<'a> FunctionChecker<'a> {
             Expr::Call { name, args, span } => {
                 let checked_args: Vec<KsirExpr> =
                     args.iter().map(|arg| self.check_expr(arg)).collect();
+                self.check_visibility(name, ExportKind::Function, *span);
                 let Some((params, returns)) = self.signatures.get(name) else {
                     self.error(
                         DiagnosticCode::K201,
@@ -574,6 +798,7 @@ impl<'a> FunctionChecker<'a> {
                 if self.target_abi != 2 {
                     return self.reject_stage_a("struct construction", *span);
                 }
+                self.check_visibility(name, ExportKind::Type, *span);
                 self.check_struct_pack(name, fields, *span)
             }
             Expr::StructGet(inner, field, span) => {
@@ -613,6 +838,7 @@ impl<'a> FunctionChecker<'a> {
                 if self.target_abi != 2 {
                     return self.reject_stage_a("enum construction", *span);
                 }
+                self.check_visibility(name, ExportKind::Type, *span);
                 self.check_enum_make(name, variant, payload.as_deref(), *span)
             }
             Expr::EnumCase(inner, span) => {
@@ -633,6 +859,7 @@ impl<'a> FunctionChecker<'a> {
                 if self.target_abi != 2 {
                     return self.reject_stage_a("`payload_of`", *span);
                 }
+                self.check_visibility(enum_name, ExportKind::Type, *span);
                 let checked = self.check_expr(inner);
                 let Some((actual_name, variants)) = checked.ty().enum_variants() else {
                     self.error(
@@ -1011,6 +1238,90 @@ impl<'a> FunctionChecker<'a> {
     fn error(&mut self, code: DiagnosticCode, message: impl Into<String>, span: Option<Span>) {
         self.diagnostics
             .push(Diagnostic::error(code, message, span));
+    }
+
+    fn check_visibility(&mut self, name: &str, kind: ExportKind, span: Span) {
+        if let Some(check) = self.visibility {
+            check.check(name, kind, span, self.diagnostics);
+        }
+    }
+}
+
+fn collect_stmt_names(stmts: &[Stmt], names: &mut HashSet<String>) {
+    for stmt in stmts {
+        match stmt {
+            Stmt::Let { name, value, .. } => {
+                names.insert(name.text.clone());
+                collect_expr_names(value, names);
+            }
+            Stmt::Return { value, .. } => {
+                if let Some(value) = value {
+                    collect_expr_names(value, names);
+                }
+            }
+            Stmt::If {
+                condition,
+                then_body,
+                else_body,
+                ..
+            } => {
+                collect_expr_names(condition, names);
+                collect_stmt_names(then_body, names);
+                collect_stmt_names(else_body, names);
+            }
+            Stmt::Match {
+                scrutinee, arms, ..
+            } => {
+                collect_expr_names(scrutinee, names);
+                for arm in arms {
+                    if let MatchPattern::Enum(_, _, Some(binding)) = &arm.pattern {
+                        names.insert(binding.clone());
+                    }
+                    collect_expr_names(&arm.body, names);
+                }
+            }
+        }
+    }
+}
+
+fn collect_expr_names(expr: &Expr, names: &mut HashSet<String>) {
+    match expr {
+        Expr::Var(name, _) => {
+            names.insert(name.clone());
+        }
+        Expr::Unary { expr, .. } => collect_expr_names(expr, names),
+        Expr::Binary { lhs, rhs, .. } => {
+            collect_expr_names(lhs, names);
+            collect_expr_names(rhs, names);
+        }
+        Expr::Hash(inner, _)
+        | Expr::EnumCase(inner, _)
+        | Expr::StructGet(inner, _, _)
+        | Expr::TupleGet(inner, _, _)
+        | Expr::ArrayGet(inner, _, _)
+        | Expr::CapCall { arg: inner, .. } => collect_expr_names(inner, names),
+        Expr::Call { args, .. } | Expr::TuplePack(args, _) | Expr::ArrayNew(args, _) => {
+            for arg in args {
+                collect_expr_names(arg, names);
+            }
+        }
+        Expr::StructPack(_, fields, _) => {
+            for (_, value) in fields {
+                collect_expr_names(value, names);
+            }
+        }
+        Expr::EnumMake(_, _, payload, _) => {
+            if let Some(payload) = payload {
+                collect_expr_names(payload, names);
+            }
+        }
+        Expr::ArraySet(array, index, value, _) => {
+            collect_expr_names(array, names);
+            collect_expr_names(index, names);
+            collect_expr_names(value, names);
+        }
+        Expr::EnumPayload(inner, _, _, _) => collect_expr_names(inner, names),
+        Expr::Int(_, _) | Expr::Bool(_, _) | Expr::Str(_, _) | Expr::Bytes(_, _) => {}
     }
 }
 

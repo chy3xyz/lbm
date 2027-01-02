@@ -216,6 +216,18 @@ fn push_stmt_spans(spans: &mut Vec<Span>, stmt: &Stmt) {
                 push_stmt_spans(spans, item);
             }
         }
+        Stmt::Match {
+            scrutinee,
+            arms,
+            span,
+        } => {
+            spans.push(*span);
+            push_expr_spans(spans, scrutinee);
+            for arm in arms {
+                spans.push(arm.span);
+                push_expr_spans(spans, &arm.body);
+            }
+        }
     }
 }
 
@@ -984,5 +996,39 @@ fn untrusted_size_limits_report_k101_through_parse_without_panic() {
             .iter()
             .any(|d| d.code == DiagnosticCode::K101),
         "oversized source must report K101"
+    );
+}
+
+#[test]
+fn visibility_annotations_preserve_exact_declaration_and_keyword_spans() {
+    let file = source(
+        "module \"corpus\";\npub type Public { property x: u64; }\nprivate fn hidden() -> u64 { return 1; }\n",
+    );
+    let result = parse(&file);
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    let module = result.module.as_ref().expect("module");
+    assert_eq!(result.visibility.len(), 2);
+    for annotation in &result.visibility {
+        assert_eq!(annotation.decl_span.source_id, SourceId(7));
+        assert_eq!(annotation.keyword_span.source_id, SourceId(7));
+        assert_eq!(
+            file.slice(annotation.keyword_span),
+            Some(match annotation.visibility {
+                knot_ast::Visibility::Pub => "pub",
+                knot_ast::Visibility::Private => "private",
+                knot_ast::Visibility::Inherited => panic!("unexpected inherited annotation"),
+            })
+        );
+    }
+    assert_eq!(
+        result.visibility[0].decl_span.start,
+        module.type_decls[0].span.start
+    );
+    assert_eq!(
+        result.visibility[1].decl_span.start,
+        match &module.items[0] {
+            Item::Function(decl) => decl.span.start,
+            _ => panic!("expected function"),
+        }
     );
 }

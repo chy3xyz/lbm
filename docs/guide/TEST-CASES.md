@@ -12,7 +12,7 @@
 | 自动化锚点 | 仓库内真实向量 ID、测试函数名或脚本；未自动化者标注「手工」 |
 | 判定原则 | `ok:false ⇒ exit 1`；每个正向用例必须配对应 fail-closed 负例；不得用单实现自证 |
 
-**锚点路径缩写**：表中 `knot-cli/tests/cli.rs`、`knot-parser/tests/syntax.rs` 指 `knotlang/` 下同名路径；`knotlang.rs`、`knotlang_syntax.rs`、`knotlang_differential.rs`、`knotlang_sc_differential.rs`、`governance.rs`、`release_gate.rs`、`fuzz_smoke.rs`、`knotlang_fuzz.rs` 均指 `tests/suite/tests/` 下同名文件；`E1`–`E7`、`S1`–`S3` 分别指 `scripts/examples.sh` 与 `scripts/demo-scenarios.sh` 中的场景。
+**锚点路径缩写**：表中 `knot-cli/tests/cli.rs`、`knot-parser/tests/syntax.rs` 指 `knotlang/` 下同名路径；`knotlang.rs`、`knotlang_syntax.rs`、`knotlang_differential.rs`、`knotlang_sc_differential.rs`、`governance.rs`、`release_gate.rs`、`fuzz_smoke.rs`、`knotlang_fuzz.rs` 均指 `tests/suite/tests/` 下同名文件；`E1`–`E8`、`S1`–`S3` 分别指 `scripts/examples.sh` 与 `scripts/demo-scenarios.sh` 中的场景。
 
 ## 执行入口
 
@@ -46,6 +46,8 @@
 | TC-FE-14 | 回归 | `4096 > b` 与等价 `b < 4096` 编译对比 | AST 保留 `BinOp::Gt` 且操作数保持源码顺序（`7 > 3`）；sema 翻转为 `b < 4096`，canonical LBM binary、`binary_hash` 与 `semantic_contract_hash` 完全相等 | `knotlang_syntax.rs::ast_preserves_gt_and_ksir_matches_flipped_lt`；`knot-parser/tests/syntax.rs::gt_is_preserved_in_ast_with_source_operand_order` | P2 |
 | TC-FE-15 | 兼容 | `if ... else if ... else ...` 与显式嵌套 `else { if ... }` 编译对比 | `else if` 归一化为 `else_body` 中的单个嵌套 `Stmt::If`，canonical LBM binary 与 `binary_hash` 完全相等 | `knotlang_syntax.rs::else_if_sugar_matches_nested_else_blocks`；`knot-parser/tests/syntax.rs::else_if_normalizes_to_nested_if_statement` | P3 |
 | TC-FE-16 | 边界 | 源码头加入 `//!` 模块文档与 `///` 条目文档注释 | 词法器跳过 `///`/`//!`（与 `//`、`/* ... */` 一致），解析零诊断，canonical LBM binary 与 `binary_hash` 不变 | `knotlang_syntax.rs::documentation_comments_do_not_affect_canonical_binary`；`knot-parser/tests/syntax.rs::doc_comments_are_skipped` | P3 |
+| TC-FE-17 | 正常/回归 | `match expr { Enum::V [ (b) ] => e, ..., _ => e }` 覆盖 `enum`/`Option`/`Result`、payload 绑定与通配臂；`match` 作为软关键字兼容 `let match = 1;` | 归一化为唯一临时 `let` + `if case_of(tmp) == index` 链、`payload_of` 绑定；归一化前后 `sc_ops` 与 `outputs_digest` 完全一致，不改 KSIR/BSIR/ScOp | `knotlang_syntax.rs::match_enum_option_result_and_wildcard_match_handwritten_case_of_payload_of`；`knot-parser/tests/syntax.rs::match_statement_parses_arms_with_payload_binding_and_trailing_comma`、`match_patterns_accept_soft_keywords_as_variant_and_binding_names`、`match_remains_usable_as_an_identifier` | P1 |
+| TC-FE-18 | 异常/兼容 | 缺失变体、未知 enum/变体、重复臂、尾随或重复 `_`、非 enum scrutinee；0.1 目标下使用 `match` | 前五类以 `K201`/`K301` fail-closed 且诊断明确；0.1 下保留 `K301/ADR-034` 边界，软标识符仍可用 | `knotlang_syntax.rs::match_rejects_incomplete_unknown_duplicate_and_non_enum_cases`、`match_under_01_preserves_adr_034_boundary_and_soft_identifier` | P1 |
 
 ## B. 三源模型与 Harmony（TC-HM）
 
@@ -61,6 +63,7 @@
 | TC-HM-08 | 权限 | 自然语言 `intent`/`mapping`/`condition` 试图授权 | 拒绝，不能替代显式关系与授权 | `sc/lbm-sc-verifier/src/tests.rs::v6_rejects_asserted_authority_and_natural_language_authorization` | P0 |
 | TC-HM-09 | 正常 | `knot explain` 带源码 | 输出 H1–H7 对应关系与诊断解释 | `knot-cli/tests/cli.rs::explain_with_file_reports_code_explanations`；`E1` | P2 |
 | TC-HM-10 | 兼容 | 0.2 模块 V6 校验 H1–H7 证据 | 拒绝 `Invalid`/`Undetermined` 与断言 authority | `sc/lbm-sc-verifier/src/tests.rs::v6_requires_h1_through_h7_relation_evidence`、`v6_accepts_equivalent_harmony_names` | P1 |
+| TC-HM-11 | 正常/异常 | `knot check --json` 的 `harmony_coverage`；`cap` 调用与 H1–H7 Valid 证据匹配、缺失覆盖、越界 index、`Undetermined` | 覆盖条目按能力索引升序、去重证据按 `HarmonyCheck::ALL` 序；全覆盖 `passed=true`，未覆盖/越界/`Undetermined` 均 `passed=false` | `knotlang/knot-harmony/tests/coverage.rs`；`knot-cli/tests/cli.rs::check_json_exposes_harmony_capability_coverage` | P1 |
 
 ## C. 能力授权与权限（TC-AU）
 
@@ -88,6 +91,8 @@
 | TC-MM-07 | 边界 | `--module-path` 重复指定、文件数 > 64、总源码 > 4 MiB、深度 > 32 | 合法路径正常合并；越限 fail-closed | `knot-cli/tests/cli.rs::module_path_is_repeatable_and_rejects_missing_value`；`knotlang.rs::multi_module_module_paths_and_resource_limits_are_enforced` | P2 |
 | TC-MM-08 | 兼容 | `.knot` 夹具 CRLF 与 LF 换行 | canonical 摘要一致，不漂移 | `knotlang/knot-vectors/src/cases.rs`；`scripts/check.sh`（`knot-vectors --check --replay`） | P1 |
 | TC-MM-09 | 兼容 | 跨模块 `import` 合并后按 `cap("id", e)` / `cap(OP, e)` 引用能力，并调换能力声明次序 | 符号引用在合并后的能力表解析，与声明及模块顺序无关；KSIR `CapCall.index` 指向目标 `CapabilitySpec`，不产生 `K201` 误报或静默改绑；两套 golden vectors 摘要零漂移 | `knotlang_syntax.rs::symbolic_capability_binding_survives_declaration_reordering`；`knotlang.rs::multi_module_linking_merges_all_declarations_into_one_binary`；`E3`；`scripts/check.sh` | P1 |
+| TC-MM-10 | 权限/异常 | `private fn` / `private type` / `private struct` / `private enum` 被跨模块调用或引用；`pub` 对应声明跨模块引用；`pub`/`private` 仍可作变量名 | 跨模块 `private` 报 `K201`，含精确 `file:line:column`、声明处 `related` 与 help；`pub` 成功；软关键字兼容既有标识符 | `knot-cli/tests/cli.rs::visibility_private_fn_cross_module_reports_k201_with_exact_location`、`visibility_private_type_cross_module_reports_k201_with_exact_location`、`visibility_private_struct_cross_module_reports_k201_with_exact_location`、`visibility_private_enum_cross_module_reports_k201_with_exact_location`、`visibility_pub_fn_and_pub_type_cross_module_succeed`；`knot-parser/tests/syntax.rs::visibility_soft_keywords_decorate_fn_type_struct_enum`、`pub_and_private_remain_valid_identifiers` | P0 |
+| TC-MM-11 | 兼容/回归 | `--require-pub` 严格模式与默认兼容模式；0.2 Stage A `pub struct` + `private fn` 跨模块夹具；导出表确定性 | 严格模式下跨模块引用未标注 `pub` 报 `K201`，本模块内部不受影响；默认模式未标注仍可跨模块（含 `E3`）；导出表按 `Loader::order` 确定性、不入 KSIR/二进制、不改 `source_hash` 与两套向量摘要 | `knot-cli/tests/cli.rs::visibility_require_pub_rejects_unannotated_cross_module_and_allows_same_module`、`visibility_default_compatible_mode_keeps_unannotated_cross_module_references`、`visibility_stage_a_pub_struct_private_fn_fixture`；`knotlang_syntax.rs::visibility_export_table_is_deterministic_and_link_metadata_only`、`visibility_private_and_require_pub_gates_preserve_duplicate_rejection` | P0 |
 
 ## E. 确定性构建与执行证据（TC-DT）
 
@@ -101,6 +106,7 @@
 | TC-DT-06 | 正常 | 0.2 `inspect` 源码视图、二进制视图、TCB 视图 | `entry_signature` 与 `input_template` 三处一致，模板可直接送入两套 CLI 运行 | `knot-cli/tests/cli.rs::stage_a_inspect_exposes_entry_signature_and_runnable_input_template`；`E4` | P1 |
 | TC-DT-07 | 正常 | 0.2 canonical 编码与证据绑定 | 8 section 严格升序、`encode_module_with_binding` 与分离调用字节等价、`verify(bytes)` 与 `verify_module` 一致 | `sc/lbm-sc-core/src/tests.rs::encode_module_with_binding_matches_separate_calls`；`sc/lbm-sc-verifier/src/tests.rs::byte_and_module_verification_agree_with_single_pass_binding` | P1 |
 | TC-DT-08 | 异常 | 任意 CLI 命令传入非法输入或畸形二进制 | JSON envelope `ok:false` 且进程 `exit 1` | `knot-cli/tests/cli.rs::check_failure_returns_json_envelope_and_exit_one` 等 6 项；`scripts/examples.sh::expect_fail` | P0 |
+| TC-DT-09 | 异常 | 0.2 Stage A trap（`SC-T005`）分别以源码与二进制运行 | `ok:false ⇒ exit 1`、保留完整 evidence；源码路径输出 `trap_location` 含 `file`/`line`/`column`/`byte_range`，与二进制路径 `evidence_digest` 一致；`trap_span` 精确指向触发指令且不改变 trap 分类 | `knot-cli/tests/cli.rs::stage_a_trap_envelope_exits_nonzero_with_evidence`；`sc/lbm-sc-runtime/src/tests.rs::trap_span_reports_faulting_instruction_without_altering_evidence_digest` | P1 |
 
 ## F. LBM 0.1 冻结协议（TC-01）
 
@@ -157,10 +163,12 @@
 | TC-RG-03 | 正常 | `E6 snake-kernel`、`E7 branch-helpers` | 确定性回放 + 递归/缺返回拒绝 | `scripts/examples.sh` | P1 |
 | TC-RG-04 | 正常 | `S1 functional`、`S2 performance`、`S3 security` | 三场景能力 demo 全通过，产物留在 `target/demo-scenarios/` | `scripts/demo-scenarios.sh --scenario all` | P0 |
 | TC-RG-05 | 回归 | 双栈性能门禁与跨语言对比 | 0.1 12 项 + 0.2 6 项在 CI 10.0 因子内；`step(12345)=903711` 经 Rust oracle 校正 | `scripts/bench.sh 10.0`、`scripts/bench-sc.sh 10.0`、`scripts/bench-compare.sh --skip-competitors`；`tests/suite/tests/performance.rs` | P1 |
-| TC-RG-06 | 回归 | 治理断言与依赖策略 | `governance.rs` 全过（830 tests、18 KnotLang crates、12 fuzz targets / 11 campaign、17 评审 crate）、`cargo deny check` 通过 | `tests/suite/tests/governance.rs`；`./scripts/check.sh` | P0 |
+| TC-RG-06 | 回归 | 治理断言与依赖策略 | `governance.rs` 全过（875 tests、18 KnotLang crates、12 fuzz targets / 11 campaign、17 评审 crate）、`cargo deny check` 通过 | `tests/suite/tests/governance.rs`；`./scripts/check.sh` | P0 |
 | TC-RG-07 | 权限 | 生产放行外部证据（手工 / 组织流程） | 72h × 11 目标 campaign、17 crate 外部评审、真实五阶段 rollout 证据齐备；`pilot ready / production blocked` 仅在此后改变 | `scripts/fuzz-campaign.sh`、`crates/lbm-release-gate`、ADR-020/023/034 D9（手工核验，不得伪造） | P0 |
 | TC-RG-08 | 回归 | pilot 放行门禁快照 | digest `a21a745d…` 在未提交真实生产证据前保持不变 | `tests/suite/tests/release_gate.rs`；`lbm-release-gate --mode pilot` | P0 |
 | TC-RG-09 | 权限 | ADR-035 有界循环与可变局部赋值提案的治理边界；尝试在 KnotLang 层引入 `for`/`while` 或复用 `STORE_LOCAL` 槽可变赋值 | ADR-035 明确 `proposed / NOT ADOPTED`，本轮不引入有界循环与可变局部赋值，不扩展 `LBM02SC` 指令或 V3/V8 规则；维持纯函数式规则内核 + 宿主驱动帧循环（`06-snake-kernel`），0.1 冻结协议、Stage A 与 `pilot ready / production blocked` 门禁不变 | `docs/decisions/ADR-035-bounded-loops-proposal.md`；`tests/suite/tests/governance.rs::snake_kernel_example_and_stage_a_cfg_local_slot_repair`；`E6`；`sc/lbm-sc-verifier/src/tests.rs::v8_rejects_budgets_over_policy_and_core_ceilings`；`TC-02-12` | P0 |
+| TC-RG-10 | 正常 | `knot --help` 帮助文本 | 声明双目标 `LBM 0.1 / LBM 0.2 Semantic Contract Stage A`，`verify` 说明按 magic 分发，`run` 说明独立验证后执行 | `knotlang/knot-cli/src/main.rs::print_help` | P3 |
+| TC-RG-11 | 正常/异常 | `E8 host-stubs`：`scripts/gen-host-stub.py --self-test`，基于 `entry_signature`/`input_template` 生成 Python/Rust 宿主骨架 | 10 项自检通过：默认输入运行、畸形输入拒绝、`TRAPPED(SC-T005)` envelope 处理、Rust stub 语法检查、4 类畸形 inspect envelope fail-closed；产物仅落临时目录 | `scripts/examples.sh`（`host-stubs`）；`scripts/gen-host-stub.py --self-test`；`docs/guide/HOST-STUBS.md` | P1 |
 
 ---
 

@@ -23,7 +23,7 @@ use knot_ksir::{KsirModule, ksir_hash};
 use knot_lowering::{LoweringContext, LoweringMetadata, TargetVersion, lower_ksir};
 use knot_parser::parse;
 use knot_sc_lower::{ScLoweringContext, lower_stage_a};
-use knot_sema::{SemaConfig, analyze, analyze_with_imports};
+use knot_sema::{SemaConfig, VisibilityCheck, analyze, analyze_with_visibility};
 use knot_source::{SourceFile, SourceId};
 use lbm_canonical::CanonicalModule;
 use lbm_core::Hash256;
@@ -33,8 +33,9 @@ use lbm_sc_core::{ScHash, ScModule};
 use lbm_sc_verifier::{VerificationReport as ScVerificationReport, VerifyPolicy as ScVerifyPolicy};
 use lbm_verifier::{VerificationReport, VerifiedModule, VerifyPolicy, verify};
 pub use module::{
-    LoadedModules, MAX_DEPTH, MAX_MODULE_PATHS, MAX_MODULES, MAX_TOTAL_SOURCE_BYTES, ModuleLimits,
-    SourceMap, load_modules, load_modules_with_sources,
+    ExportEntry, ExportKind, ExportTable, LoadedModules, MAX_DEPTH, MAX_MODULE_PATHS, MAX_MODULES,
+    MAX_TOTAL_SOURCE_BYTES, ModuleLimits, SourceMap, Visibility, VisibilityAnnotation,
+    load_modules, load_modules_with_sources,
 };
 
 /// Compiler version, managed independently from the language version (§14.1).
@@ -335,7 +336,14 @@ pub fn compile(
         return Err(CompilationError::Diagnostics(diagnostics));
     };
 
-    compile_ast(&ast, source_hash, &HashSet::new(), config, diagnostics)
+    compile_ast(
+        &ast,
+        source_hash,
+        &HashSet::new(),
+        config,
+        None,
+        diagnostics,
+    )
 }
 
 /// Compile a previously linked [`LoadedModules`] unit into one canonical LBM
@@ -345,11 +353,16 @@ pub fn compile_loaded(
     config: &CompilerConfig,
 ) -> Result<CompilationArtifact, CompilationError> {
     validate_gates(config)?;
+    let visibility = VisibilityCheck {
+        exports: loaded.export_table.clone(),
+        require_pub: loaded.require_pub,
+    };
     compile_ast(
         &loaded.ast,
         loaded.source_hash,
         &loaded.known_modules,
         config,
+        Some(&visibility),
         loaded.diagnostics.clone(),
     )
 }
@@ -401,13 +414,18 @@ pub fn analyze_source(source: &str, config: &CompilerConfig) -> AnalysisOutcome 
 /// Stop at semantic analysis for a linked [`LoadedModules`] unit.
 pub fn analyze_loaded(loaded: &LoadedModules, config: &CompilerConfig) -> AnalysisOutcome {
     let mut diagnostics = loaded.diagnostics.clone();
-    let sema = analyze_with_imports(
+    let visibility = VisibilityCheck {
+        exports: loaded.export_table.clone(),
+        require_pub: loaded.require_pub,
+    };
+    let sema = analyze_with_visibility(
         &loaded.ast,
         &SemaConfig {
             source_hash: hex(&loaded.source_hash),
             target_abi: config.target.abi(),
         },
         &loaded.known_modules,
+        Some(&visibility),
     );
     diagnostics.extend(sema.diagnostics);
     (sema.ksir, sema.harmony, diagnostics)
@@ -461,15 +479,17 @@ fn compile_ast(
     source_hash: Hash256,
     known_modules: &HashSet<String>,
     config: &CompilerConfig,
+    visibility: Option<&VisibilityCheck>,
     mut diagnostics: Vec<Diagnostic>,
 ) -> Result<CompilationArtifact, CompilationError> {
-    let sema = analyze_with_imports(
+    let sema = analyze_with_visibility(
         ast,
         &SemaConfig {
             source_hash: hex(&source_hash),
             target_abi: config.target.abi(),
         },
         known_modules,
+        visibility,
     );
     diagnostics.extend(sema.diagnostics);
     if has_errors(&diagnostics) {

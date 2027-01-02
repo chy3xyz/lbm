@@ -194,10 +194,16 @@ fn main() -> u64 {
 ```
 
 * Statements: `let [name [: Type]] = expr;`, `return [expr];`,
-  `if expr { ... } [else if expr { ... }]* [else { ... }]`. `else if` is
-  syntactic sugar for a nested `Stmt::If` inside the `else_body`, so KSIR and
-  canonical hashes are identical to the explicitly nested form. Every path
-  must return (`K301`).
+  `if expr { ... } [else if expr { ... }]* [else { ... }]`, and
+  `match expr { Enum::Variant [ (binding) ] => expr, ..., _ => expr }`.
+  `else if` is syntactic sugar for a nested `Stmt::If` inside the `else_body`,
+  so KSIR and canonical hashes are identical to the explicitly nested form.
+  `match` is a soft-keyword statement normalized during Harmony Sema to a unique
+  temporary `let` plus `if case_of(tmp) == index { ... return body; } else { ... }`
+  chains (with `payload_of` for payload bindings); no KSIR/BSIR/`ScOp` extension
+  is involved. Exhaustiveness is checked statically: missing variants, unknown
+  enum/variant names, duplicate arms, trailing or repeated `_`, and non-enum
+  scrutinees fail closed with `K201`/`K301`. Every path must return (`K301`).
 * Expressions: `u64` and `bool` literals, `b"..."` byte strings, variables,
   unary `!`, binary `+ - * / % == != < <= > >= && ||` (`&&`/`||` short-circuit),
   `hash(bytes)`, `cap(cap_ref, bytes)`, and same-module calls.
@@ -245,6 +251,23 @@ fn main() -> u64 {
   table after import linking, so declaration and module order cannot silently
   retarget a `cap` call. A `cap` call requires the matching module `effect` and
   a host grant covering the declared capability.
+
+### Module visibility and export table
+
+`pub` and `private` are positional soft keywords prefixing top-level `fn`,
+`type`, `struct` and `enum` declarations (ADR-036); they remain valid ordinary
+identifiers elsewhere. `merge_ast` builds a deterministic export table in
+topological `Loader::order` recording `(name, owner_module, kind, visibility,
+span)` as link-time metadata only — never serialized into KSIR, BSIR or
+`LBM02SC`, and never altering `source_hash`. An explicit `private` declaration
+is visible only inside its owning module; cross-module calls or type references
+fail closed with `K201` carrying exact `file:line:column`, a `related` location
+at the declaration and an actionable help line. Unannotated declarations stay
+cross-module visible in the default backward-compatible mode (so existing 0.1 /
+0.2 fixtures and golden vectors are unchanged); `--require-pub` enables a strict
+library-governance mode where cross-module references must target an explicit
+`pub` declaration. Same-module references are always allowed, and duplicate
+declaration rejection is unchanged.
 
 ### Authorization model: deny by default
 
@@ -320,10 +343,12 @@ budget_decl     ::= "budget" "fuel" int "memory" int "timeout" int
                     "input" int "output" int "capcalls" int ";"
 import_decl     ::= "import" string ";"
 
-(* Type declarations: `type` keeps both legacy shapes; `struct`/`enum` are explicit *)
-type_decl       ::= "type" ident (enum_arms | "{" (field | braced_variant)* "}")
+(* Type declarations: `type` keeps both legacy shapes; `struct`/`enum` are explicit.
+   `pub`/`private` are positional soft keywords, never occupying plain identifiers *)
+visibility      ::= "pub" | "private"
+type_decl       ::= [visibility] ( "type" ident (enum_arms | "{" (field | braced_variant)* "}")
                   | "struct" ident "{" field* "}"
-                  | "enum" ident (enum_arms | "{" braced_variant* "}")
+                  | "enum" ident (enum_arms | "{" braced_variant* "}") )
 enum_arms       ::= "=" variant_arm ("|" variant_arm)* ";"
 field           ::= ["property"] ident ":" type_expr ";"
 braced_variant  ::= ["property"] ident ["(" type_expr ")"] ";"
@@ -356,14 +381,17 @@ harmony_kind    ::= "material_symbol" | "symbol_meaning"
 harmony_item    ::= "mapping" string ";" | "condition" string ";"
 
 (* Functions and statements *)
-function_decl   ::= "fn" ident "(" [param ("," param)*] ")" ["->" type_expr]
+function_decl   ::= [visibility] "fn" ident "(" [param ("," param)*] ")" ["->" type_expr]
                     "{" stmt* "}"
 param           ::= ident ":" type_expr
-stmt            ::= let_stmt | return_stmt | if_stmt
+stmt            ::= let_stmt | return_stmt | if_stmt | match_stmt
 let_stmt        ::= "let" ident [":" type_expr] "=" expr ";"
 return_stmt     ::= "return" [expr] ";"
 if_stmt         ::= "if" expr "{" stmt* "}"
                     ["else" (if_stmt | "{" stmt* "}")]
+match_stmt      ::= "match" expr "{" match_arm ("," match_arm)* [","] "}"
+match_arm       ::= match_pattern "=>" expr
+match_pattern   ::= ident "::" ident ["(" ident ")"] | "_"
 
 (* Expression precedence, lowest to highest; all binary operators left-associative *)
 expr            ::= or_expr
@@ -696,4 +724,15 @@ Stage A has no `CALL` opcode.
 `scripts/check.sh` runs the full example suite on every CI job. Under 0.2, a
 trap envelope reports `ok: false` with `evidence.status: TRAPPED(SC-Tnnn)` and
 exit code 1; under frozen 0.1 a trap is reported as `ok: true` with
-`status: Trapped(TrapCode(1))`.
+`status: Trapped(TrapCode(1))`. For 0.2 source execution, `knot run --json`
+also emits a diagnostic-only `trap_location` (`file`, `line`, `column`,
+`byte_range`) derived from the faulting instruction's `ScSpan`; binary-only
+runs fall back to `byte_range` alone and never fabricate a path. Source spans
+are part of the canonical `LBM02SC` encoding, so `trap_location` is consistent
+with `module_hash` and `evidence_digest`.
+
+`knot check --json` additionally exposes `harmony_coverage`: deterministic
+coverage of KSIR `cap` calls by `Valid` Harmony evidence, with per-capability
+`call_count`, `covered` and `covering_evidence` in canonical order. A missing
+covering relation, out-of-bounds capability index, or `Undetermined` Harmony
+status makes `harmony_coverage.passed` false.

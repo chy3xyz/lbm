@@ -21,7 +21,7 @@ Effort figures are rough engineer-days (one engineer familiar with the code).
 | Area | State at snapshot |
 |------|-------------------|
 | Acceptance criteria | 26 rows in `LBM-0.1.md` §6: 23 MVP rows plus lifecycle (24, ADR-008), registry durability (25, ADR-009) and deterministic deadlines (26, ADR-010); security gate recorded in ADR-011 |
-| Tests | 844 passing, 0 failed (`cargo test --workspace`), green on stable and on MSRV Rust 1.85.0 |
+| Tests | 875 passing, 0 failed (`cargo test --workspace`), green on stable and on MSRV Rust 1.85.0 |
 | Quality gate | `./scripts/check.sh`: fmt, `clippy -D warnings`, workspace tests, 20k deterministic fuzz inputs, functional + security demo scenarios; CI also runs rustdoc (`docs`) and 0.1 + 0.2 benchmark regression (`bench`) jobs |
 | Pinned fixtures | 5 fixtures unchanged; pinned hashes in README |
 | Dependencies | `sha2` 0.10 (+ 0.11.0 pinned in `Cargo.lock` for the `ed25519-dalek` 3 chain), `serde`/`serde_json`, `thiserror`, `hex`, `ed25519-dalek` 3.0.0 (`curve25519-dalek` 5.1.0); no `unsafe` anywhere; `cargo audit` and `cargo deny check` clean |
@@ -190,11 +190,46 @@ normalize to `TypeDecl`, `<...>` type arguments are parsed generically with
 `K301`), `BinOp::Gt` is preserved in the AST and flipped to `<` in sema so KSIR
 stays byte-stable, `else if` desugars to nested `Stmt::If`, and `///` / `//!`
 document comments are skipped. A formal EBNF grammar is recorded in
-`docs/guide/KNOTLANG.md`, the 91-case test table in `docs/guide/TEST-CASES.md`,
+`docs/guide/KNOTLANG.md`, the 99-case test table in `docs/guide/TEST-CASES.md`,
 and 14 parser/end-to-end regression tests. ADR-035 evaluates bounded loops and
 mutable local state as `proposed / NOT ADOPTED`, preserving the deterministic
 rule-kernel + host-driven frame-loop split (`06-snake-kernel`). Both
 golden-vector digests and all frozen 0.1 canonical hashes remain unchanged.
+
+### Module visibility and `match` sugar (P0-1 / P0-3)
+
+ADR-036 (`accepted (compiler-only, backward-compatible)`) introduces positional
+`pub` / `private` soft keywords on top-level `fn`, `type`, `struct` and `enum`
+declarations plus a deterministic `owner_module` export table built by
+`merge_ast` in topological `Loader::order`. The table is link-time metadata
+only: it never enters KSIR, BSIR or `LBM02SC`, and does not alter
+`source_hash`. Cross-module `private` references fail closed with `K201` and
+exact `file:line:column`; default compatibility keeps unannotated cross-module
+references working, while optional `--require-pub` enforces explicit `pub` for
+library governance. In parallel, `match` statement sugar normalizes during
+Harmony Sema to a unique temporary `let` plus `if case_of(tmp) == index` chains
+with `payload_of` bindings and static exhaustiveness checks (`K201`/`K301`),
+without extending KSIR, BSIR or `ScOp`. Both golden-vector digests, the frozen
+0.1 protocol and the pilot snapshot are unchanged.
+
+### DSL expressivity tooling (P0-2 / P0-4 / P1-3 / P1-4)
+
+`RunResult.trap_span` carries the faulting instruction's `ScSpan` as a
+diagnostic-only field (never part of `ExecutionEvidence`); `knot run --json`
+renders `trap_location` (`file`, `line`, `column`, `byte_range`) from the source
+map when running `.knot` source, falling back to `byte_range` for binary-only
+runs without fabricating a path. Source spans are part of canonical `LBM02SC`
+encoding, so `trap_location` stays consistent with `module_hash` and
+`evidence_digest`. `knot-harmony::coverage` computes deterministic, fail-closed
+coverage of KSIR `cap` calls by `Valid` Harmony evidence, exposed as
+`harmony_coverage` in `knot check --json`; uncovered calls, out-of-bounds
+indices and `Undetermined` Harmony status fail closed. `scripts/gen-host-stub.py`
+generates Python/Rust host skeletons and evidence verifiers from
+`entry_signature`/`input_template` (`docs/guide/HOST-STUBS.md`), integrated as
+example `host-stubs` in `scripts/examples.sh` with a 10-check `--self-test`.
+CLI help text now reflects both `LBM 0.1` and `LBM 0.2 Semantic Contract Stage A`
+targets. Production promotion remains unchanged (`pilot ready / production
+blocked`).
 
 ## Milestones
 

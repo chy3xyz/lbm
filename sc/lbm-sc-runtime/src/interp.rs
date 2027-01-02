@@ -3,8 +3,8 @@
 use sha2::{Digest, Sha256};
 
 use lbm_sc_core::{
-    MAX_VALUE_BYTES, ScError, ScHash, ScModule, ScOp, ScTrap, ScType, ScValue, TypeDescriptor,
-    canonical_eq_values, value_encoded_len, value_matches_type,
+    MAX_VALUE_BYTES, ScError, ScHash, ScModule, ScOp, ScSpan, ScTrap, ScType, ScValue,
+    TypeDescriptor, canonical_eq_values, value_encoded_len, value_matches_type,
 };
 
 use crate::evidence::build_evidence;
@@ -24,6 +24,7 @@ struct Machine<'a> {
     local_lengths: Vec<usize>,
     cap_quota: Vec<u64>,
     capcalls_left: u64,
+    current_span: Option<ScSpan>,
 }
 
 pub(crate) fn execute(
@@ -48,6 +49,7 @@ pub(crate) fn execute(
         local_lengths: Vec::new(),
         cap_quota: module.effects.grants.iter().map(|g| g.quota).collect(),
         capcalls_left: module.budget.capcalls,
+        current_span: None,
     };
     let (status, outputs) = match machine.run(inputs) {
         Ok(outputs) => (RunStatus::Returned, outputs),
@@ -55,9 +57,9 @@ pub(crate) fn execute(
     };
     let outputs_digest =
         lbm_sc_core::digest_outputs(&outputs, &module.type_table).unwrap_or([0u8; 32]);
-    let status_label = match status {
-        RunStatus::Returned => "RETURNED".to_string(),
-        RunStatus::Trapped(trap) => format!("TRAPPED({})", trap.code()),
+    let (status_label, trap_span) = match &status {
+        RunStatus::Returned => ("RETURNED".to_string(), None),
+        RunStatus::Trapped(trap) => (format!("TRAPPED({})", trap.code()), machine.current_span),
     };
     let evidence = build_evidence(
         verified,
@@ -74,6 +76,7 @@ pub(crate) fn execute(
             outputs,
             fuel_consumed: machine.fuel_used,
             memory_peak: machine.memory_peak,
+            trap_span,
         },
         evidence,
     }
@@ -218,6 +221,7 @@ impl Machine<'_> {
             let mut ii = 0usize;
             while ii < block.instructions.len() {
                 let instr = &block.instructions[ii];
+                self.current_span = instr.span;
                 let structured = matches!(
                     instr.op,
                     ScOp::StructPack { .. }

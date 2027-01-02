@@ -17,12 +17,14 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use knot_ast::{ImportDecl, Module};
+use knot_ast::{ImportDecl, Item, Module};
 use knot_diagnostics::{Diagnostic, DiagnosticCode, RelatedDiagnostic, Span};
 use knot_parser::parse;
 use knot_source::{SourceFile, SourceId};
 use lbm_core::Hash256;
 use lbm_hash::sha256;
+
+pub use knot_ast::{ExportEntry, ExportKind, ExportTable, Visibility, VisibilityAnnotation};
 
 /// Maximum number of source files in one compilation unit.
 pub const MAX_MODULES: usize = 64;
@@ -131,6 +133,10 @@ pub struct LoadedModules {
     pub source_hash: Hash256,
     /// Non-error diagnostics collected during linking.
     pub diagnostics: Vec<Diagnostic>,
+    /// Deterministic link-time export table (ADR-036 D2; never serialized).
+    pub export_table: ExportTable,
+    /// Whether cross-module references require explicit `pub` (ADR-036 D3).
+    pub require_pub: bool,
 }
 
 /// Load `entry_path` and its transitive imports, returning one merged AST.
@@ -240,7 +246,7 @@ pub fn load_modules_with_sources(
     }
 
     let mut diagnostics = loader.diagnostics;
-    let ast = merge_ast(&loader.nodes, &loader.order, entry_id, &mut diagnostics);
+    let (ast, export_table) = merge_ast(&loader.nodes, &loader.order, entry_id, &mut diagnostics);
     if diagnostics.iter().any(Diagnostic::is_error) {
         return Err((loader.sources, CompilationError::Diagnostics(diagnostics)));
     }
@@ -260,6 +266,8 @@ pub fn load_modules_with_sources(
         order,
         source_hash,
         diagnostics,
+        export_table,
+        require_pub: false,
     })
 }
 
@@ -270,6 +278,7 @@ struct LoadedNode {
     content_hash: Hash256,
     imports: Vec<ImportDecl>,
     ast: Module,
+    visibility: Vec<VisibilityAnnotation>,
 }
 
 struct Loader<'a> {
@@ -450,6 +459,7 @@ impl Loader<'_> {
 
         let content_hash = sha256(source_file.text.as_bytes());
         let imports = ast.imports.clone();
+        let visibility = parsed.visibility;
         let id = self.nodes.len();
         self.nodes.push(LoadedNode {
             name: name.clone(),
@@ -458,6 +468,7 @@ impl Loader<'_> {
             content_hash,
             imports,
             ast,
+            visibility,
         });
         self.by_path.insert(canonical, id);
         self.by_name.insert(name, id);
@@ -609,20 +620,36 @@ fn display_label(path: &Path, entry_dir: &Path) -> String {
         .into_owned()
 }
 
-/// Merge all linked modules into one AST in topological order.
+/// Merge all linked modules into one AST in topological order, recording
+/// `owner_module`, `SourceId` and explicit visibility for every top-level
+/// declaration in a deterministic export table (ADR-036 D2).
 fn merge_ast(
     nodes: &[LoadedNode],
     order: &[usize],
     entry_id: usize,
     diagnostics: &mut Vec<Diagnostic>,
-) -> Module {
+) -> (Module, ExportTable) {
     let mut header = nodes[entry_id].ast.header.clone();
     let mut imports: Vec<ImportDecl> = Vec::new();
     let mut type_decls = Vec::new();
     let mut items = Vec::new();
+    let mut entries = Vec::new();
+    let mut module_spans = Vec::new();
 
     for &id in order {
         let node = &nodes[id];
+        module_spans.push((node.ast.span, node.name.clone()));
+        let visibility_by_start: HashMap<u32, Visibility> = node
+            .visibility
+            .iter()
+            .map(|annotation| (annotation.decl_span.start, annotation.visibility))
+            .collect();
+        let visibility_of = |start: u32| {
+            visibility_by_start
+                .get(&start)
+                .copied()
+                .unwrap_or(Visibility::Inherited)
+        };
         if id != entry_id {
             if let Some(budget) = &node.ast.header.budget {
                 diagnostics.push(Diagnostic::error(
@@ -652,17 +679,40 @@ fn merge_ast(
                 imports.push(import.clone());
             }
         }
+        for decl in &node.ast.type_decls {
+            entries.push(ExportEntry {
+                name: decl.name.text.clone(),
+                owner_module: node.name.clone(),
+                kind: ExportKind::Type,
+                visibility: visibility_of(decl.span.start),
+                span: decl.span,
+            });
+        }
+        for item in &node.ast.items {
+            if let Item::Function(decl) = item {
+                entries.push(ExportEntry {
+                    name: decl.name.text.clone(),
+                    owner_module: node.name.clone(),
+                    kind: ExportKind::Function,
+                    visibility: visibility_of(decl.span.start),
+                    span: decl.span,
+                });
+            }
+        }
         type_decls.extend(node.ast.type_decls.iter().cloned());
         items.extend(node.ast.items.iter().cloned());
     }
 
-    Module {
-        header,
-        items,
-        span: nodes[entry_id].ast.span,
-        imports,
-        type_decls,
-    }
+    (
+        Module {
+            header,
+            items,
+            span: nodes[entry_id].ast.span,
+            imports,
+            type_decls,
+        },
+        ExportTable::new(entries, module_spans),
+    )
 }
 
 /// Deterministic content hash over every participating module in topological

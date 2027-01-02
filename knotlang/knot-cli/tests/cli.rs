@@ -1286,6 +1286,373 @@ fn main() -> u64 {
     assert_eq!(json["evidence"]["abi_version"], 2);
     assert!(json["evidence_digest"].as_str().is_some());
 
+    // Source execution exposes a diagnostic-only trap location without
+    // altering the deterministic evidence digest.
+    let (code, stdout, _) = run_with_code(&[
+        "run", "--target", "lbm02-sc", "--json", "--input", "[]", &src,
+    ]);
+    assert_eq!(code, 1, "source trap must imply exit code 1");
+    let source_json: serde_json::Value = serde_json::from_str(&stdout).expect("valid envelope");
+    assert_eq!(source_json["evidence_digest"], json["evidence_digest"]);
+    let location = &source_json["trap_location"];
+    assert!(location["file"].as_str().is_some(), "expected source file");
+    assert!(location["line"].as_u64().unwrap_or(0) >= 1);
+    assert!(location["column"].as_u64().unwrap_or(0) >= 1);
+    assert!(location["byte_range"].is_array());
+
     let _ = fs::remove_file(&source);
     let _ = fs::remove_file(&binary);
+}
+
+#[test]
+fn check_json_exposes_harmony_capability_coverage() {
+    let fixture = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/knotlang/02-capability-authority/main.knot");
+    let source = fixture.to_string_lossy().into_owned();
+    let (ok, stdout, stderr) = run(&["check", "--json", &source]);
+    assert!(ok, "check failed: {stdout} {stderr}");
+    let json: serde_json::Value = serde_json::from_str(&stdout).expect("valid envelope");
+    let cov = &json["harmony_coverage"];
+    assert_eq!(cov["passed"], true);
+    assert_eq!(cov["total_cap_calls"], 1);
+    assert_eq!(cov["covered_cap_calls"], 1);
+    assert_eq!(cov["uncovered_capabilities"], serde_json::json!([]));
+    let first = &cov["capabilities"][0];
+    assert_eq!(first["capability_index"], 0);
+    assert_eq!(first["capability_id"], "reader");
+    assert_eq!(first["operation"], "FILE_READ");
+    assert_eq!(first["call_count"], 1);
+    assert_eq!(first["covered"], true);
+    assert!(first["covering_evidence"].is_array());
+}
+
+// --- ADR-036: multi-file module visibility and export table -----------------
+
+const VISIBILITY_MAIN_HEADER: &str = r#"module "main";
+import "lib";
+effect PURE;
+
+material Counter {
+    property value: u64;
+    state Ready;
+    effect PURE;
+}
+
+symbol CountView {
+    representation Scalar;
+    source Counter;
+}
+
+meaning Compute {
+    intent "visibility check";
+    scope Counter;
+    priority 1;
+    authority Declared;
+    evidence PURE;
+    condition "pure state";
+}
+
+harmony material_symbol Counter -> CountView { mapping "scalar"; }
+harmony symbol_meaning CountView -> Compute { condition "declared"; }
+harmony material_meaning Counter -> Compute { condition "pure"; }
+
+"#;
+
+fn lib_source(lib_body: &str) -> String {
+    format!("module \"lib\";\neffect PURE;\n{lib_body}")
+}
+
+fn main_source(main_body: &str) -> String {
+    format!("{VISIBILITY_MAIN_HEADER}fn main() -> u64 {{\n{main_body}\n}}\n")
+}
+
+fn visibility_workspace(tag: &str, lib_body: &str, main_body: &str) -> (PathBuf, String) {
+    let dir = std::env::temp_dir().join(format!(
+        "knot-visibility-{tag}-{}-{}",
+        std::process::id(),
+        TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("create visibility workspace");
+    fs::write(dir.join("lib.knot"), lib_source(lib_body)).expect("write lib.knot");
+    let main_path = dir.join("main.knot");
+    fs::write(&main_path, main_source(main_body)).expect("write main.knot");
+    (dir, main_path.to_string_lossy().into_owned())
+}
+
+fn line_col_main(main_body: &str, needle: &str) -> String {
+    line_col_of(&main_source(main_body), needle, 0)
+}
+
+fn line_col_lib(lib_body: &str, needle: &str) -> String {
+    line_col_of(&lib_source(lib_body), needle, 0)
+}
+
+fn line_col_of(source: &str, needle: &str, occurrence: usize) -> String {
+    let mut offset = 0;
+    for _ in 0..=occurrence {
+        offset = source[offset..]
+            .find(needle)
+            .map(|found| offset + found)
+            .expect("needle in source");
+        if occurrence == 0 {
+            break;
+        }
+        offset += needle.len();
+    }
+    let line = source[..offset].matches('\n').count() + 1;
+    let column = source[..offset]
+        .rsplit('\n')
+        .next()
+        .expect("line")
+        .chars()
+        .count()
+        + 1;
+    format!("{line}:{column}")
+}
+
+fn visibility_k201(json: &serde_json::Value) -> &serde_json::Value {
+    assert_eq!(json["ok"], false, "{json}");
+    json["diagnostics"]
+        .as_array()
+        .expect("diagnostics")
+        .iter()
+        .find(|d| d["code"] == "K201")
+        .unwrap_or_else(|| panic!("expected K201 diagnostic: {json}"))
+}
+
+#[test]
+fn visibility_private_fn_cross_module_reports_k201_with_exact_location() {
+    let lib = "private fn helper(a: u64) -> u64 { return a + 1; }\n";
+    let main = "    return helper(1);";
+    let (_dir, path) = visibility_workspace("private-fn", lib, main);
+    let json = assert_failure_envelope(&["check", &path, "--json"], "check");
+    let diagnostic = visibility_k201(&json);
+    let expected = format!("main.knot:{}", line_col_main(main, "helper(1)"));
+    assert_eq!(diagnostic["location"], expected);
+    assert_eq!(
+        diagnostic["related"][0]["location"],
+        format!("lib.knot:{}", line_col_lib(lib, "fn helper"))
+    );
+    assert!(
+        diagnostic["help"]
+            .as_str()
+            .is_some_and(|help| help.contains("pub"))
+    );
+    let (_, stdout, _) = run(&["check", &path]);
+    assert!(stdout.contains(&expected), "{stdout}");
+    assert_failure_envelope(&["build", &path, "--json"], "build");
+}
+
+#[test]
+fn visibility_private_type_cross_module_reports_k201_with_exact_location() {
+    let lib = "private type Hidden { property value: u64; }\n";
+    let main = "    let h: Hidden = Hidden { value: 1 };\n    return h.value;";
+    let (_dir, path) = visibility_workspace("private-type", lib, main);
+    let json =
+        assert_failure_envelope(&["check", &path, "--target", "lbm02-sc", "--json"], "check");
+    let diagnostic = visibility_k201(&json);
+    assert_eq!(
+        diagnostic["location"],
+        format!("main.knot:{}", line_col_main(main, "Hidden"))
+    );
+    assert_eq!(
+        diagnostic["related"][0]["location"],
+        format!("lib.knot:{}", line_col_lib(lib, "type Hidden"))
+    );
+    assert!(
+        diagnostic["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("`Hidden` is `private`"))
+    );
+}
+
+#[test]
+fn visibility_private_struct_cross_module_reports_k201_with_exact_location() {
+    let lib = "private struct InternalTag { property tag: u64; }\n";
+    let main = "    let t: InternalTag = InternalTag { tag: 7 };\n    return t.tag;";
+    let (_dir, path) = visibility_workspace("private-struct", lib, main);
+    let json =
+        assert_failure_envelope(&["check", &path, "--target", "lbm02-sc", "--json"], "check");
+    let diagnostic = visibility_k201(&json);
+    assert_eq!(
+        diagnostic["location"],
+        format!("main.knot:{}", line_col_main(main, "InternalTag"))
+    );
+    assert_eq!(
+        diagnostic["related"][0]["location"],
+        format!("lib.knot:{}", line_col_lib(lib, "struct InternalTag"))
+    );
+}
+
+#[test]
+fn visibility_private_enum_cross_module_reports_k201_with_exact_location() {
+    let lib = "private enum InternalMode = A | B;\n";
+    let main = "    let m: InternalMode = InternalMode::A;\n    return case_of(m);";
+    let (_dir, path) = visibility_workspace("private-enum", lib, main);
+    let json =
+        assert_failure_envelope(&["check", &path, "--target", "lbm02-sc", "--json"], "check");
+    let diagnostic = visibility_k201(&json);
+    assert_eq!(
+        diagnostic["location"],
+        format!("main.knot:{}", line_col_main(main, "InternalMode"))
+    );
+    assert_eq!(
+        diagnostic["related"][0]["location"],
+        format!("lib.knot:{}", line_col_lib(lib, "enum InternalMode"))
+    );
+}
+
+#[test]
+fn visibility_pub_fn_and_pub_type_cross_module_succeed() {
+    let lib = "pub type PublicAmount { property value: u64; }\npub fn public_inc(a: u64) -> u64 { return a + 1; }\n";
+    let main =
+        "    let v: PublicAmount = PublicAmount { value: 3 };\n    return public_inc(v.value);";
+    let (_dir, path) = visibility_workspace("pub-ok", lib, main);
+    for extra in [vec![], vec!["--require-pub"]] {
+        let mut args = vec!["check", &path, "--target", "lbm02-sc"];
+        args.extend(extra);
+        let (ok, stdout, stderr) = run(&args);
+        assert!(ok, "pub cross-module check failed: {stdout} {stderr}");
+    }
+    let (ok, stdout, stderr) = run(&[
+        "check",
+        &path,
+        "--target",
+        "lbm02-sc",
+        "--require-pub",
+        "--json",
+    ]);
+    assert!(ok, "pub cross-module JSON check failed: {stdout} {stderr}");
+    let json: serde_json::Value = serde_json::from_str(&stdout).expect("valid JSON");
+    assert_eq!(json["ok"], true);
+}
+
+#[test]
+fn visibility_default_compatible_mode_keeps_unannotated_cross_module_references() {
+    let example = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/knotlang/03-multi-module/main.knot")
+        .canonicalize()
+        .expect("E3 fixture exists");
+    let src = example.to_string_lossy().into_owned();
+    let (ok, stdout, stderr) = run(&["check", &src, "--json"]);
+    assert!(
+        ok,
+        "E3 multi-module must stay compatible: {stdout} {stderr}"
+    );
+    let json: serde_json::Value = serde_json::from_str(&stdout).expect("valid JSON");
+    assert_eq!(json["ok"], true);
+
+    let lib = "type Plain { property value: u64; }\nfn plain(a: u64) -> u64 { return a + 1; }\n";
+    let main = "    let v: Plain = Plain { value: 3 };\n    return plain(v.value);";
+    let (_dir, path) = visibility_workspace("compatible", lib, main);
+    let (ok, stdout, stderr) = run(&["check", &path, "--target", "lbm02-sc", "--json"]);
+    assert!(
+        ok,
+        "unannotated cross-module must remain visible by default: {stdout} {stderr}"
+    );
+}
+
+#[test]
+fn visibility_require_pub_rejects_unannotated_cross_module_and_allows_same_module() {
+    let lib = "fn plain(a: u64) -> u64 { return a + 1; }\nfn internal(a: u64) -> u64 { return plain(a); }\npub fn pub_entry(a: u64) -> u64 { return internal(a); }\n";
+    let main = "    return pub_entry(plain(1));";
+    let (_dir, path) = visibility_workspace("require-pub", lib, main);
+    let (ok, stdout, _) = run(&["check", &path]);
+    assert!(
+        ok,
+        "default mode must accept unannotated references: {stdout}"
+    );
+
+    let json = assert_failure_envelope(&["check", &path, "--require-pub", "--json"], "check");
+    let diagnostic = visibility_k201(&json);
+    assert_eq!(
+        diagnostic["location"],
+        format!("main.knot:{}", line_col_main(main, "plain(1)"))
+    );
+    assert!(
+        diagnostic["help"]
+            .as_str()
+            .is_some_and(|help| help.contains("pub"))
+    );
+
+    let (_dir2, path2) =
+        visibility_workspace("require-pub-same-module", lib, "    return pub_entry(1);");
+    let (ok, stdout, stderr) = run(&["check", &path2, "--require-pub"]);
+    assert!(
+        ok,
+        "same-module unannotated call inside lib must remain allowed: {stdout} {stderr}"
+    );
+
+    let (ok, help, _) = run(&["--help"]);
+    assert!(ok);
+    assert!(help.contains("--require-pub"));
+    assert!(help.contains("LBM 0.1 / LBM 0.2 Semantic Contract Stage A"));
+}
+
+#[test]
+fn visibility_stage_a_pub_struct_private_fn_fixture() {
+    let fixture = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/knot-sc/visibility/main.knot")
+        .canonicalize()
+        .expect("visibility fixture exists");
+    let src = fixture.to_string_lossy().into_owned();
+    let out = temp_file("visibility-stage-a.lbm02sc", b"");
+    let bin = out.to_string_lossy().into_owned();
+    for extra in [vec![], vec!["--require-pub"]] {
+        let mut args = vec!["check", &src, "--target", "lbm02-sc"];
+        args.extend(extra);
+        let (ok, stdout, stderr) = run(&args);
+        assert!(
+            ok,
+            "Stage A visibility fixture check failed: {stdout} {stderr}"
+        );
+    }
+    let (ok, stdout, stderr) = run(&[
+        "build",
+        "--target",
+        "lbm02-sc",
+        "--require-pub",
+        &src,
+        "--out",
+        &bin,
+    ]);
+    assert!(
+        ok,
+        "Stage A visibility fixture build failed: {stdout} {stderr}"
+    );
+
+    // The same fixture becomes a K201 violation when main calls the private fn.
+    let main_src = fs::read_to_string(&fixture).expect("fixture main");
+    let lib_src =
+        fs::read_to_string(fixture.parent().expect("dir").join("lib.knot")).expect("fixture lib");
+    let dir = std::env::temp_dir().join(format!(
+        "knot-visibility-stage-a-neg-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("create dir");
+    fs::write(dir.join("lib.knot"), &lib_src).expect("write lib");
+    let broken_main = main_src.replace("public_add(p.x + p.y, amount.value)", "private_helper(1)");
+    assert_ne!(broken_main, main_src);
+    fs::write(dir.join("main.knot"), &broken_main).expect("write main");
+    let broken = dir.join("main.knot").to_string_lossy().into_owned();
+    let json = assert_failure_envelope(
+        &["check", &broken, "--target", "lbm02-sc", "--json"],
+        "check",
+    );
+    let diagnostic = visibility_k201(&json);
+    assert_eq!(
+        diagnostic["location"],
+        format!(
+            "main.knot:{}",
+            line_col_of(&broken_main, "private_helper(1)", 0)
+        )
+    );
+    assert_eq!(
+        diagnostic["related"][0]["location"],
+        format!("lib.knot:{}", line_col_of(&lib_src, "fn private_helper", 0))
+    );
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::remove_file(&out);
 }

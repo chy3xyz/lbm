@@ -8,6 +8,107 @@
 
 use knot_source::Span;
 
+/// Explicit visibility of a top-level declaration (ADR-036 D1).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Visibility {
+    /// No visibility modifier was written; compatible with pre-ADR-036 sources.
+    #[default]
+    Inherited,
+    /// Explicitly exported for cross-module references (`pub`).
+    Pub,
+    /// Restricted to its owning module (`private`).
+    Private,
+}
+
+/// Visibility annotation parsed at a top-level declaration prefix (ADR-036 D1).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VisibilityAnnotation {
+    /// Span of the decorated declaration (carries `SourceId` and start offset).
+    pub decl_span: Span,
+    /// Effective explicit visibility.
+    pub visibility: Visibility,
+    /// Span of the `pub` / `private` keyword.
+    pub keyword_span: Span,
+}
+
+/// Symbol kind recorded in the compilation-unit export table (ADR-036 D2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ExportKind {
+    /// Top-level function declaration.
+    Function,
+    /// Top-level type declaration (`type`, `struct`, `enum`).
+    Type,
+}
+
+/// One entry of the deterministic compilation-unit export table (ADR-036 D2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExportEntry {
+    /// Declared symbol name.
+    pub name: String,
+    /// Logical name of the module owning the declaration.
+    pub owner_module: String,
+    /// Declaration kind.
+    pub kind: ExportKind,
+    /// Effective visibility.
+    pub visibility: Visibility,
+    /// Declaration span with `SourceId`, used as the `related` location.
+    pub span: Span,
+}
+
+/// Link-time export table for one merged compilation unit (ADR-036 D2).
+///
+/// Built in deterministic topological order by `knot_compiler::module::merge_ast`.
+/// It is link metadata only: never serialized into KSIR, BSIR or any binary
+/// artifact, and never part of `source_hash`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ExportTable {
+    entries: Vec<ExportEntry>,
+    module_spans: Vec<(Span, String)>,
+}
+
+impl ExportTable {
+    /// Create an export table from ordered entries and per-module spans.
+    pub fn new(entries: Vec<ExportEntry>, module_spans: Vec<(Span, String)>) -> Self {
+        Self {
+            entries,
+            module_spans,
+        }
+    }
+
+    /// Entries in deterministic topological declaration order.
+    pub fn entries(&self) -> &[ExportEntry] {
+        &self.entries
+    }
+
+    /// Number of recorded top-level declarations.
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// True when no declarations were recorded.
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Look up a symbol by name (duplicate declarations are rejected by `K201`).
+    pub fn get(&self, name: &str) -> Option<&ExportEntry> {
+        self.entries.iter().find(|entry| entry.name == name)
+    }
+
+    /// Logical module name owning `span`'s `SourceId`.
+    pub fn owner_of(&self, span: Span) -> Option<&str> {
+        self.module_spans
+            .iter()
+            .find(|(module_span, _)| module_span.source_id == span.source_id)
+            .map(|(_, name)| name.as_str())
+    }
+
+    /// Representative spans of participating modules in topological order.
+    pub fn module_spans(&self) -> &[(Span, String)] {
+        &self.module_spans
+    }
+}
+
 /// Top-level syntax node of a KnotLang source file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Module {
@@ -440,13 +541,45 @@ pub enum Stmt {
         /// Source span.
         span: Span,
     },
+    /// Pattern-matching statement (normalized to `Stmt::If` during sema).
+    Match {
+        /// Expression being matched.
+        scrutinee: Expr,
+        /// Ordered match arms.
+        arms: Vec<MatchArm>,
+        /// Source span.
+        span: Span,
+    },
+}
+
+/// Pattern of a [`Stmt::Match`] arm.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MatchPattern {
+    /// `Name::Variant` or `Name::Variant(binding)` pattern.
+    Enum(String, String, Option<String>),
+    /// `_` catch-all pattern.
+    Wildcard,
+}
+
+/// One arm of a [`Stmt::Match`] statement.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MatchArm {
+    /// Pattern matched against the scrutinee.
+    pub pattern: MatchPattern,
+    /// Expression evaluated when this arm matches.
+    pub body: Expr,
+    /// Source span of the whole arm.
+    pub span: Span,
 }
 
 impl Stmt {
     /// Source span of this statement.
     pub fn span(&self) -> Span {
         match self {
-            Self::Let { span, .. } | Self::Return { span, .. } | Self::If { span, .. } => *span,
+            Self::Let { span, .. }
+            | Self::Return { span, .. }
+            | Self::If { span, .. }
+            | Self::Match { span, .. } => *span,
         }
     }
 }

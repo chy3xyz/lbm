@@ -102,6 +102,8 @@ pub enum Keyword {
     Struct,
     /// `enum`
     Enum,
+    /// `match` (soft keyword; also valid as an identifier)
+    Match,
 }
 
 impl Keyword {
@@ -150,6 +152,7 @@ impl Keyword {
             "require_runtime_check" => Self::RequireRuntimeCheck,
             "struct" => Self::Struct,
             "enum" => Self::Enum,
+            "match" => Self::Match,
             _ => return None,
         })
     }

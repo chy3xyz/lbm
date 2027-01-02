@@ -11,7 +11,7 @@ mod tests;
 
 pub use evidence::{ExecutionEvidence, evidence_digest};
 
-use lbm_sc_core::{ScHash, ScTrap, ScValue};
+use lbm_sc_core::{ScHash, ScSpan, ScTrap, ScValue};
 
 /// Version of this runtime, recorded in execution evidence.
 pub const RUNTIME_VERSION: &str = "0.2.0";
@@ -36,6 +36,10 @@ pub struct RunResult {
     pub fuel_consumed: u64,
     /// Peak metered memory in bytes.
     pub memory_peak: u64,
+    /// Source span of the instruction that trapped, when available.
+    ///
+    /// Diagnostic-only: never part of `ExecutionEvidence` or `evidence_digest`.
+    pub trap_span: Option<ScSpan>,
 }
 
 /// Host capability invocation interface.

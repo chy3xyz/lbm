@@ -30,6 +30,8 @@ pub struct ParseResult {
     pub module: Option<Module>,
     /// Recoverable syntax diagnostics.
     pub diagnostics: Vec<Diagnostic>,
+    /// Explicit `pub` / `private` annotations on top-level declarations (ADR-036 D1).
+    pub visibility: Vec<VisibilityAnnotation>,
 }
 
 /// Tokenize and parse `source`.
@@ -52,11 +54,13 @@ pub fn parse_tokens(source: &SourceFile, tokens: &[Token]) -> ParseResult {
         depth: Rc::new(Cell::new(0)),
         depth_limit_reported: false,
         allow_struct_literal: true,
+        visibility: Vec::new(),
     };
     let module = parser.parse_module();
     ParseResult {
         module,
         diagnostics: parser.diagnostics,
+        visibility: parser.visibility,
     }
 }
 
@@ -70,6 +74,8 @@ struct Parser<'a> {
     /// Whether `Ident { ... }` starts a struct literal. Disabled while parsing
     /// an `if` condition so `if flag { ... }` stays unambiguous.
     allow_struct_literal: bool,
+    /// Explicit visibility annotations collected at top-level declarations.
+    visibility: Vec<VisibilityAnnotation>,
 }
 
 /// Decrements the parser's recursion depth on every exit path, including `?`.
@@ -297,6 +303,9 @@ impl Parser<'_> {
                         | Keyword::Provenance
                         | Keyword::AuthorizedBy
                         | Keyword::RequireRuntimeCheck
+                        | Keyword::Struct
+                        | Keyword::Enum
+                        | Keyword::Match
                 )
         )
     }
@@ -323,6 +332,7 @@ impl Parser<'_> {
                 Keyword::RequireRuntimeCheck => "require_runtime_check".to_string(),
                 Keyword::Struct => "struct".to_string(),
                 Keyword::Enum => "enum".to_string(),
+                Keyword::Match => "match".to_string(),
                 _ => unreachable!("soft keyword expected"),
             },
             _ => unreachable!("soft keyword expected"),
@@ -358,6 +368,46 @@ impl Parser<'_> {
         }
     }
 
+    /// Positional soft visibility prefix (`pub` / `private`) before a top-level
+    /// `fn`, `type`, `struct` or `enum` declaration (ADR-036 D1). These words
+    /// remain ordinary identifiers everywhere else and are not `Keyword`s.
+    fn at_visibility(&self) -> Option<Visibility> {
+        let TokenKind::Ident(text) = self.kind() else {
+            return None;
+        };
+        let visibility = match text.as_str() {
+            "pub" => Visibility::Pub,
+            "private" => Visibility::Private,
+            _ => return None,
+        };
+        let follows_decl = matches!(
+            self.tokens.get(self.pos + 1).map(|token| &token.kind),
+            Some(TokenKind::Keyword(
+                Keyword::Fn | Keyword::Type | Keyword::Struct | Keyword::Enum
+            ))
+        );
+        follows_decl.then_some(visibility)
+    }
+
+    fn at_visibility_type_decl(&self) -> bool {
+        matches!(
+            self.tokens.get(self.pos + 1).map(|token| &token.kind),
+            Some(TokenKind::Keyword(
+                Keyword::Type | Keyword::Struct | Keyword::Enum
+            ))
+        ) && self.at_visibility().is_some()
+    }
+
+    fn record_visibility(&mut self, visibility: Visibility, keyword_span: Span, decl_span: Span) {
+        if visibility != Visibility::Inherited {
+            self.visibility.push(VisibilityAnnotation {
+                decl_span,
+                visibility,
+                keyword_span,
+            });
+        }
+    }
+
     fn at_item_start(&self) -> bool {
         matches!(
             self.kind(),
@@ -376,7 +426,8 @@ impl Parser<'_> {
                     | Keyword::Struct
                     | Keyword::Enum
             )
-        ) || matches!(self.kind(), TokenKind::Eof)
+        ) || self.at_visibility().is_some()
+            || matches!(self.kind(), TokenKind::Eof)
     }
 
     fn skip_to_item(&mut self) {
@@ -438,7 +489,8 @@ impl Parser<'_> {
                     | Keyword::Struct
                     | Keyword::Enum
             )
-        ) {
+        ) || self.at_visibility_type_decl()
+        {
             let before = self.pos;
             match self.kind() {
                 TokenKind::Keyword(Keyword::Effect) => {
@@ -471,6 +523,17 @@ impl Parser<'_> {
                 | TokenKind::Keyword(Keyword::Struct)
                 | TokenKind::Keyword(Keyword::Enum) => {
                     if let Some(decl) = self.parse_type_decl() {
+                        type_decls.push(decl);
+                    } else {
+                        self.skip_to_stmt_boundary();
+                    }
+                }
+                _ if self.at_visibility_type_decl() => {
+                    let visibility = self.at_visibility().expect("visibility prefix");
+                    let keyword_span = self.span();
+                    self.bump();
+                    if let Some(decl) = self.parse_type_decl() {
+                        self.record_visibility(visibility, keyword_span, decl.span);
                         type_decls.push(decl);
                     } else {
                         self.skip_to_stmt_boundary();
@@ -522,6 +585,31 @@ impl Parser<'_> {
                 | TokenKind::Keyword(Keyword::Enum) => {
                     if let Some(decl) = self.parse_type_decl() {
                         type_decls.push(decl);
+                    }
+                }
+                _ if self.at_visibility().is_some() => {
+                    let visibility = self.at_visibility().expect("visibility prefix");
+                    let keyword_span = self.span();
+                    self.bump();
+                    match self.kind() {
+                        TokenKind::Keyword(Keyword::Fn) => {
+                            if let Some(decl) = self.parse_function() {
+                                self.record_visibility(visibility, keyword_span, decl.span);
+                                items.push(Item::Function(decl));
+                            }
+                        }
+                        TokenKind::Keyword(Keyword::Type)
+                        | TokenKind::Keyword(Keyword::Struct)
+                        | TokenKind::Keyword(Keyword::Enum) => {
+                            if let Some(decl) = self.parse_type_decl() {
+                                self.record_visibility(visibility, keyword_span, decl.span);
+                                type_decls.push(decl);
+                            }
+                        }
+                        _ => {
+                            self.error("expected a top-level declaration", self.span());
+                            self.skip_to_item();
+                        }
                     }
                 }
                 _ => {
@@ -773,7 +861,8 @@ impl Parser<'_> {
                 | Keyword::AuthorizedBy
                 | Keyword::RequireRuntimeCheck
                 | Keyword::Struct
-                | Keyword::Enum,
+                | Keyword::Enum
+                | Keyword::Match,
             ) => {
                 let name = self.soft_word_text();
                 let span = self.bump().span;
@@ -1397,12 +1486,80 @@ impl Parser<'_> {
                     span: Span::new(self.source.id, start.start, self.span().end),
                 })
             }
+            TokenKind::Keyword(Keyword::Match) => {
+                self.bump();
+                let saved = self.allow_struct_literal;
+                self.allow_struct_literal = false;
+                let scrutinee = self.parse_expr();
+                self.allow_struct_literal = saved;
+                let scrutinee = scrutinee?;
+                self.expect_punct(Punct::LBrace, "{");
+                let mut arms = Vec::new();
+                while !self.at_punct(Punct::RBrace) && !matches!(self.kind(), TokenKind::Eof) {
+                    let arm_start = self.span();
+                    let Some(pattern) = self.parse_match_pattern() else {
+                        break;
+                    };
+                    // `=>` is lexed as `=` followed by `>` (the lexer's `->`
+                    // arrow is `Punct::Arrow`), so consume both tokens.
+                    if !self.expect_punct(Punct::Eq, "=>") || !self.expect_punct(Punct::Gt, "=>") {
+                        break;
+                    }
+                    let saved = self.allow_struct_literal;
+                    self.allow_struct_literal = true;
+                    let body = self.parse_expr();
+                    self.allow_struct_literal = saved;
+                    let Some(body) = body else {
+                        break;
+                    };
+                    let arm_span = Span::new(self.source.id, arm_start.start, body.span().end);
+                    arms.push(MatchArm {
+                        pattern,
+                        body,
+                        span: arm_span,
+                    });
+                    if !self.eat_punct(Punct::Comma) {
+                        break;
+                    }
+                }
+                if arms.is_empty() {
+                    self.error("`match` requires at least one arm", start);
+                }
+                self.expect_punct(Punct::RBrace, "}");
+                Some(Stmt::Match {
+                    scrutinee,
+                    arms,
+                    span: Span::new(self.source.id, start.start, self.span().end),
+                })
+            }
             _ => {
                 self.error("expected `let`, `if` or `return` statement", start);
                 self.skip_to_stmt_boundary();
                 None
             }
         }
+    }
+
+    fn parse_match_pattern(&mut self) -> Option<MatchPattern> {
+        if matches!(self.kind(), TokenKind::Ident(text) if text == "_") {
+            self.bump();
+            return Some(MatchPattern::Wildcard);
+        }
+        let enum_name = self.expect_ident("enum name")?;
+        if !self.expect_punct(Punct::ColonColon, "::") {
+            return None;
+        }
+        let variant = self.expect_ident("variant name")?;
+        let binding = if self.eat_punct(Punct::LParen) {
+            let name = self.expect_ident("payload binding")?;
+            if !self.expect_punct(Punct::RParen, ")") {
+                return None;
+            }
+            Some(name.text)
+        } else {
+            None
+        };
+        Some(MatchPattern::Enum(enum_name.text, variant.text, binding))
     }
 
     fn parse_expr(&mut self) -> Option<Expr> {
@@ -1590,7 +1747,8 @@ impl Parser<'_> {
                 self.bump();
                 Expr::Bytes(bytes, span)
             }
-            TokenKind::Ident(_) | TokenKind::Keyword(Keyword::Struct | Keyword::Enum) => {
+            TokenKind::Ident(_)
+            | TokenKind::Keyword(Keyword::Struct | Keyword::Enum | Keyword::Match) => {
                 let name = self.soft_word_text();
                 self.bump();
                 if self.at_punct(Punct::ColonColon) {
@@ -1845,7 +2003,10 @@ impl Parser<'_> {
                         Keyword::Type
                         | Keyword::Provenance
                         | Keyword::AuthorizedBy
-                        | Keyword::RequireRuntimeCheck,
+                        | Keyword::RequireRuntimeCheck
+                        | Keyword::Struct
+                        | Keyword::Enum
+                        | Keyword::Match,
                     ) => {
                         let field = self.expect_ident("field name")?;
                         base = Expr::StructGet(

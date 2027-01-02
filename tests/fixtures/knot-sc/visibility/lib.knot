@@ -1,0 +1,33 @@
+module "lib";
+effect PURE;
+
+pub struct PublicPoint {
+    property x: u64;
+    property y: u64;
+}
+
+private struct InternalTag {
+    property tag: u64;
+}
+
+private enum InternalMode = A | B;
+
+pub type PublicAmount {
+    property value: u64;
+}
+
+private type HiddenAmount {
+    property value: u64;
+}
+
+pub fn public_add(a: u64, b: u64) -> u64 {
+    return a + b;
+}
+
+private fn private_helper(a: u64) -> u64 {
+    return a + 1;
+}
+
+fn unannotated_helper(a: u64) -> u64 {
+    return a + 2;
+}

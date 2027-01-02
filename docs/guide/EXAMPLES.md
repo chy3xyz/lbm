@@ -22,6 +22,7 @@ Or run one example:
 ./scripts/examples.sh --example fail-closed
 ./scripts/examples.sh --example snake-kernel
 ./scripts/examples.sh --example branch-helpers
+./scripts/examples.sh --example host-stubs
 python3 examples/knotlang/06-snake-kernel/play.py --interactive
 ```
 
@@ -37,6 +38,7 @@ The suite is also part of `./scripts/check.sh` and CI.
 | `05-fail-closed` | LBM 0.1 / 0.2 | Structured syntax under 0.1, external material effects, `authority Verified` | `K301` + `ADR-034` + `--target lbm02-sc`; H1–H7 `Undetermined` never promoted (`K401`/`K701`–`K704`); `K601` refuses compiler-minted `Verified` authority |
 | `06-snake-kernel` | LBM 0.2 Stage A | Pure deterministic Snake `step` kernel: `Point`/`StepResult` structs, `GameEvent` enum, 16-slot fixed body with functional `array_set` shift, self/wall collision, deterministic food respawn; host (`play.py`) owns the frame loop, keyboard and ASCII rendering | 7 oracle steps across eating, turning, wall crash and self collision; deterministic `evidence_digest` on replay; 6 fail-closed negatives (invalid `len`/`dir`/`turn`/`width`, malformed JSON, explicit cross-ABI mismatch); independent `lbm-sc-cli` verification and evidence match |
 | `07-branch-helpers` | LBM 0.2 Stage A | CFG-inlined helper functions with `if`/`return`, nested branch calls, short-circuit conditions, structured `Pair` parameters and returns, calls inside compound and structured expressions | 144 typed-JSON inputs against an independent Python oracle; 2 identical builds; independent `lbm-sc-cli` verification and evidence digest match; recursive helper rejected with `K301` |
+| `host-stubs` | LBM 0.2 Stage A | `scripts/gen-host-stub.py --self-test`: generates Python and Rust host skeletons + evidence verifiers from `entry_signature` / `input_template` | 10 checks: inspect fail-closed validation, generated default run, malformed input rejection, `TRAPPED(SC-T005)` envelope handling, Rust stub `rustc --edition 2024` check, generator fail-closed checks; artifacts stay in a temp dir |
 
 ## Notes
 

@@ -10,7 +10,10 @@ mod expr;
 
 use std::collections::{HashMap, HashSet};
 
-use knot_ast::{BinOp, HarmonyKind, Item, Module, PropertyDecl, StructuredType, TypeExpression};
+use knot_ast::{
+    BinOp, ExportKind, ExportTable, HarmonyKind, Item, Module, PropertyDecl, StructuredType,
+    TypeExpression, Visibility,
+};
 use knot_diagnostics::{Diagnostic, DiagnosticCode, RelatedDiagnostic, Span};
 use knot_harmony::{HarmonyResult, verify as verify_harmony};
 use knot_ksir::{
@@ -47,6 +50,80 @@ pub struct SemaOutcome {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+/// Visibility policy derived from the linker's deterministic export table
+/// (ADR-036 D2 / D3).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct VisibilityCheck {
+    /// Link-time export table in topological declaration order.
+    pub exports: ExportTable,
+    /// When true, cross-module references must be explicitly `pub`.
+    pub require_pub: bool,
+}
+
+impl VisibilityCheck {
+    /// Emit `K201` when `name` is not visible from the module owning `ref_span`.
+    pub fn check(
+        &self,
+        name: &str,
+        kind: ExportKind,
+        ref_span: Span,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) {
+        let Some(entry) = self.exports.get(name) else {
+            return;
+        };
+        if entry.kind != kind {
+            return;
+        }
+        let Some(ref_owner) = self.exports.owner_of(ref_span) else {
+            return;
+        };
+        if ref_owner == entry.owner_module {
+            return;
+        }
+        let allowed = match entry.visibility {
+            Visibility::Pub => true,
+            Visibility::Private => false,
+            Visibility::Inherited => !self.require_pub,
+        };
+        if allowed {
+            return;
+        }
+        let noun = match kind {
+            ExportKind::Function => "function",
+            ExportKind::Type => "type",
+        };
+        let reason = if self.require_pub {
+            "requires an explicit `pub` annotation for cross-module use (--require-pub)"
+        } else {
+            "is `private` and cannot be referenced from another module"
+        };
+        let declared_as = match entry.visibility {
+            Visibility::Pub => "pub",
+            Visibility::Private => "private",
+            Visibility::Inherited => "unannotated",
+        };
+        let diagnostic = Diagnostic::error(
+            DiagnosticCode::K201,
+            format!("{noun} `{name}` {reason}"),
+            Some(ref_span),
+        )
+        .with_related(RelatedDiagnostic {
+            code: DiagnosticCode::K201,
+            message: format!(
+                "declared as `{declared_as} {noun} {name}` in module `{}`",
+                entry.owner_module
+            ),
+            span: Some(entry.span),
+        })
+        .with_help(format!(
+            "annotate `{name}` with `pub` in module `{}` to allow cross-module references (ADR-036)",
+            entry.owner_module
+        ));
+        diagnostics.push(diagnostic);
+    }
+}
+
 /// Analyze `module` and produce KSIR plus Harmony verification results.
 ///
 /// Uses an empty known-module catalog, matching `knot_resolver::resolve`:
@@ -67,8 +144,19 @@ pub fn analyze_with_imports(
     config: &SemaConfig,
     known_modules: &HashSet<String>,
 ) -> SemaOutcome {
+    analyze_with_visibility(module, config, known_modules, None)
+}
+
+/// Analyze a merged compilation unit with its link-time visibility policy
+/// (ADR-036 D2 / D3). Passing `None` keeps the original flat semantics.
+pub fn analyze_with_visibility(
+    module: &Module,
+    config: &SemaConfig,
+    known_modules: &HashSet<String>,
+    visibility: Option<&VisibilityCheck>,
+) -> SemaOutcome {
     let (_, mut diagnostics) = resolve_with_imports(module, &module.imports, known_modules);
-    let declared = declared_types(module, config.target_abi, &mut diagnostics);
+    let declared = declared_types(module, config.target_abi, visibility, &mut diagnostics);
     let mut effects = 0u64;
     for name in &module.header.effects {
         match parse_effect(&name.text) {
@@ -214,13 +302,23 @@ pub fn analyze_with_imports(
                     ));
                 }
                 if let Some(expr) = &decl.type_expr {
-                    resolve_type_expr_with(expr, &declared, config.target_abi, &mut diagnostics);
+                    resolve_type_expr_with(
+                        expr,
+                        &declared,
+                        config.target_abi,
+                        visibility,
+                        &mut diagnostics,
+                    );
                 }
                 let mut properties = Vec::new();
                 for property in &decl.properties {
-                    if let Some(ty) =
-                        property_type(property, &declared, config.target_abi, &mut diagnostics)
-                    {
+                    if let Some(ty) = property_type(
+                        property,
+                        &declared,
+                        config.target_abi,
+                        visibility,
+                        &mut diagnostics,
+                    ) {
                         properties.push(MaterialProperty {
                             property_id: property.name.text.clone(),
                             value_type: ty,
@@ -251,13 +349,23 @@ pub fn analyze_with_imports(
             }
             Item::Symbol(decl) => {
                 if let Some(expr) = &decl.type_expr {
-                    resolve_type_expr_with(expr, &declared, config.target_abi, &mut diagnostics);
+                    resolve_type_expr_with(
+                        expr,
+                        &declared,
+                        config.target_abi,
+                        visibility,
+                        &mut diagnostics,
+                    );
                 }
                 let mut properties = Vec::new();
                 for property in &decl.properties {
-                    if let Some(ty) =
-                        property_type(property, &declared, config.target_abi, &mut diagnostics)
-                    {
+                    if let Some(ty) = property_type(
+                        property,
+                        &declared,
+                        config.target_abi,
+                        visibility,
+                        &mut diagnostics,
+                    ) {
                         properties.push(SymbolProperty {
                             property_id: property.name.text.clone(),
                             value_type: ty,
@@ -403,11 +511,20 @@ pub fn analyze_with_imports(
                                 expr,
                                 &declared,
                                 config.target_abi,
+                                visibility,
                                 &mut diagnostics,
                             ),
                             expr.span,
                         ),
-                        None => (Type::parse_name(&param.ty.name), param.ty.span),
+                        None => {
+                            check_type_visibility(
+                                &param.ty.name,
+                                param.ty.span,
+                                visibility,
+                                &mut diagnostics,
+                            );
+                            (Type::parse_name(&param.ty.name), param.ty.span)
+                        }
                     };
                     if let Some(ty) = ty {
                         check_executable_type(
@@ -431,8 +548,32 @@ pub fn analyze_with_imports(
                     }
                 }
                 let return_types = match (&decl.type_expr, decl.return_type_explicit) {
-                    (Some(expr), _) => {
-                        resolve_type_expr_with(expr, &declared, config.target_abi, &mut diagnostics)
+                    (Some(expr), _) => resolve_type_expr_with(
+                        expr,
+                        &declared,
+                        config.target_abi,
+                        visibility,
+                        &mut diagnostics,
+                    )
+                    .map(|ty| {
+                        check_executable_type(
+                            &ty,
+                            decl.return_type_span,
+                            "return type",
+                            config.target_abi,
+                            &mut diagnostics,
+                        );
+                        normalize_returns(ty)
+                    })
+                    .unwrap_or_default(),
+                    (None, true) => {
+                        check_type_visibility(
+                            &decl.returns.name,
+                            decl.return_type_span,
+                            visibility,
+                            &mut diagnostics,
+                        );
+                        Type::parse_name(&decl.returns.name)
                             .map(|ty| {
                                 check_executable_type(
                                     &ty,
@@ -443,27 +584,15 @@ pub fn analyze_with_imports(
                                 );
                                 normalize_returns(ty)
                             })
-                            .unwrap_or_default()
+                            .unwrap_or_else(|| {
+                                diagnostics.push(Diagnostic::error(
+                                    DiagnosticCode::K301,
+                                    format!("unknown return type `{}`", decl.returns.name),
+                                    Some(decl.return_type_span),
+                                ));
+                                Vec::new()
+                            })
                     }
-                    (None, true) => Type::parse_name(&decl.returns.name)
-                        .map(|ty| {
-                            check_executable_type(
-                                &ty,
-                                decl.return_type_span,
-                                "return type",
-                                config.target_abi,
-                                &mut diagnostics,
-                            );
-                            normalize_returns(ty)
-                        })
-                        .unwrap_or_else(|| {
-                            diagnostics.push(Diagnostic::error(
-                                DiagnosticCode::K301,
-                                format!("unknown return type `{}`", decl.returns.name),
-                                Some(decl.return_type_span),
-                            ));
-                            Vec::new()
-                        }),
                     (None, false) => Vec::new(),
                 };
                 function_signatures
@@ -485,6 +614,7 @@ pub fn analyze_with_imports(
                 &capabilities,
                 effects,
                 config.target_abi,
+                visibility,
                 &mut diagnostics,
             );
             let body = checker.check_body(&params, &decl.body, &returns, decl.span);
@@ -559,6 +689,7 @@ pub fn analyze_with_imports(
 fn declared_types(
     module: &Module,
     target_abi: u16,
+    visibility: Option<&VisibilityCheck>,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> HashMap<String, Type> {
     let mut declared = HashMap::new();
@@ -574,7 +705,13 @@ fn declared_types(
                     .payload
                     .as_ref()
                     .and_then(|payload| {
-                        resolve_type_expr_with(payload, &declared, target_abi, diagnostics)
+                        resolve_type_expr_with(
+                            payload,
+                            &declared,
+                            target_abi,
+                            visibility,
+                            diagnostics,
+                        )
                     })
                     .into_iter()
                     .collect();
@@ -587,9 +724,13 @@ fn declared_types(
         } else {
             let mut fields = Vec::new();
             for field in &decl.fields {
-                if let Some(field_ty) =
-                    resolve_type_expr_with(&field.ty, &declared, target_abi, diagnostics)
-                {
+                if let Some(field_ty) = resolve_type_expr_with(
+                    &field.ty,
+                    &declared,
+                    target_abi,
+                    visibility,
+                    diagnostics,
+                ) {
                     fields.push((field.name.text.clone(), field_ty));
                 }
             }
@@ -603,11 +744,23 @@ fn declared_types(
     declared
 }
 
+fn check_type_visibility(
+    name: &str,
+    span: Span,
+    visibility: Option<&VisibilityCheck>,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    if let Some(check) = visibility {
+        check.check(name, ExportKind::Type, span, diagnostics);
+    }
+}
+
 /// Resolve a structured AST type expression through `Type::parse_expr`,
 /// falling back to declared top-level types and emitting `K301` on failure.
 fn resolve_type_expr(
     expr: &TypeExpression,
     declared: &HashMap<String, Type>,
+    visibility: Option<&VisibilityCheck>,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Option<Type> {
     let spelling = expr.kind.display();
@@ -615,11 +768,13 @@ fn resolve_type_expr(
         return Some(ty);
     }
     if let StructuredType::Base(name) = &expr.kind {
+        check_type_visibility(name, expr.span, visibility, diagnostics);
         if let Some(ty) = declared.get(name) {
             return Some(ty.clone());
         }
     }
     if let StructuredType::Applied(name, _) = &expr.kind {
+        check_type_visibility(name, expr.span, visibility, diagnostics);
         diagnostics.push(Diagnostic::error(
             DiagnosticCode::K301,
             format!(
@@ -644,19 +799,23 @@ pub(crate) fn resolve_type_expr_with(
     expr: &TypeExpression,
     declared: &HashMap<String, Type>,
     target_abi: u16,
+    visibility: Option<&VisibilityCheck>,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Option<Type> {
     if target_abi != 2 {
-        return resolve_type_expr(expr, declared, diagnostics);
+        return resolve_type_expr(expr, declared, visibility, diagnostics);
     }
     let spelling = expr.kind.display();
-    if let Some(ty) = resolve_structured_type(&expr.kind, declared, 0) {
+    if let Some(ty) =
+        resolve_structured_type(&expr.kind, declared, 0, expr.span, visibility, diagnostics)
+    {
         return Some(ty);
     }
     if let Some(ty) = Type::parse_expr(&spelling) {
         return Some(ty);
     }
     if let StructuredType::Applied(name, _) = &expr.kind {
+        check_type_visibility(name, expr.span, visibility, diagnostics);
         diagnostics.push(Diagnostic::error(
             DiagnosticCode::K301,
             format!(
@@ -678,6 +837,9 @@ pub(crate) fn resolve_structured_type(
     expr: &StructuredType,
     declared: &HashMap<String, Type>,
     depth: usize,
+    ref_span: Span,
+    visibility: Option<&VisibilityCheck>,
+    diagnostics: &mut Vec<Diagnostic>,
 ) -> Option<Type> {
     const MAX_TYPE_DEPTH: usize = knot_types::STAGE_A_MAX_DEPTH;
     if depth > MAX_TYPE_DEPTH {
@@ -686,35 +848,70 @@ pub(crate) fn resolve_structured_type(
     let next = depth + 1;
     match expr {
         StructuredType::Base(name) => {
+            check_type_visibility(name, ref_span, visibility, diagnostics);
             Type::parse_expr(name).or_else(|| declared.get(name).cloned())
         }
         StructuredType::Tuple(items) => {
             let mut resolved = Vec::with_capacity(items.len());
             for item in items {
-                resolved.push(resolve_structured_type(item, declared, next)?);
+                resolved.push(resolve_structured_type(
+                    item,
+                    declared,
+                    next,
+                    ref_span,
+                    visibility,
+                    diagnostics,
+                )?);
             }
             Some(Type::Tuple(resolved))
         }
         StructuredType::Array(inner, len) => Some(Type::Array(
-            Box::new(resolve_structured_type(inner, declared, next)?),
+            Box::new(resolve_structured_type(
+                inner,
+                declared,
+                next,
+                ref_span,
+                visibility,
+                diagnostics,
+            )?),
             *len,
         )),
         StructuredType::Option(inner) => Some(Type::Option(Box::new(resolve_structured_type(
-            inner, declared, next,
+            inner,
+            declared,
+            next,
+            ref_span,
+            visibility,
+            diagnostics,
         )?))),
         StructuredType::Result(ok, err) => Some(Type::Result(
-            Box::new(resolve_structured_type(ok, declared, next)?),
-            Box::new(resolve_structured_type(err, declared, next)?),
+            Box::new(resolve_structured_type(
+                ok,
+                declared,
+                next,
+                ref_span,
+                visibility,
+                diagnostics,
+            )?),
+            Box::new(resolve_structured_type(
+                err,
+                declared,
+                next,
+                ref_span,
+                visibility,
+                diagnostics,
+            )?),
         )),
         StructuredType::Reference(inner) => Some(Type::Reference(Box::new(
-            resolve_structured_type(inner, declared, next)?,
+            resolve_structured_type(inner, declared, next, ref_span, visibility, diagnostics)?,
         ))),
         StructuredType::Applied(name, args) => {
+            check_type_visibility(name, ref_span, visibility, diagnostics);
             // Generic type applications are parsed generically but no generic
             // type declarations exist in ABI 1 or Stage A; only `Option` and
             // `Result` are built in and they are normalized to their own
             // `StructuredType` variants by the parser.
-            let _ = (name, args);
+            let _ = args;
             None
         }
     }
@@ -724,14 +921,18 @@ fn property_type(
     property: &PropertyDecl,
     declared: &HashMap<String, Type>,
     target_abi: u16,
+    visibility: Option<&VisibilityCheck>,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Option<Type> {
     let (ty, span) = match &property.type_expr {
         Some(expr) => (
-            resolve_type_expr_with(expr, declared, target_abi, diagnostics),
+            resolve_type_expr_with(expr, declared, target_abi, visibility, diagnostics),
             expr.span,
         ),
-        None => (Type::parse_name(&property.ty.name), property.ty.span),
+        None => {
+            check_type_visibility(&property.ty.name, property.ty.span, visibility, diagnostics);
+            (Type::parse_name(&property.ty.name), property.ty.span)
+        }
     };
     if let Some(ty) = ty {
         check_executable_type(

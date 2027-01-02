@@ -10,6 +10,37 @@ with every entry.
 
 ### Added
 
+- **Module visibility and deterministic export table (ADR-036, P0-1).**
+  Positional soft keywords `pub` / `private` prefix top-level `fn`, `type`,
+  `struct` and `enum` declarations; `merge_ast` builds a deterministic
+  `owner_module` export table in topological `Loader::order` as link-time
+  metadata only (never in KSIR/BSIR/`LBM02SC`, never changing `source_hash`).
+  Cross-module references to `private` declarations fail closed with `K201`
+  and exact `file:line:column` plus a `related` declaration location; unannotated
+  declarations stay cross-module visible in the default backward-compatible
+  mode, and optional `--require-pub` enforces explicit `pub` for library
+  governance. Existing duplicate-declaration rejection, diagnostics, frozen 0.1
+  protocol and both golden-vector digests remain unchanged.
+- **`match` statement sugar with static exhaustiveness checking.**
+  `match expr { Enum::Variant [ (binding) ] => expr, ..., _ => expr }` is a
+  soft-keyword statement normalized in `knot-sema` to a unique temporary
+  `let` plus `if case_of(tmp) == index` chains and `payload_of` bindings,
+  leaving KSIR, BSIR, `LBM02SC` opcodes and canonical hashes untouched.
+  Missing variants, unknown enum/variant names, duplicate arms, trailing or
+  repeated `_`, and non-enum scrutinees fail closed with `K201`/`K301`;
+  `match` remains usable as an identifier. Formal EBNF updated in
+  `docs/guide/KNOTLANG.md`.
+- **DSL expressivity tooling: trap source locations, Harmony capability coverage and host stub generation.**
+  `RunResult.trap_span` reports the faulting instruction's `ScSpan` (diagnostic-only;
+  source spans are part of canonical `LBM02SC` encoding) and `knot run --json`
+  renders `trap_location` (`file`, `line`, `column`, `byte_range`) without
+  altering `evidence.status` or the uniform `ok:false ⇒ exit 1` contract.
+  `knot-harmony::coverage` computes deterministic, fail-closed coverage of KSIR
+  `cap` calls by `Valid` Harmony evidence, exposed as `harmony_coverage` in
+  `knot check --json`. `scripts/gen-host-stub.py` generates Python/Rust host
+  skeleton and evidence verifiers from `entry_signature` / `input_template`
+  (`docs/guide/HOST-STUBS.md`), with a 10-check `--self-test`. CLI help text now
+  reflects both `LBM 0.1` and `LBM 0.2 Semantic Contract Stage A` targets.
 - **Symbolic capability references and syntax ergonomics (P0–P3).**
   `cap("cap-id", expr)` and `cap(OPERATION, expr)` bind against the merged
   capability table in `knot-sema`, eliminating declaration-order coupling
@@ -22,7 +53,7 @@ with every entry.
   `else if` desugars to nested `Stmt::If`, and `///` / `//!` doc comments are
   skipped by the lexer. Added `docs/decisions/ADR-035-bounded-loops-proposal.md`
   (`proposed / NOT ADOPTED`), a formal EBNF grammar in the KnotLang guide,
-  `docs/guide/TEST-CASES.md` (82 cases), and 14 parser/end-to-end syntax tests.
+  `docs/guide/TEST-CASES.md` (91 cases), and 14 parser/end-to-end syntax tests.
   Both golden-vector digests and all frozen 0.1 canonical hashes remain
   unchanged; 844 tests passing.
 - **Canonical JSON hex prefix enforcement and allocation-free typed input

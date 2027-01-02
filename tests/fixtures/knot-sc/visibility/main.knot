@@ -1,0 +1,39 @@
+module "visibility.main";
+import "lib";
+effect PURE;
+
+material Counter {
+    property value: u64;
+    state Ready;
+    effect PURE;
+}
+
+symbol CountView {
+    representation Scalar;
+    source Counter;
+}
+
+meaning Compute {
+    intent "visibility boundary";
+    scope Counter;
+    priority 1;
+    authority Declared;
+    evidence PURE;
+    condition "pure state";
+}
+
+harmony material_symbol Counter -> CountView {
+    mapping "scalar projection";
+}
+harmony symbol_meaning CountView -> Compute {
+    condition "declared intent";
+}
+harmony material_meaning Counter -> Compute {
+    condition "pure state";
+}
+
+fn main() -> u64 {
+    let p: PublicPoint = PublicPoint { x: 3, y: 4 };
+    let amount: PublicAmount = PublicAmount { value: 5 };
+    return public_add(p.x + p.y, amount.value);
+}

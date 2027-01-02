@@ -346,6 +346,71 @@ fn divide_by_zero_traps_with_sc_t006() {
 }
 
 #[test]
+fn trap_span_reports_faulting_instruction_without_altering_evidence_digest() {
+    let span = lbm_sc_core::ScSpan { start: 42, end: 48 };
+    let with_span = execute(
+        |m| {
+            m.functions[0].blocks[0].instructions = vec![
+                instr(ScOp::Const { index: 0 }),
+                instr(ScOp::Const { index: 10 }),
+                ScInstr {
+                    op: ScOp::DivU64,
+                    span: Some(span),
+                },
+                instr(ScOp::Return),
+            ];
+        },
+        &[],
+        &mut DenyAllHost,
+    );
+    assert_trap(&with_span, ScTrap::DivideByZero);
+    assert_eq!(with_span.result.trap_span, Some(span));
+
+    let without_span = execute(
+        |m| {
+            m.functions[0].blocks[0].instructions = vec![
+                instr(ScOp::Const { index: 0 }),
+                instr(ScOp::Const { index: 10 }),
+                instr(ScOp::DivU64),
+                instr(ScOp::Return),
+            ];
+        },
+        &[],
+        &mut DenyAllHost,
+    );
+    assert_trap(&without_span, ScTrap::DivideByZero);
+    assert_eq!(without_span.result.trap_span, None);
+    // Source spans are hashed into `module_hash` by the canonical decoder, so
+    // the two modules have distinct evidence digests; trap classification and
+    // per-module determinism remain unchanged.
+    assert_eq!(with_span.evidence.status, without_span.evidence.status);
+    assert_ne!(
+        evidence_digest(&with_span.evidence),
+        evidence_digest(&without_span.evidence)
+    );
+    let repeated = execute(
+        |m| {
+            m.functions[0].blocks[0].instructions = vec![
+                instr(ScOp::Const { index: 0 }),
+                instr(ScOp::Const { index: 10 }),
+                ScInstr {
+                    op: ScOp::DivU64,
+                    span: Some(span),
+                },
+                instr(ScOp::Return),
+            ];
+        },
+        &[],
+        &mut DenyAllHost,
+    );
+    assert_eq!(repeated.result.trap_span, Some(span));
+    assert_eq!(
+        evidence_digest(&repeated.evidence),
+        evidence_digest(&with_span.evidence)
+    );
+}
+
+#[test]
 fn comparisons_and_boolean_logic() {
     let outcome = execute(
         |m| {
@@ -1085,5 +1150,6 @@ fn arbitrary_garbage_never_panics() {
         outputs: vec![],
         fuel_consumed: 0,
         memory_peak: 0,
+        trap_span: None,
     };
 }

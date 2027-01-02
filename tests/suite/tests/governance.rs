@@ -1627,7 +1627,7 @@ fn production_evidence_tooling_is_recorded() {
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("ADR-031"));
     assert!(roadmap.contains("Production validation evidence tooling (ADR-031)"));
-    assert!(roadmap.contains("844 passing"));
+    assert!(roadmap.contains("875 passing"));
     let gate_doc = read("docs/security/RELEASE-GATE.md");
     for needle in [
         "Optional evidence promotion",
@@ -1766,13 +1766,13 @@ fn trust_hardening_batch_is_recorded() {
 
     let readme = read("README.md");
     assert!(readme.contains("ADR-032"));
-    assert!(readme.contains("844 tests"));
+    assert!(readme.contains("875 tests"));
     let changelog = read("CHANGELOG.md");
     assert!(changelog.contains("0.1.1 trust-hardening batch (ADR-032)"));
     assert!(changelog.contains("431 total"));
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("0.1.1 trust-hardening batch (ADR-032)"));
-    assert!(roadmap.contains("844 passing"));
+    assert!(roadmap.contains("875 passing"));
 }
 
 #[test]
@@ -1860,13 +1860,13 @@ fn capability_demo_scenarios_and_sc_benchmark_gate() {
 
     let readme = read("README.md");
     assert!(readme.contains("docs/guide/DEMO-SCENARIOS.md"));
-    assert!(readme.contains("844 tests"));
+    assert!(readme.contains("875 tests"));
     assert!(readme.contains("./scripts/bench-sc.sh 2.0"));
     let changelog = read("CHANGELOG.md");
     assert!(changelog.contains("lbm-sc-bench"));
     assert!(changelog.contains("Stage A same-named and permuted helper parameters"));
     let roadmap = read("docs/ROADMAP-production.md");
-    assert!(roadmap.contains("844 passing"));
+    assert!(roadmap.contains("875 passing"));
     assert!(roadmap.contains("Capability demo scenarios"));
     assert!(
         read("docs/guide/KNOTLANG.md").contains("Capability demos and 0.2 performance baseline")
@@ -2241,4 +2241,88 @@ fn knotlang_syntax_ergonomics_and_bounded_loops_adr() {
     assert!(read("docs/guide/TEST-CASES.md").contains("TC-FE-12"));
     assert!(read("docs/guide/TEST-CASES.md").contains("TC-AU-07"));
     assert!(read("CHANGELOG.md").contains("Symbolic capability references"));
+}
+
+#[test]
+fn trap_source_locations_and_harmony_capability_coverage() {
+    assert!(read("sc/lbm-sc-runtime/src/lib.rs").contains("pub trap_span: Option<ScSpan>"));
+    assert!(read("sc/lbm-sc-runtime/src/interp.rs").contains("current_span: Option<ScSpan>"));
+    assert!(
+        read("sc/lbm-sc-runtime/src/tests.rs")
+            .contains("trap_span_reports_faulting_instruction_without_altering_evidence_digest")
+    );
+    let cli = read("knotlang/knot-cli/src/main.rs");
+    assert!(cli.contains("fn sc_trap_location"));
+    assert!(cli.contains("trap_location"));
+    assert!(cli.contains(
+        "use knot_harmony::{HarmonyResult, HarmonyStatus, coverage as harmony_coverage};"
+    ));
+    assert!(cli.contains("targets LBM 0.1 / LBM 0.2 Semantic Contract Stage A"));
+    assert!(
+        read("knotlang/knot-cli/tests/cli.rs")
+            .contains("check_json_exposes_harmony_capability_coverage")
+    );
+    assert!(read("knotlang/knot-harmony/src/lib.rs").contains("pub fn coverage("));
+    assert!(read("knotlang/knot-harmony/tests/coverage.rs").contains("coverage"));
+    let cases = read("docs/guide/TEST-CASES.md");
+    assert!(cases.contains("TC-DT-09"));
+    assert!(cases.contains("TC-HM-11"));
+    assert!(cases.contains("TC-RG-10"));
+    assert!(cases.contains("TC-RG-11"));
+    assert!(read("docs/guide/KNOTLANG.md").contains("harmony_coverage"));
+    assert!(read("docs/guide/HOST-STUBS.md").contains("entry_signature"));
+    assert!(read("scripts/gen-host-stub.py").contains("--self-test"));
+    assert!(read("scripts/examples.sh").contains("host_stubs"));
+    assert!(read("docs/guide/EXAMPLES.md").contains("host-stubs"));
+}
+
+#[test]
+fn match_statement_sugar_normalizes_without_ir_extension() {
+    assert!(read("knotlang/knot-ast/src/lib.rs").contains("pub enum MatchPattern"));
+    assert!(read("knotlang/knot-ast/src/lib.rs").contains("pub struct MatchArm"));
+    assert!(read("knotlang/knot-parser/src/lib.rs").contains("fn parse_match_pattern"));
+    assert!(read("knotlang/knot-sema/src/expr.rs").contains("Stmt::Match"));
+    assert!(
+        read("tests/suite/tests/knotlang_syntax.rs")
+            .contains("match_enum_option_result_and_wildcard_match_handwritten_case_of_payload_of")
+    );
+    assert!(
+        read("knotlang/knot-parser/tests/syntax.rs")
+            .contains("match_remains_usable_as_an_identifier")
+    );
+    assert!(read("docs/guide/KNOTLANG.md").contains("match_stmt"));
+    assert!(read("docs/guide/TEST-CASES.md").contains("TC-FE-17"));
+    assert!(read("CHANGELOG.md").contains("match` statement sugar"));
+}
+
+#[test]
+fn module_visibility_export_table_and_adr_036() {
+    let ast = read("knotlang/knot-ast/src/lib.rs");
+    assert!(ast.contains("pub enum Visibility"));
+    assert!(ast.contains("pub struct ExportEntry"));
+    assert!(ast.contains("pub struct ExportTable"));
+    assert!(read("knotlang/knot-compiler/src/module.rs").contains("pub require_pub: bool"));
+    assert!(read("knotlang/knot-sema/src/lib.rs").contains("VisibilityCheck"));
+    let cli = read("knotlang/knot-cli/src/main.rs");
+    assert!(cli.contains("--require-pub"));
+    assert!(cli.contains("ADR-036"));
+    assert!(
+        read("knotlang/knot-cli/tests/cli.rs")
+            .contains("visibility_private_fn_cross_module_reports_k201_with_exact_location")
+    );
+    assert!(
+        read("knotlang/knot-cli/tests/cli.rs")
+            .contains("visibility_stage_a_pub_struct_private_fn_fixture")
+    );
+    assert!(
+        read("tests/suite/tests/knotlang_syntax.rs")
+            .contains("visibility_export_table_is_deterministic_and_link_metadata_only")
+    );
+    let adr = read("docs/decisions/ADR-036-module-visibility.md");
+    assert!(adr.contains("accepted (compiler-only, backward-compatible)"));
+    assert!(adr.contains("owner_module"));
+    assert!(read("docs/guide/KNOTLANG.md").contains("Module visibility and export table"));
+    assert!(read("docs/guide/TEST-CASES.md").contains("TC-MM-10"));
+    assert!(read("docs/guide/TEST-CASES.md").contains("TC-MM-11"));
+    assert!(read("CHANGELOG.md").contains("Module visibility and deterministic export table"));
 }

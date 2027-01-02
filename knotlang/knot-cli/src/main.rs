@@ -10,9 +10,10 @@ use knot_compiler::{
     load_modules_with_sources,
 };
 use knot_diagnostics::{CATALOG, Diagnostic, DiagnosticCode};
-use knot_harmony::{HarmonyResult, HarmonyStatus};
+use knot_harmony::{HarmonyResult, HarmonyStatus, coverage as harmony_coverage};
 use knot_ksir::{KSIR_VERSION, KsirModule, ksir_hash_hex};
 use knot_lowering::TargetVersion;
+use knot_source::SourceId;
 use lbm_canonical::CodecLimits;
 use lbm_capability::DenyAllHost;
 use lbm_core::{SPEC_VERSION_MAJOR, SPEC_VERSION_MINOR};
@@ -20,7 +21,7 @@ use lbm_interpreter::ExecutionConfig;
 use lbm_ir::CapabilityGrant;
 use lbm_parser::ParserConfig;
 use lbm_runtime::Runtime;
-use lbm_sc_core::{MAGIC as SC_MAGIC, ScHash, ScValue, sha256_domain};
+use lbm_sc_core::{MAGIC as SC_MAGIC, ScHash, ScSpan, ScValue, sha256_domain};
 use lbm_sc_runtime::{
     DenyAllHost as ScDenyAllHost, ExecutionEvidence, RunStatus,
     evidence_digest as sc_evidence_digest, run as sc_run,
@@ -147,7 +148,7 @@ fn main() -> ExitCode {
 }
 
 fn print_help() {
-    println!("KnotLang CLI (ARCH-003 v0.3, target LBM 0.1)");
+    println!("KnotLang CLI (ARCH-003 v0.3, targets LBM 0.1 / LBM 0.2 Semantic Contract Stage A)");
     println!();
     println!("Usage: knot <command> [options] <file>");
     println!();
@@ -156,8 +157,10 @@ fn print_help() {
     println!("  build <file>    compile and emit canonical LBM binary (--out <path>)");
     println!("  explain [file]  explain diagnostic codes and semantic relations");
     println!("  inspect <file>  inspect KSIR / BSIR / binary structure");
-    println!("  verify <file>   independently verify the LBM0 binary (LBM Binary only)");
-    println!("  run <file>      execute only after LBM verification succeeds");
+    println!(
+        "  verify <file>   independently verify an LBM0 or LBM02SC binary (dispatch by magic)"
+    );
+    println!("  run <file>      execute only after independent verification succeeds");
     println!();
     println!("Options:");
     println!("  --json            structured JSON output");
@@ -175,6 +178,9 @@ fn print_help() {
         knot_compiler::MAX_MODULE_PATHS
     );
     println!("  --target <lbm01|lbm02-sc>  target ABI (default lbm01; aliases 0.1 / 0.2)");
+    println!(
+        "  --require-pub     require explicit `pub` for cross-module references (ADR-036; default off)"
+    );
 }
 
 fn version_string() -> String {
@@ -235,7 +241,7 @@ fn validate_options(args: &[String]) -> Result<(), String> {
     let mut module_path_options = 0usize;
     while let Some(arg) = iter.next() {
         match arg.as_str() {
-            "--json" | "--version" | "-V" => {}
+            "--json" | "--version" | "-V" | "--require-pub" => {}
             "--out" | "--effect" | "--input" | "--grant" | "--module-path" | "--target" => {
                 let value = iter
                     .next()
@@ -283,7 +289,10 @@ fn positional(args: &[String], max: usize) -> Result<Vec<String>, String> {
     let mut result = Vec::new();
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
-        if matches!(arg.as_str(), "--json" | "--version" | "-V") {
+        if matches!(
+            arg.as_str(),
+            "--json" | "--version" | "-V" | "--require-pub"
+        ) {
             continue;
         }
         if VALUE_FLAGS.contains(&arg.as_str()) {
@@ -603,16 +612,46 @@ fn sc_value_json(value: &ScValue) -> Json {
     }
 }
 
+/// Render a diagnostic-only source location for a trapped `LBM02SC` instruction.
+///
+/// `ScSpan` carries byte offsets only; the first source file whose text covers
+/// `span.start` is selected. When no source map is available (binary input) or
+/// no file matches, only `byte_range` is reported — never a fabricated path.
+fn sc_trap_location(sources: Option<&SourceMap>, span: Option<ScSpan>) -> Option<Json> {
+    let span = span?;
+    let mut location = sources.and_then(|sources| {
+        (0..sources.len()).find_map(|index| {
+            let file = sources.get(SourceId(index as u32))?;
+            if (span.start as usize) <= file.text.len() {
+                let (line, column) = file.line_col(span.start);
+                Some(json!({
+                    "file": file.name,
+                    "line": line,
+                    "column": column,
+                    "byte_range": [span.start, span.end],
+                }))
+            } else {
+                None
+            }
+        })
+    });
+    if location.is_none() {
+        location = Some(json!({ "byte_range": [span.start, span.end] }));
+    }
+    location
+}
+
 fn sc_run_verified(
     verified: &lbm_sc_verifier::VerifiedModule,
     policy: &ScVerifyPolicy,
     sc_inputs: &[ScValue],
+    sources: Option<&SourceMap>,
 ) -> Json {
     let mut host = ScDenyAllHost;
     let outcome = sc_run(verified, sc_inputs, &mut host, sc_policy_hash(policy));
     let digest = sc_evidence_digest(&outcome.evidence);
     let ok = outcome.result.status == RunStatus::Returned;
-    json!({
+    let mut body = json!({
         "command": "run",
         "ok": ok,
         "abi_version": 2,
@@ -623,7 +662,13 @@ fn sc_run_verified(
         "memory_peak": outcome.result.memory_peak,
         "evidence_digest": hex_sc(&digest),
         "evidence": sc_evidence_json(&outcome.evidence),
-    })
+    });
+    if !ok {
+        if let Some(location) = sc_trap_location(sources, outcome.result.trap_span) {
+            body["trap_location"] = location;
+        }
+    }
+    body
 }
 
 fn compilation_failure(
@@ -661,11 +706,15 @@ fn compilation_failure(
     )
 }
 
-/// Load the entry file and its transitive imports using `--module-path`.
+/// Load the entry file and its transitive imports using `--module-path`,
+/// passing the optional `--require-pub` visibility policy through the loaded
+/// compilation unit (ADR-036 D3).
 fn load_entry(command: &str, path: &str, args: &[String]) -> Result<LoadedModules, CliError> {
     let module_paths = take_options(args, "--module-path");
-    load_modules_with_sources(path, &module_paths, &ModuleLimits::default())
-        .map_err(|(sources, error)| compilation_failure(command, error, Some(&sources)))
+    let mut loaded = load_modules_with_sources(path, &module_paths, &ModuleLimits::default())
+        .map_err(|(sources, error)| compilation_failure(command, error, Some(&sources)))?;
+    loaded.require_pub = has_flag(args, "--require-pub");
+    Ok(loaded)
 }
 
 fn render_diagnostics(diagnostics: &[Diagnostic], sources: &SourceMap) -> Vec<String> {
@@ -806,6 +855,13 @@ fn cmd_check(args: &[String], json: bool) -> CliResult {
                 }
             }
         }
+        if let (Some(ksir), Some(harmony)) = (&ksir, &harmony) {
+            let cov = harmony_coverage(ksir, harmony);
+            println!(
+                "Harmony capability coverage: {}/{}",
+                cov.covered_cap_calls, cov.total_cap_calls
+            );
+        }
     }
     if !errors.is_empty() || harmony_rejected {
         let message = if errors.is_empty() {
@@ -833,6 +889,26 @@ fn cmd_check(args: &[String], json: bool) -> CliResult {
                     .collect()
             })
             .unwrap_or_default();
+        let capability_coverage = match (&ksir, &harmony) {
+            (Some(ksir), Some(harmony)) => {
+                let cov = harmony_coverage(ksir, harmony);
+                json!({
+                    "passed": cov.passed,
+                    "total_cap_calls": cov.total_cap_calls,
+                    "covered_cap_calls": cov.covered_cap_calls,
+                    "uncovered_capabilities": cov.uncovered_capabilities,
+                    "capabilities": cov.capabilities.iter().map(|entry| json!({
+                        "capability_index": entry.capability_index,
+                        "capability_id": entry.capability_id,
+                        "operation": entry.operation,
+                        "call_count": entry.call_count,
+                        "covered": entry.covered,
+                        "covering_evidence": entry.covering_evidence.iter().map(|check| check.as_str()).collect::<Vec<_>>(),
+                    })).collect::<Vec<_>>(),
+                })
+            }
+            _ => Json::Null,
+        };
         let mut body = json!({
             "command": "check",
             "ok": true,
@@ -841,6 +917,7 @@ fn cmd_check(args: &[String], json: bool) -> CliResult {
             "modules": loaded.order,
             "diagnostics": diagnostics.iter().map(|d| diagnostic_json_with(d, Some(sources))).collect::<Vec<_>>(),
             "harmony": statuses,
+            "harmony_coverage": capability_coverage,
             "ksir_hash": ksir.as_ref().map(ksir_hash_hex),
         });
         if config.target == TargetVersion::Lbm02Sc {
@@ -1386,16 +1463,16 @@ fn cmd_run(args: &[String], json: bool) -> CliResult {
         .map_err(|error| CliError::new("run", format!("cannot read `{path}`: {error}")))?;
     explicit_target_magic_check("run", args, &bytes)?;
     let sc_bytes = if is_sc_binary(&bytes) {
-        Some(bytes.clone())
+        Some((bytes.clone(), None))
     } else if config.target == TargetVersion::Lbm02Sc && std::str::from_utf8(&bytes).is_ok() {
         let loaded = load_entry("run", path, args)?;
         let artifact = compile_loaded(&loaded, &config)
             .map_err(|error| compilation_failure("run", error, Some(&loaded.sources)))?;
-        Some(artifact.binary)
+        Some((artifact.binary, Some(loaded.sources)))
     } else {
         None
     };
-    if let Some(sc_bytes) = sc_bytes {
+    if let Some((sc_bytes, sources)) = sc_bytes {
         let policy = sc_policy(&config);
         let verified = sc_verify_bytes("run", &sc_bytes, &policy)?;
         let inputs = parse_sc_inputs(
@@ -1403,7 +1480,7 @@ fn cmd_run(args: &[String], json: bool) -> CliResult {
             verified.module(),
         )
         .map_err(|error| CliError::new("run", error))?;
-        let mut body = sc_run_verified(&verified, &policy, &inputs);
+        let mut body = sc_run_verified(&verified, &policy, &inputs, sources.as_ref());
         body["file"] = json!(path);
         let trapped = body["ok"] == false;
         if json {
@@ -1419,6 +1496,9 @@ fn cmd_run(args: &[String], json: bool) -> CliResult {
             println!("outputs_digest:  {}", body["evidence"]["outputs_digest"]);
             println!("verifier:        {}", body["evidence"]["verifier_version"]);
             if trapped {
+                if let Some(location) = body.get("trap_location") {
+                    println!("trap_location: {}", location);
+                }
                 eprintln!("knot: 0.2 execution trapped");
             }
         }

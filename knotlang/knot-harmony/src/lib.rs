@@ -8,9 +8,12 @@
 //! silently promoted to `Valid`, and external facts are never forged as
 //! static proofs (§7.5, §11.3.5-6).
 
+use std::collections::BTreeMap;
+
 use knot_diagnostics::{DiagnosticCode, Span};
 use knot_ksir::{
-    ConstraintId, HarmonyConstraint, HarmonyRelation, HarmonyRelationKind, KsirModule, RelationId,
+    ConstraintId, HarmonyConstraint, HarmonyRelation, HarmonyRelationKind, KsirExpr, KsirModule,
+    KsirStmt, RelationId,
 };
 use knot_material::{MaterialNode, MaterialState};
 use knot_meaning::{MeaningAuthority, MeaningCondition, MeaningNode};
@@ -149,6 +152,192 @@ pub struct HarmonyResult {
     pub evidence: Vec<HarmonyEvidence>,
     /// Per-relation outcomes of H4–H6, used by H7 combination checks.
     pub relation_statuses: Vec<(RelationId, HarmonyStatus)>,
+}
+
+/// Coverage of a single capability index referenced by KSIR `cap` calls.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CapabilityCoverage {
+    /// Capability table index of the `cap` call(s).
+    pub capability_index: u32,
+    /// Declared capability id; empty when `capability_index` is out of bounds.
+    pub capability_id: String,
+    /// Declared capability operation; empty when `capability_index` is out of bounds.
+    pub operation: String,
+    /// Number of `KsirExpr::CapCall` occurrences with this index.
+    pub call_count: u32,
+    /// True when at least one `Valid` Harmony evidence record covers this capability.
+    pub covered: bool,
+    /// Deduplicated covering checks in canonical `HarmonyCheck::ALL` order.
+    pub covering_evidence: Vec<HarmonyCheck>,
+}
+
+/// Deterministic, fail-closed coverage of KSIR `cap` calls by Harmony evidence.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HarmonyCoverage {
+    /// True only when `result.passed`, no `Undetermined` status and every cap call is covered.
+    pub passed: bool,
+    /// Total number of `KsirExpr::CapCall` occurrences across all functions.
+    pub total_cap_calls: u32,
+    /// Number of cap calls whose capability index has `Valid` covering evidence.
+    pub covered_cap_calls: u32,
+    /// Sorted capability indices referenced by cap calls without covering evidence.
+    pub uncovered_capabilities: Vec<u32>,
+    /// Coverage entries in ascending capability index order (one per called index).
+    pub capabilities: Vec<CapabilityCoverage>,
+    /// Per-relation outcomes from `result`, in canonical order.
+    pub relation_statuses: Vec<(RelationId, HarmonyStatus)>,
+}
+
+/// Compute deterministic coverage of `cap` calls in `module` against `Valid` evidence in `result`.
+///
+/// A declared capability is covered when at least one `HarmonyStatus::Valid`
+/// evidence record either names its index via `required_capability` or requires
+/// an effect bit of its operation. Out-of-bounds indices, uncovered calls and
+/// any non-passing or `Undetermined` `result` fail closed.
+pub fn coverage(module: &KsirModule, result: &HarmonyResult) -> HarmonyCoverage {
+    let mut counts: BTreeMap<u32, u32> = BTreeMap::new();
+    for function in &module.functions {
+        for stmt in &function.body {
+            collect_stmt_cap_calls(stmt, &mut counts);
+        }
+    }
+
+    let valid_evidence: Vec<&HarmonyEvidence> = result
+        .evidence
+        .iter()
+        .filter(|evidence| evidence.status == HarmonyStatus::Valid)
+        .collect();
+
+    let mut capabilities = Vec::with_capacity(counts.len());
+    let mut uncovered_capabilities = Vec::new();
+    let mut total_cap_calls: u32 = 0;
+    let mut covered_cap_calls: u32 = 0;
+
+    for (index, call_count) in counts {
+        total_cap_calls = total_cap_calls.saturating_add(call_count);
+        let declared = module.capabilities.get(index as usize);
+        let capability_id = declared.map_or_else(String::new, |cap| cap.id.clone());
+        let operation = declared.map_or_else(String::new, |cap| cap.operation.clone());
+        let effect_bits = declared
+            .and_then(|cap| effect_for_operation(&cap.operation))
+            .unwrap_or(0);
+
+        let mut covering_evidence: Vec<HarmonyCheck> = Vec::new();
+        if declared.is_some() {
+            for evidence in &valid_evidence {
+                let matches_capability = evidence.required_capability == Some(index);
+                let matches_effect =
+                    effect_bits != 0 && (evidence.required_effect & effect_bits) != 0;
+                if matches_capability || matches_effect {
+                    covering_evidence.push(evidence.check);
+                }
+            }
+            covering_evidence.sort_by_key(|check| {
+                HarmonyCheck::ALL
+                    .iter()
+                    .position(|candidate| candidate == check)
+                    .unwrap_or(usize::MAX)
+            });
+            covering_evidence.dedup();
+        }
+
+        let covered = !covering_evidence.is_empty();
+        if covered {
+            covered_cap_calls = covered_cap_calls.saturating_add(call_count);
+        } else {
+            uncovered_capabilities.push(index);
+        }
+        capabilities.push(CapabilityCoverage {
+            capability_index: index,
+            capability_id,
+            operation,
+            call_count,
+            covered,
+            covering_evidence,
+        });
+    }
+
+    let passed = result.passed && !result.has_undetermined && covered_cap_calls == total_cap_calls;
+    HarmonyCoverage {
+        passed,
+        total_cap_calls,
+        covered_cap_calls,
+        uncovered_capabilities,
+        capabilities,
+        relation_statuses: result.relation_statuses.clone(),
+    }
+}
+
+fn collect_stmt_cap_calls(stmt: &KsirStmt, counts: &mut BTreeMap<u32, u32>) {
+    match stmt {
+        KsirStmt::Let { value, .. }
+        | KsirStmt::Return {
+            value: Some(value), ..
+        } => {
+            collect_expr_cap_calls(value, counts);
+        }
+        KsirStmt::Return { value: None, .. } => {}
+        KsirStmt::If {
+            condition,
+            then_body,
+            else_body,
+            ..
+        } => {
+            collect_expr_cap_calls(condition, counts);
+            for nested in then_body.iter().chain(else_body.iter()) {
+                collect_stmt_cap_calls(nested, counts);
+            }
+        }
+    }
+}
+
+fn collect_expr_cap_calls(expr: &KsirExpr, counts: &mut BTreeMap<u32, u32>) {
+    match expr {
+        KsirExpr::CapCall { index, arg, .. } => {
+            *counts.entry(*index).or_insert(0) += 1;
+            collect_expr_cap_calls(arg, counts);
+        }
+        KsirExpr::Unary { expr, .. }
+        | KsirExpr::Hash(expr, ..)
+        | KsirExpr::StructGet(expr, ..)
+        | KsirExpr::EnumCase(expr, ..)
+        | KsirExpr::TupleGet(expr, ..)
+        | KsirExpr::EnumPayload(expr, ..) => collect_expr_cap_calls(expr, counts),
+        KsirExpr::Binary { lhs, rhs, .. } | KsirExpr::ArrayGet(lhs, rhs, ..) => {
+            collect_expr_cap_calls(lhs, counts);
+            collect_expr_cap_calls(rhs, counts);
+        }
+        KsirExpr::Call { args, .. } => {
+            for arg in args {
+                collect_expr_cap_calls(arg, counts);
+            }
+        }
+        KsirExpr::StructPack(_, fields, ..) => {
+            for (_, value) in fields {
+                collect_expr_cap_calls(value, counts);
+            }
+        }
+        KsirExpr::EnumMake(_, _, payload, ..) => {
+            if let Some(payload) = payload {
+                collect_expr_cap_calls(payload, counts);
+            }
+        }
+        KsirExpr::TuplePack(items, ..) | KsirExpr::ArrayNew(items, ..) => {
+            for item in items {
+                collect_expr_cap_calls(item, counts);
+            }
+        }
+        KsirExpr::ArraySet(target, index, value, ..) => {
+            collect_expr_cap_calls(target, counts);
+            collect_expr_cap_calls(index, counts);
+            collect_expr_cap_calls(value, counts);
+        }
+        KsirExpr::Int(..)
+        | KsirExpr::Bool(..)
+        | KsirExpr::Str(..)
+        | KsirExpr::Bytes(..)
+        | KsirExpr::Var(..) => {}
+    }
 }
 
 /// Run H1–H7 on `module`.
