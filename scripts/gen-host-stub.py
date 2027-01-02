@@ -36,7 +36,17 @@ IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 HEX_BYTES_RE = re.compile(r"^0x([0-9a-f]{2})*$")
 HASH256_RE = re.compile(r"^0x[0-9a-f]{64}$")
-KNOT_DEFAULT = ROOT / "target" / "debug" / "knot"
+def locate_default_knot() -> Path:
+    """Resolve the built `knot` binary across Unix and Windows toolchains."""
+    for profile in ("debug", "release"):
+        for name in ("knot", "knot.exe"):
+            candidate = ROOT / "target" / profile / name
+            if candidate.is_file():
+                return candidate
+    return ROOT / "target" / "debug" / ("knot.exe" if os.name == "nt" else "knot")
+
+
+KNOT_DEFAULT = locate_default_knot()
 FIXTURE_PRIMARY = ROOT / "tests" / "fixtures" / "knot-sc" / "typed-input" / "main.knot"
 FIXTURE_FALLBACK = ROOT / "examples" / "knotlang" / "04-structured-domain" / "main.knot"
 TRAP_SOURCE = ROOT / "examples" / "knotlang" / "04-structured-domain" / "main.knot"

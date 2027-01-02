@@ -2272,6 +2272,7 @@ fn trap_source_locations_and_harmony_capability_coverage() {
     assert!(read("docs/guide/KNOTLANG.md").contains("harmony_coverage"));
     assert!(read("docs/guide/HOST-STUBS.md").contains("entry_signature"));
     assert!(read("scripts/gen-host-stub.py").contains("--self-test"));
+    assert!(read("scripts/gen-host-stub.py").contains("knot.exe"));
     assert!(read("scripts/examples.sh").contains("host_stubs"));
     assert!(read("docs/guide/EXAMPLES.md").contains("host-stubs"));
 }
