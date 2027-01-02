@@ -1406,7 +1406,6 @@ impl Lowerer {
         }
         let saved_param_names = self.codegen_param_names.replace(param_names);
         let saved_local_slots = self.codegen_local_slots.replace(BTreeMap::new());
-        let saved_next_local = self.codegen_next_local;
         let saved_terminated = self.codegen_terminated;
         let saved_return_keeps_stack = self.codegen_return_keeps_stack;
         self.codegen_next_local = slot_base + callee.params.len();
@@ -1422,9 +1421,14 @@ impl Lowerer {
             depth + 1,
         );
 
+        // V3 assigns one static type per local slot across the whole function.
+        // Keep the callee's allocated range reserved in the caller so two
+        // inlined calls with different parameter or `let` types never alias
+        // the same slot (which would fail V3 with a conflicting local type).
+        let callee_local_end = self.codegen_next_local;
         self.codegen_param_names = saved_param_names;
         self.codegen_local_slots = saved_local_slots;
-        self.codegen_next_local = saved_next_local;
+        self.codegen_next_local = callee_local_end;
         self.codegen_terminated = saved_terminated;
         self.codegen_return_keeps_stack = saved_return_keeps_stack;
         self.codegen_call_stack.pop();

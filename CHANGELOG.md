@@ -10,6 +10,28 @@ with every entry.
 
 ### Added
 
+- **Deterministic formatter (`knot fmt`, P3) and standard library catalog (P1-2).**
+  New `knotlang/knot-fmt` crate and seventh CLI command `fmt <file>` support
+  `--check`, `--write` and `--json`: indentation, trailing whitespace, blank
+  lines and CRLF are normalized while every token, string literal and comment
+  is preserved verbatim; lexical diagnostics fail closed, formatting is
+  idempotent, and execution outputs are unchanged (source-derived hashes
+  intentionally change because canonical `LBM02SC` binds source spans).
+  `stdlib/knotlang/` curates five pure `pub` modules (`math`, `logic`, `option`,
+  `result`, `array`) usable with `--require-pub`: `math` and `logic` compile
+  under frozen 0.1, all five under 0.2 Stage A. Example E9 verifies all five
+  modules with `knot fmt --check`, 6 typed-JSON cases against an independent
+  Python oracle and independent TCB evidence agreement. Added
+  `docs/guide/FORMATTER.md`, `docs/guide/STDLIB.md` and 12 new test cases
+  (99 → 104); 887 tests passing.
+- **Stage A CFG local-slot isolation fix.** `emit_cfg_call` now reserves the
+  callee's entire local-slot range in the caller instead of rewinding to the
+  parameter base, preventing V3 `conflicting local types` when a program
+  inlines multiple branch helpers with different parameter or `let` types.
+  Locked by `stage_a_inlined_callers_with_different_local_types_do_not_alias_slots`
+  against an independent Rust oracle; frozen 0.1 protocol, both golden-vector
+  digests and pilot snapshot unchanged.
+
 - **Module visibility and deterministic export table (ADR-036, P0-1).**
   Positional soft keywords `pub` / `private` prefix top-level `fn`, `type`,
   `struct` and `enum` declarations; `merge_ast` builds a deterministic

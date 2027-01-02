@@ -1627,7 +1627,7 @@ fn production_evidence_tooling_is_recorded() {
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("ADR-031"));
     assert!(roadmap.contains("Production validation evidence tooling (ADR-031)"));
-    assert!(roadmap.contains("875 passing"));
+    assert!(roadmap.contains("887 passing"));
     let gate_doc = read("docs/security/RELEASE-GATE.md");
     for needle in [
         "Optional evidence promotion",
@@ -1766,13 +1766,13 @@ fn trust_hardening_batch_is_recorded() {
 
     let readme = read("README.md");
     assert!(readme.contains("ADR-032"));
-    assert!(readme.contains("875 tests"));
+    assert!(readme.contains("887 tests"));
     let changelog = read("CHANGELOG.md");
     assert!(changelog.contains("0.1.1 trust-hardening batch (ADR-032)"));
     assert!(changelog.contains("431 total"));
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("0.1.1 trust-hardening batch (ADR-032)"));
-    assert!(roadmap.contains("875 passing"));
+    assert!(roadmap.contains("887 passing"));
 }
 
 #[test]
@@ -1860,13 +1860,13 @@ fn capability_demo_scenarios_and_sc_benchmark_gate() {
 
     let readme = read("README.md");
     assert!(readme.contains("docs/guide/DEMO-SCENARIOS.md"));
-    assert!(readme.contains("875 tests"));
+    assert!(readme.contains("887 tests"));
     assert!(readme.contains("./scripts/bench-sc.sh 2.0"));
     let changelog = read("CHANGELOG.md");
     assert!(changelog.contains("lbm-sc-bench"));
     assert!(changelog.contains("Stage A same-named and permuted helper parameters"));
     let roadmap = read("docs/ROADMAP-production.md");
-    assert!(roadmap.contains("875 passing"));
+    assert!(roadmap.contains("887 passing"));
     assert!(roadmap.contains("Capability demo scenarios"));
     assert!(
         read("docs/guide/KNOTLANG.md").contains("Capability demos and 0.2 performance baseline")
@@ -2327,4 +2327,55 @@ fn module_visibility_export_table_and_adr_036() {
     assert!(read("docs/guide/TEST-CASES.md").contains("TC-MM-10"));
     assert!(read("docs/guide/TEST-CASES.md").contains("TC-MM-11"));
     assert!(read("CHANGELOG.md").contains("Module visibility and deterministic export table"));
+}
+
+#[test]
+fn deterministic_formatter_standard_library_and_cfg_local_slot_isolation() {
+    let fmt = read("knotlang/knot-fmt/src/lib.rs");
+    assert!(fmt.contains("#![forbid(unsafe_code)]"));
+    assert!(fmt.contains("#![deny(missing_docs)]"));
+    assert!(fmt.contains("pub fn format_source"));
+    assert!(fmt.contains("pub fn is_formatted"));
+    let cli = read("knotlang/knot-cli/src/main.rs");
+    assert!(cli.contains("\"fmt\" => cmd_fmt(&rest, json)"));
+    assert!(cli.contains("fmt <file>"));
+    assert!(cli.contains("--check, --write"));
+    assert!(
+        read("knotlang/knot-cli/tests/cli.rs")
+            .contains("fmt_check_write_and_json_preserve_semantics")
+    );
+    assert!(read("tests/suite/tests/knotlang.rs").contains("count, 19"));
+    assert!(read("docs/guide/FORMATTER.md").contains("只改空白"));
+    assert!(read("docs/guide/TEST-CASES.md").contains("TC-FE-19"));
+
+    for module in ["math", "logic", "option", "result", "array"] {
+        let path = format!("stdlib/knotlang/{module}.knot");
+        let text = read(&path);
+        assert!(
+            text.contains("pub fn "),
+            "{path} must export public functions"
+        );
+        assert!(text.contains("effect PURE;"), "{path} must be pure");
+        assert!(
+            knot_fmt::is_formatted(&text).expect("formatted catalog"),
+            "{path}"
+        );
+    }
+    assert!(
+        read("tests/suite/tests/knotlang_stdlib.rs")
+            .contains("stdlib_scalar_modules_compile_under_frozen_01")
+    );
+    assert!(read("docs/guide/STDLIB.md").contains("stdlib/knotlang/"));
+    assert!(read("docs/guide/TEST-CASES.md").contains("TC-MM-12"));
+    assert!(read("docs/guide/TEST-CASES.md").contains("TC-RG-12"));
+    assert!(read("scripts/examples.sh").contains("stdlib_catalog"));
+
+    let codegen = read("knotlang/knot-sc-lower/src/codegen.rs");
+    assert!(codegen.contains("let callee_local_end = self.codegen_next_local;"));
+    assert!(codegen.contains("self.codegen_next_local = callee_local_end;"));
+    assert!(
+        read("tests/suite/tests/knotlang_sc_differential.rs")
+            .contains("stage_a_inlined_callers_with_different_local_types_do_not_alias_slots")
+    );
+    assert!(read("docs/guide/TEST-CASES.md").contains("TC-DT-10"));
 }

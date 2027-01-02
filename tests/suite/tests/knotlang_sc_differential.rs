@@ -779,3 +779,72 @@ fn main(a: u64, b: u64, flag: bool) -> u64 {
         }
     }
 }
+
+#[test]
+fn stage_a_inlined_callers_with_different_local_types_do_not_alias_slots() {
+    use lbm_sc_core::{ScValue, parse_typed_inputs};
+
+    let source = program(
+        r#"fn pick_bool(b: bool) -> bool {
+    if b {
+        return true;
+    }
+    return false;
+}
+
+fn pick_enum(b: bool) -> Option<u64> {
+    if b {
+        return Option::Some(7);
+    }
+    return Option::Some(0);
+}
+
+fn pick_u64(v: u64) -> u64 {
+    if v > 3 {
+        return v + 1;
+    }
+    return v + 2;
+}
+
+fn main(b: bool, v: u64) -> u64 {
+    let x: bool = pick_bool(b);
+    let y: Option<u64> = pick_enum(b);
+    let z: u64 = pick_u64(v);
+    let w: bool = pick_bool(!b);
+    let q: Option<u64> = pick_enum(!b);
+    return select_bool(x, 1, 0) + case_of(y) + payload_of(y, Option::Some)
+        + z + select_bool(w, 2, 0) + case_of(q) + payload_of(q, Option::Some);
+}
+
+fn select_bool(flag: bool, a: u64, b: u64) -> u64 {
+    if flag {
+        return a;
+    }
+    return b;
+}"#,
+    );
+    let config = config();
+    let artifact = compile(&source, &config).expect("differently typed inlined calls compile");
+    let verified = verify(&artifact.binary, &sc_policy_from(&config.policy))
+        .expect("independent verifier accepts non-aliased local slots");
+    let ph = policy_hash(&config);
+
+    for b in [false, true] {
+        for v in [0u64, 3, 9] {
+            let json = serde_json::json!([b, v]).to_string();
+            let inputs = parse_typed_inputs(&json, verified.module()).expect("typed inputs");
+            let mut host = DenyAllHost;
+            let outcome = run(&verified, &inputs, &mut host, ph);
+            let y = if b { (1u64, 7u64) } else { (1u64, 0u64) };
+            let q = if !b { (1u64, 7u64) } else { (1u64, 0u64) };
+            let z = if v > 3 { v + 1 } else { v + 2 };
+            let expected = u64::from(b) + y.0 + y.1 + z + u64::from(!b) * 2 + q.0 + q.1;
+            assert_eq!(outcome.result.status, RunStatus::Returned, "JSON: {json}");
+            assert_eq!(
+                outcome.result.outputs,
+                vec![ScValue::U64(expected)],
+                "differential divergence for JSON: {json}"
+            );
+        }
+    }
+}

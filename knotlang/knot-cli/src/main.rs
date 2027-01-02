@@ -128,6 +128,7 @@ fn main() -> ExitCode {
         "inspect" => cmd_inspect(&rest, json),
         "verify" => cmd_verify(&rest, json),
         "run" => cmd_run(&rest, json),
+        "fmt" => cmd_fmt(&rest, json),
         "-h" | "--help" | "help" => {
             print_help();
             return ExitCode::SUCCESS;
@@ -161,6 +162,7 @@ fn print_help() {
         "  verify <file>   independently verify an LBM0 or LBM02SC binary (dispatch by magic)"
     );
     println!("  run <file>      execute only after independent verification succeeds");
+    println!("  fmt <file>      deterministic whitespace-only formatting (--check / --write)");
     println!();
     println!("Options:");
     println!("  --json            structured JSON output");
@@ -181,6 +183,7 @@ fn print_help() {
     println!(
         "  --require-pub     require explicit `pub` for cross-module references (ADR-036; default off)"
     );
+    println!("  --check, --write  `fmt`: verify formatting or update the file in place");
 }
 
 fn version_string() -> String {
@@ -241,7 +244,7 @@ fn validate_options(args: &[String]) -> Result<(), String> {
     let mut module_path_options = 0usize;
     while let Some(arg) = iter.next() {
         match arg.as_str() {
-            "--json" | "--version" | "-V" | "--require-pub" => {}
+            "--json" | "--version" | "-V" | "--require-pub" | "--check" | "--write" => {}
             "--out" | "--effect" | "--input" | "--grant" | "--module-path" | "--target" => {
                 let value = iter
                     .next()
@@ -291,7 +294,7 @@ fn positional(args: &[String], max: usize) -> Result<Vec<String>, String> {
     while let Some(arg) = iter.next() {
         if matches!(
             arg.as_str(),
-            "--json" | "--version" | "-V" | "--require-pub"
+            "--json" | "--version" | "-V" | "--require-pub" | "--check" | "--write"
         ) {
             continue;
         }
@@ -931,6 +934,59 @@ fn cmd_check(args: &[String], json: bool) -> CliResult {
             body["harmony_summary"] = sc["harmony"].clone();
         }
         emit(body);
+    }
+    Ok(())
+}
+
+fn cmd_fmt(args: &[String], json: bool) -> CliResult {
+    let check = has_flag(args, "--check");
+    let write = has_flag(args, "--write");
+    if check && write {
+        return Err(CliError::new(
+            "fmt",
+            "--check and --write are mutually exclusive",
+        ));
+    }
+    let files = positional(args, 1).map_err(|error| CliError::new("fmt", error))?;
+    let Some(path) = files.first() else {
+        return Err(CliError::new(
+            "fmt",
+            "usage: knot fmt <file> [--check] [--write] [--json]",
+        ));
+    };
+    let source = std::fs::read_to_string(path)
+        .map_err(|error| CliError::new("fmt", format!("cannot read `{path}`: {error}")))?;
+    let formatted =
+        knot_fmt::format_source(&source).map_err(|error| CliError::new("fmt", error.message))?;
+    let changed = formatted != source;
+    if check {
+        if changed {
+            return Err(CliError::new(
+                "fmt",
+                format!("`{path}` is not formatted; run `knot fmt --write {path}`"),
+            ));
+        }
+    } else if write && changed {
+        std::fs::write(path, &formatted)
+            .map_err(|error| CliError::new("fmt", format!("cannot write `{path}`: {error}")))?;
+    }
+    if json {
+        emit(json!({
+            "command": "fmt",
+            "ok": true,
+            "compiler_version": COMPILER_VERSION,
+            "input": path,
+            "changed": changed,
+            "check": check,
+            "write": write,
+            "formatted": formatted,
+        }));
+    } else if !check && !write {
+        print!("{formatted}");
+    } else if check {
+        println!("formatted: {path}");
+    } else {
+        println!("formatted: {path} (changed={changed})");
     }
     Ok(())
 }

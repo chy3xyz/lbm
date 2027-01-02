@@ -1,0 +1,52 @@
+// Scenario: curated KnotLang standard library catalog (all five modules)
+// Target: --target lbm02-sc (ABI 2), --require-pub, typed JSON inputs
+// Run: scripts/examples.sh --example stdlib
+module "knot.examples.stdlib";
+import "math";
+import "logic";
+import "option";
+import "result";
+import "array";
+effect PURE;
+budget fuel 100000 memory 65536 timeout 1000 input 4096 output 4096 capcalls 0;
+
+material Counter {
+    property value: u64;
+    state Ready;
+    effect PURE;
+}
+symbol CountView {
+    representation Scalar;
+    source Counter;
+}
+meaning Compute {
+    intent "evaluate deterministic pricing with the standard library";
+    scope Counter;
+    priority 1;
+    authority Declared;
+    evidence PURE;
+    condition "state = Ready";
+}
+harmony material_symbol Counter -> CountView { mapping "scalar projection"; }
+harmony symbol_meaning CountView -> Compute { condition "declared intent"; }
+harmony material_meaning Counter -> Compute { condition "state = Ready"; }
+
+fn main(o: Option<u64>, r: Result<u64, u64>, x: u64) -> u64 {
+    let units: u64 = clamp(x, 1, 100);
+    let base: u64 = result_unwrap_or(r, 0);
+    let discount: u64 = option_unwrap_or(o, 0);
+    let gross: u64 = base * units;
+    let net: u64 = gross - gross * min(discount, 100) / 100;
+    let fees: [u64; 4] = [net, units, discount, abs_diff(x, 10)];
+    let pair: [u64; 2] = [max(units, 1), min(units, 10)];
+    let adjusted: [u64; 2] = set2(pair, 1, get_or(adjusted_read(fees), 0, 0));
+    let approved: bool = both(
+    select(result_is_ok(r), 1, 0) == 1,
+    either(option_is_some(o), negate(x == 0))
+    );
+    return select(approved, sum4(fees) + sum2(adjusted), 0);
+}
+
+fn adjusted_read(fees: [u64; 4]) -> [u64; 2] {
+    return [fees[0], fees[1]];
+}

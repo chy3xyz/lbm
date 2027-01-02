@@ -66,4 +66,5 @@ knot-harmony.workspace = true
 knot-sema.workspace = true
 knot-lowering.workspace = true
 knot-compiler.workspace = true
+knot-fmt.workspace = true
 

@@ -1,0 +1,18 @@
+/// Option<u64> helpers.
+/// Requires LBM 0.2 Semantic Contract Stage A (`--target lbm02-sc`).
+module "option";
+effect PURE;
+
+pub fn option_unwrap_or(opt: Option<u64>, fallback: u64) -> u64 {
+    match opt {
+        Option::Some(v) => v,
+        _ => fallback,
+    }
+}
+
+pub fn option_is_some(opt: Option<u64>) -> bool {
+    match opt {
+        Option::Some(_) => true,
+        _ => false,
+    }
+}

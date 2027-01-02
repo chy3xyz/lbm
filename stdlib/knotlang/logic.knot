@@ -1,0 +1,23 @@
+/// Pure boolean helpers with short-circuit `&&` / `||`.
+/// Compatible with LBM 0.1 (ABI 1) and LBM 0.2 Semantic Contract Stage A (ABI 2).
+module "logic";
+effect PURE;
+
+pub fn select(flag: bool, when_true: u64, when_false: u64) -> u64 {
+    if flag {
+        return when_true;
+    }
+    return when_false;
+}
+
+pub fn both(a: bool, b: bool) -> bool {
+    return a && b;
+}
+
+pub fn either(a: bool, b: bool) -> bool {
+    return a || b;
+}
+
+pub fn negate(a: bool) -> bool {
+    return !a;
+}

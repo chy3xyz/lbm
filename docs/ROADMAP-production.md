@@ -21,7 +21,7 @@ Effort figures are rough engineer-days (one engineer familiar with the code).
 | Area | State at snapshot |
 |------|-------------------|
 | Acceptance criteria | 26 rows in `LBM-0.1.md` §6: 23 MVP rows plus lifecycle (24, ADR-008), registry durability (25, ADR-009) and deterministic deadlines (26, ADR-010); security gate recorded in ADR-011 |
-| Tests | 875 passing, 0 failed (`cargo test --workspace`), green on stable and on MSRV Rust 1.85.0 |
+| Tests | 887 passing, 0 failed (`cargo test --workspace`), green on stable and on MSRV Rust 1.85.0 |
 | Quality gate | `./scripts/check.sh`: fmt, `clippy -D warnings`, workspace tests, 20k deterministic fuzz inputs, functional + security demo scenarios; CI also runs rustdoc (`docs`) and 0.1 + 0.2 benchmark regression (`bench`) jobs |
 | Pinned fixtures | 5 fixtures unchanged; pinned hashes in README |
 | Dependencies | `sha2` 0.10 (+ 0.11.0 pinned in `Cargo.lock` for the `ed25519-dalek` 3 chain), `serde`/`serde_json`, `thiserror`, `hex`, `ed25519-dalek` 3.0.0 (`curve25519-dalek` 5.1.0); no `unsafe` anywhere; `cargo audit` and `cargo deny check` clean |
@@ -230,6 +230,23 @@ example `host-stubs` in `scripts/examples.sh` with a 10-check `--self-test`.
 CLI help text now reflects both `LBM 0.1` and `LBM 0.2 Semantic Contract Stage A`
 targets. Production promotion remains unchanged (`pilot ready / production
 blocked`).
+
+### Deterministic formatter, standard library catalog and CFG local-slot isolation
+
+`knot fmt <file>` (`knotlang/knot-fmt`, `--check` / `--write`) applies a
+whitespace-only, idempotent, token- and comment-preserving normalization of
+indentation, trailing whitespace, blank lines and line endings, failing closed
+on lexical diagnostics. Because `LBM02SC` canonical encoding binds source spans
+and `source_hash`, formatting is explicit (never implicit in the verification
+chain) and preserves observable execution outputs while intentionally changing
+source-derived hashes. `stdlib/knotlang/` curates five pure, `pub`-annotated
+modules (`math`, `logic`, `option`, `result`, `array`) validated under
+`--require-pub` in both 0.1 (scalar modules) and 0.2 Stage A (all five), with
+example E9 and an independent Python oracle. In parallel, Stage A CFG-inlined
+branch helpers now reserve each callee's local-slot range in the caller so
+V3's function-wide static local typing never aliases differently typed calls;
+a differential regression locks the fix. Both golden-vector digests, the frozen
+0.1 protocol and the pilot snapshot are unchanged.
 
 ## Milestones
 

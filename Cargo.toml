@@ -53,6 +53,7 @@ members = [
     "knotlang/knot-diagnostics",
     "knotlang/knot-ast",
     "knotlang/knot-lexer",
+    "knotlang/knot-fmt",
     "knotlang/knot-parser",
     "knotlang/knot-types",
     "knotlang/knot-resolver",
@@ -134,6 +135,7 @@ knot-source = { path = "knotlang/knot-source", version = "0.1.0" }
 knot-diagnostics = { path = "knotlang/knot-diagnostics", version = "0.1.0" }
 knot-ast = { path = "knotlang/knot-ast", version = "0.1.0" }
 knot-lexer = { path = "knotlang/knot-lexer", version = "0.1.0" }
+knot-fmt = { path = "knotlang/knot-fmt", version = "0.1.0" }
 knot-parser = { path = "knotlang/knot-parser", version = "0.1.0" }
 knot-types = { path = "knotlang/knot-types", version = "0.1.0" }
 knot-resolver = { path = "knotlang/knot-resolver", version = "0.1.0" }

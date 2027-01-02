@@ -1,4 +1,4 @@
-//! End-to-end CLI conformance for the six ARCH-003 §10.3 commands.
+//! End-to-end CLI conformance for the ARCH-003 §10.3 commands and `fmt`.
 
 use std::fs;
 use std::path::PathBuf;
@@ -1655,4 +1655,89 @@ fn visibility_stage_a_pub_struct_private_fn_fixture() {
     );
     let _ = fs::remove_dir_all(&dir);
     let _ = fs::remove_file(&out);
+}
+
+#[test]
+fn fmt_check_write_and_json_preserve_semantics() {
+    let messy = fixture_source()
+        .replace(
+            "module \"knot.example.hello\";",
+            "module  \"knot.example.hello\";\r\n\r\n  /// doc comment with }\n",
+        )
+        .replace("    let a: u64 = 1024;", "  let a:u64=1024;\r\n\r\n")
+        .replace("    } else {", "  } else {");
+    let src = temp_file("fmt-messy.knot", messy.as_bytes());
+    let path = src.to_string_lossy().into_owned();
+
+    assert_failure_envelope(&["fmt", &path, "--check", "--json"], "fmt");
+    assert_failure_envelope(&["fmt", &path, "--check", "--write", "--json"], "fmt");
+
+    let (ok, stdout, _) = run(&["fmt", &path, "--json"]);
+    assert!(ok);
+    let preview: serde_json::Value = serde_json::from_str(&stdout).expect("valid JSON");
+    assert_eq!(preview["command"], "fmt");
+    assert_eq!(preview["ok"], true);
+    assert_eq!(preview["changed"], true);
+    let formatted = preview["formatted"].as_str().expect("formatted source");
+    assert!(formatted.contains("\n    let a:u64=1024;\n\n"));
+    assert!(formatted.contains("/// doc comment with }"));
+    assert_eq!(fs::read_to_string(&src).unwrap(), messy);
+
+    // Semantic equivalence: formatting changes whitespace and source spans
+    // (therefore hashes), never the program's observable outputs.
+    let before_bin = temp_file("fmt-before.lbm", b"");
+    let before_bin_path = before_bin.to_string_lossy().into_owned();
+    let (ok, stdout, stderr) = run(&["build", &path, "--out", &before_bin_path, "--json"]);
+    assert!(ok, "build before fmt failed: {stdout} {stderr}");
+    let (ok, stdout, _) = run(&["run", &before_bin_path, "--json"]);
+    assert!(ok);
+    let before_run: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+
+    let (ok, stdout, _) = run(&["fmt", &path, "--write", "--json"]);
+    assert!(ok);
+    let written: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(written["changed"], true);
+    assert_eq!(fs::read_to_string(&src).unwrap(), formatted);
+
+    let (ok, stdout, _) = run(&["fmt", &path, "--check", "--json"]);
+    assert!(ok);
+    let checked: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(checked["changed"], false);
+    assert_eq!(checked["check"], true);
+
+    let after_bin = temp_file("fmt-after.lbm", b"");
+    let after_bin_path = after_bin.to_string_lossy().into_owned();
+    let (ok, stdout, stderr) = run(&["build", &path, "--out", &after_bin_path, "--json"]);
+    assert!(ok, "build after fmt failed: {stdout} {stderr}");
+    let (ok, stdout, _) = run(&["run", &after_bin_path, "--json"]);
+    assert!(ok);
+    let after_run: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(before_run["outputs"], after_run["outputs"]);
+    assert_eq!(before_run["outputs_digest"], after_run["outputs_digest"]);
+    assert_eq!(before_run["status"], after_run["status"]);
+
+    let (ok, stdout, _) = run(&["fmt", &path, "--write", "--json"]);
+    assert!(ok);
+    let unchanged: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(unchanged["changed"], false);
+    let _ = fs::remove_file(&src);
+    let _ = fs::remove_file(&before_bin);
+    let _ = fs::remove_file(&after_bin);
+}
+
+#[test]
+fn fmt_lexical_errors_fail_closed() {
+    let src = temp_file("fmt-broken.knot", b"module\"fmt\";\n/* unterminated");
+    let path = src.to_string_lossy().into_owned();
+    let json = assert_failure_envelope(&["fmt", &path, "--json"], "fmt");
+    assert!(json["error"].as_str().unwrap().contains("K001"));
+    let _ = fs::remove_file(&src);
+}
+
+#[test]
+fn help_lists_fmt_command() {
+    let (ok, stdout, _) = run(&["--help"]);
+    assert!(ok);
+    assert!(stdout.contains("fmt <file>"));
+    assert!(stdout.contains("--check, --write"));
 }

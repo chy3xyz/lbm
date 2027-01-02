@@ -680,7 +680,7 @@ argument order. Covered by
 
 ## Runnable examples
 
-`examples/knotlang/` provides six scenario-oriented examples with a dedicated
+`examples/knotlang/` provides nine scenario-oriented examples with a dedicated
 acceptance runner (`./scripts/examples.sh`, documented in
 `docs/guide/EXAMPLES.md`):
 
@@ -719,7 +719,18 @@ runtime parameter and local slot names are never captured by callee
 substitution. Helper functions with `if`/`return` are lowered by contiguous
 CFG splicing into fresh local slots, preserving the caller's operand stack
 across the call; recursion (direct or mutual) is rejected with `K301` because
-Stage A has no `CALL` opcode.
+Stage A has no `CALL` opcode. V3 assigns one static type per local slot across
+the whole function, so an inlined callee's parameter and `let` slot range stays
+reserved in the caller: two calls to differently typed branch helpers never
+alias a slot.
+
+8. `host-stubs` — `scripts/gen-host-stub.py --self-test` generates Python and
+   Rust host skeletons plus evidence verifiers from `entry_signature` /
+   `input_template` (`docs/guide/HOST-STUBS.md`).
+9. `08-stdlib` — exercises all five modules in `stdlib/knotlang/`
+   (`math`, `logic`, `option`, `result`, `array`) against an independent Python
+   oracle with `--require-pub`, canonical `knot fmt --check` and independent
+   TCB evidence agreement (`docs/guide/STDLIB.md`).
 
 `scripts/check.sh` runs the full example suite on every CI job. Under 0.2, a
 trap envelope reports `ok: false` with `evidence.status: TRAPPED(SC-Tnnn)` and
@@ -736,3 +747,13 @@ coverage of KSIR `cap` calls by `Valid` Harmony evidence, with per-capability
 `call_count`, `covered` and `covering_evidence` in canonical order. A missing
 covering relation, out-of-bounds capability index, or `Undetermined` Harmony
 status makes `harmony_coverage.passed` false.
+
+## Deterministic formatting (`knot fmt`)
+
+`knot fmt <file>` prints canonical formatting, `--write` updates the file in
+place and `--check` verifies canonical formatting with exit code 1 on drift.
+The formatter is whitespace-only, token- and comment-preserving, idempotent and
+fail-closed on lexical diagnostics (`docs/guide/FORMATTER.md`). Because source
+spans participate in canonical `LBM02SC` encoding, formatting intentionally
+changes `source_hash` and `module_hash` while preserving observable execution
+outputs; do not implicitly reformat frozen fixtures or golden-vector sources.

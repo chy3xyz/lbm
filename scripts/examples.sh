@@ -6,7 +6,7 @@
 # Usage: scripts/examples.sh [--example <name>|all] [--out <dir>]
 # Examples: harmony-ledger, capability-authority, multi-module,
 #           structured-domain, fail-closed, snake-kernel, branch-helpers,
-#           host-stubs
+#           host-stubs, stdlib
 #
 # All generated artifacts stay under target/examples (or EXAMPLES_OUT).
 set -euo pipefail
@@ -35,7 +35,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 case "$EXAMPLE" in
-  all | harmony-ledger | capability-authority | multi-module | structured-domain | fail-closed | snake-kernel | branch-helpers | host-stubs) ;;
+  all | harmony-ledger | capability-authority | multi-module | structured-domain | fail-closed | snake-kernel | branch-helpers | host-stubs | stdlib) ;;
   *) echo "examples: unknown example $EXAMPLE" >&2; exit 2 ;;
 esac
 
@@ -384,6 +384,89 @@ branch_helpers() {
     --recursive "$ROOT/07-branch-helpers/recursive.knot"
 }
 
+stdlib_catalog() {
+  echo
+  echo "=== E9 stdlib: curated five-module catalog + formatter + independent oracle ==="
+  local dir="$OUT/stdlib"
+  local src="$ROOT/08-stdlib/main.knot"
+  local stdlib="$PWD/stdlib/knotlang"
+  mkdir -p "$dir"
+  # Every catalog module and the example must satisfy canonical formatting.
+  for file in "$stdlib"/*.knot "$src"; do
+    "$KNOT" fmt "$file" --check > /dev/null
+  done
+  expect_ok "$dir/check.json" check --target lbm02-sc --require-pub --module-path "$stdlib" "$src"
+  expect_ok "$dir/build.json" build --target lbm02-sc --require-pub --module-path "$stdlib" "$src" --out "$dir/a.lbm02sc"
+  expect_ok "$dir/verify.json" verify --target lbm02-sc "$dir/a.lbm02sc"
+  expect_ok "$dir/inspect.json" inspect --target lbm02-sc --require-pub --module-path "$stdlib" "$src"
+  "$SC_CLI" verify "$dir/a.lbm02sc" > "$dir/sc-verify.json"
+  "$SC_CLI" inspect "$dir/a.lbm02sc" > "$dir/sc-inspect.json"
+  python3 - "$dir" <<'PY'
+import json, pathlib, sys
+
+d = pathlib.Path(sys.argv[1])
+inspect = json.loads((d / "inspect.json").read_text())
+assert inspect["entry_signature"]["params"] == ["Option_u64", "Result_u64_u64", "u64"]
+assert inspect["entry_signature"]["returns"] == "u64"
+cases = [
+    [{"case": "Some", "payload": 10}, {"case": "Ok", "payload": 50}, 4],
+    [{"case": "None"}, {"case": "Ok", "payload": 30}, 7],
+    [{"case": "Some", "payload": 0}, {"case": "Err", "payload": 9}, 12],
+    [{"case": "Some", "payload": 200}, {"case": "Ok", "payload": 0}, 0],
+    [{"case": "None"}, {"case": "Err", "payload": 1}, 250],
+    [{"case": "Some", "payload": 25}, {"case": "Ok", "payload": 100}, 101],
+]
+
+def oracle(o, r, x):
+    clamp = lambda v, lo, hi: max(lo, min(v, hi))
+    units = clamp(x, 1, 100)
+    base = r["payload"] if r["case"] == "Ok" else 0
+    discount = o["payload"] if o["case"] == "Some" else 0
+    gross = base * units
+    net = gross - gross * min(discount, 100) // 100
+    fees = [net, units, discount, abs(x - 10)]
+    pair = [max(units, 1), min(units, 10)]
+    adjusted = [pair[0], fees[0]]
+    approved = (r["case"] == "Ok") and (o["case"] == "Some" or x != 0)
+    return sum(fees) + sum(adjusted) if approved else 0
+
+(d / "cases.json").write_text(json.dumps([
+    {"input": c, "expected": oracle(*c)} for c in cases
+], separators=(",", ":")))
+PY
+  expect_fail "$dir/bad-input.json" run --target lbm02-sc "$dir/a.lbm02sc" \
+    --input '[{"case":"Some","payload":10},{"case":"Ok","payload":50}]'
+  i=0
+  while IFS= read -r record; do
+    input="$(python3 -c 'import json,sys; print(json.dumps(json.loads(sys.argv[1])["input"], separators=(",",":")))' "$record")"
+    expected="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["expected"])' "$record")"
+    expect_ok "$dir/run-$i.json" run --target lbm02-sc "$dir/a.lbm02sc" --input "$input"
+    "$SC_CLI" run "$dir/a.lbm02sc" --input "$input" > "$dir/sc-run-$i.json"
+    python3 - "$dir/run-$i.json" "$dir/sc-run-$i.json" "$expected" <<'PY'
+import json, sys
+expected = int(sys.argv[3])
+for path in sys.argv[1:3]:
+    doc = json.load(open(path))
+    assert doc["ok"] is True and doc["outputs"] == [expected], (path, doc)
+PY
+    i=$((i + 1))
+  done < <(python3 -c 'import json,sys; [print(json.dumps(c, separators=(",",":"))) for c in json.load(open(sys.argv[1]))]' "$dir/cases.json")
+  python3 - "$dir" <<'PY'
+import json, pathlib, sys
+d = pathlib.Path(sys.argv[1])
+load = lambda n: json.loads((d / n).read_text())
+build, verify, sc_verify, si = (load(n) for n in ("build.json", "verify.json", "sc-verify.json", "sc-inspect.json"))
+assert si["abi_version"] == 2
+assert verify["module_hash"] == build["module_hash"] == sc_verify["module_hash"]
+assert verify["semantic_contract_hash"] == sc_verify["semantic_contract_hash"]
+for i in range(6):
+    a, b = load(f"run-{i}.json"), load(f"sc-run-{i}.json")
+    assert a["evidence"]["outputs_digest"] == b["evidence"]["outputs_digest"], i
+    assert a["evidence_digest"] == b["evidence_digest"], i
+print("  stdlib: 5 modules, 6 oracle cases, formatter + evidence consistency OK")
+PY
+}
+
 host_stubs() {
   echo
   echo "=== E8 host-stubs: generated Python/Rust host skeleton + evidence verifier ==="
@@ -400,6 +483,7 @@ case "$EXAMPLE" in
     snake_kernel
     branch_helpers
     host_stubs
+    stdlib_catalog
     ;;
   harmony-ledger) harmony_ledger ;;
   capability-authority) capability_authority ;;
@@ -409,6 +493,7 @@ case "$EXAMPLE" in
   snake-kernel) snake_kernel ;;
   branch-helpers) branch_helpers ;;
   host-stubs) host_stubs ;;
+  stdlib) stdlib_catalog ;;
 esac
 
 echo

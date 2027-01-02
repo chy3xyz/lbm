@@ -1,0 +1,18 @@
+/// Result<u64, u64> helpers.
+/// Requires LBM 0.2 Semantic Contract Stage A (`--target lbm02-sc`).
+module "result";
+effect PURE;
+
+pub fn result_unwrap_or(res: Result<u64, u64>, fallback: u64) -> u64 {
+    match res {
+        Result::Ok(v) => v,
+        Result::Err(_) => fallback,
+    }
+}
+
+pub fn result_is_ok(res: Result<u64, u64>) -> bool {
+    match res {
+        Result::Ok(_) => true,
+        Result::Err(_) => false,
+    }
+}
