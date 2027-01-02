@@ -96,6 +96,16 @@ def norm_path(path: str) -> str:
     return os.path.normcase(os.path.abspath(path))
 
 
+def exact_path_keys(path: str) -> set[str]:
+    """Return path aliases (including resolved short/long names on Windows)."""
+    keys = {norm_path(path)}
+    try:
+        keys.add(norm_path(os.path.realpath(path)))
+    except OSError:
+        pass
+    return keys
+
+
 def offset_to_line_col(text: str, offset: int) -> tuple[int, int]:
     """Convert a UTF-8 codepoint offset to a 0-based (line, character) pair."""
     prefix = text[:offset]
@@ -526,8 +536,11 @@ class KnotLsp:
             return by_uri
         # Fail-closed routing: only the entry document and imports resolved from
         # the document directory / configured module paths may receive diagnostics.
-        entry_names = {norm_path(source.name), norm_path(str(source)), norm_path(uri)}
+        entry_keys: set[str] = set()
+        for candidate in (source.name, str(source), uri):
+            entry_keys |= exact_path_keys(candidate)
         imported: dict[str, tuple[str, str]] = {}
+        by_basename: dict[str, list[tuple[str, str]]] = {}
         for name, body, path in self._imported_sources(uri, text):
             target_uri = path.as_uri()
             for open_uri in self.docs:
@@ -535,23 +548,33 @@ class KnotLsp:
                 if open_path is not None and open_path.resolve() == path:
                     target_uri = open_uri
                     break
-            imported.setdefault(norm_path(str(path)), (target_uri, body))
-            imported.setdefault(norm_path(path.name), (target_uri, body))
-            imported.setdefault(norm_path(name), (target_uri, body))
+            entry = (target_uri, body)
+            for key in exact_path_keys(str(path)) | exact_path_keys(name):
+                imported.setdefault(key, entry)
+            base = norm_path(path.name)
+            if entry not in by_basename.setdefault(base, []):
+                by_basename[base].append(entry)
         lines_by_uri = {uri: text.splitlines()}
         for item in payload.get("diagnostics", []):
             loc = item.get("location")
             match = LOCATION_RE.match(loc) if isinstance(loc, str) else None
             if match:
-                key = norm_path(match.group("file"))
-                if key in entry_names:
+                file_part = match.group("file")
+                keys = exact_path_keys(file_part)
+                if keys & entry_keys:
                     target_uri = uri
-                elif key in imported:
-                    target_uri, body = imported[key]
-                    lines_by_uri.setdefault(target_uri, self.docs.get(target_uri, body).splitlines())
                 else:
-                    # Never misattribute an unresolvable location to the current file.
-                    continue
+                    hit = next((imported[k] for k in keys if k in imported), None)
+                    if hit is None:
+                        base = norm_path(os.path.basename(file_part.replace("\\", "/")))
+                        matches = by_basename.get(base, [])
+                        if len(matches) == 1:
+                            hit = matches[0]
+                    if hit is None:
+                        # Never misattribute an unresolvable location to the current file.
+                        continue
+                    target_uri, body = hit
+                    lines_by_uri.setdefault(target_uri, self.docs.get(target_uri, body).splitlines())
                 line = max(0, int(match.group("line")) - 1)
                 col = max(0, int(match.group("col")) - 1)
                 lines = lines_by_uri[target_uri]

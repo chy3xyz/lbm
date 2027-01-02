@@ -2448,6 +2448,7 @@ fn semantic_lsp_navigation_and_import_resolution() {
         "def _signature_help",
         "def _semantic_completion",
         "def norm_path",
+        "def exact_path_keys",
         "def _check_args(self, source: pathlib.Path, uri: str | None = None)",
         "def _diagnostics(self, uri: str, text: str) -> dict[str, list[dict]]",
         "Never misattribute an unresolvable location",
