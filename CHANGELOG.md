@@ -10,6 +10,16 @@ with every entry.
 
 ### Fixed
 
+- **LSP unsaved-buffer overlay and dependent diagnostic refresh (`scripts/knot-lsp.py` 0.3.2).**
+  Open import modules are now materialized from in-memory editor buffers into a
+  highest-priority temporary `--module-path` overlay before invoking `knot check`,
+  and `_imported_sources` prefers those buffers for completion, definition and
+  hover, so unsaved edits no longer diagnose against stale disk content. Changing
+  or closing an import re-publishes diagnostics for dependent open documents;
+  `didClose` falls back to disk. Updated `docs/guide/LSP.md`, E10 self-test,
+  `docs/guide/TEST-CASES.md` (109 → 110 cases) and governance assertions; no ABI,
+  golden-vector or pilot-snapshot change.
+
 - **LSP multi-module diagnostics routing (`scripts/knot-lsp.py` 0.3.1).**
   `knot check` runs on a temporary entry copy, so same-directory `import "helper";`
   previously failed with `K201 unknown module` while semantic completion resolved

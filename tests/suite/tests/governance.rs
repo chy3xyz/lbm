@@ -2443,14 +2443,18 @@ fn semantic_lsp_navigation_and_import_resolution() {
         "def word_at",
         "def active_parameter",
         "def _imported_sources",
+        "def _open_doc_by_path",
+        "def _materialize_overlay",
+        "def _dependent_uris",
         "def _document_symbols",
         "def _definition",
         "def _signature_help",
         "def _semantic_completion",
         "def norm_path",
         "def exact_path_keys",
-        "def _check_args(self, source: pathlib.Path, uri: str | None = None)",
+        "def _check_args(",
         "def _diagnostics(self, uri: str, text: str) -> dict[str, list[dict]]",
+        "Open buffers are authoritative over stale disk content",
         "Never misattribute an unresolvable location",
         "MAX_IMPORTED_MODULES = 16",
         "MAX_MODULE_BYTES = 1024 * 1024",
@@ -2461,5 +2465,6 @@ fn semantic_lsp_navigation_and_import_resolution() {
     assert!(read("docs/guide/LSP.md").contains("多模块诊断路由"));
     assert!(read("docs/guide/TEST-CASES.md").contains("TC-RG-14"));
     assert!(read("docs/guide/TEST-CASES.md").contains("TC-RG-15"));
-    assert!(read("scripts/examples.sh").contains("multi-module diagnostics routing OK"));
+    assert!(read("docs/guide/TEST-CASES.md").contains("TC-RG-16"));
+    assert!(read("scripts/examples.sh").contains("unsaved-buffer overlay OK"));
 }

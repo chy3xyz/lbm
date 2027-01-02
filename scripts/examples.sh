@@ -469,7 +469,7 @@ PY
 
 lsp_bridge() {
   echo
-  echo "=== E10 lsp: LSP 3.17 diagnostics, multi-module routing, formatting, semantic symbols/definition/signature/completion/hover ==="
+  echo "=== E10 lsp: LSP 3.17 diagnostics, multi-module routing, unsaved-buffer overlay, dependent refresh, formatting, semantic symbols/definition/signature/completion/hover ==="
   python3 "$PWD/scripts/knot-lsp.py" --self-test
   python3 - "$PWD/scripts/knot-lsp.py" <<'PY'
 import json, subprocess, sys
@@ -492,7 +492,7 @@ length = int(header.split("Content-Length:")[1].strip())
 init = json.loads(body[:length])["result"]["capabilities"]
 for key in ("documentSymbolProvider", "definitionProvider", "signatureHelpProvider"):
     assert init[key], (key, init)
-print("  lsp: stdio initialize/shutdown/exit handshake + semantic capabilities + multi-module diagnostics routing OK")
+print("  lsp: stdio initialize/shutdown/exit handshake + semantic capabilities + multi-module diagnostics routing + unsaved-buffer overlay OK")
 PY
 }
 

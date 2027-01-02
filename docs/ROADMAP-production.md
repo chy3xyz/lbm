@@ -252,6 +252,10 @@ The bridge now also derives document symbols, go-to-definition (current
 document and `import`ed `pub` declarations), signature help, symbol-aware
 completion (`Enum::` variants included) and semantic hover from the open
 document and its imports without bypassing the compiler or verifier.
+Unsaved editor buffers of imported modules are now staged into a
+highest-priority temporary `--module-path` overlay so `knot check`, completion,
+definition and hover share one in-memory snapshot, and changing or closing an
+import re-publishes diagnostics for dependent open documents.
 Both golden-vector digests, the frozen 0.1 protocol and the pilot snapshot are
 unchanged.
 

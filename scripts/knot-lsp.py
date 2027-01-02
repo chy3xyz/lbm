@@ -349,6 +349,18 @@ class KnotLsp:
                         seen.add(name)
         return [{"label": label, "kind": kind, "detail": "KnotLang"} for label, kind in items]
 
+    def _open_doc_by_path(self) -> dict[str, tuple[str, str]]:
+        """Index in-memory open documents by their normalized path aliases."""
+        index: dict[str, tuple[str, str]] = {}
+        for open_uri, body in self.docs.items():
+            path = uri_to_path(open_uri)
+            if path is None or len(body.encode("utf-8")) > MAX_MODULE_BYTES:
+                continue
+            entry = (open_uri, body)
+            for key in exact_path_keys(str(path)):
+                index.setdefault(key, entry)
+        return index
+
     def _imported_sources(self, uri: str, text: str) -> list[tuple[str, str, pathlib.Path]]:
         """Resolve `import "name";` from the document directory and module paths."""
         doc_path = uri_to_path(uri)
@@ -356,6 +368,7 @@ class KnotLsp:
         if doc_path is not None:
             search_dirs.append(doc_path.parent)
         search_dirs.extend(pathlib.Path(p) for p in self.module_paths)
+        open_by_path = self._open_doc_by_path()
         found: list[tuple[str, str, pathlib.Path]] = []
         seen: set[pathlib.Path] = set()
         for match in IMPORT_RE.finditer(text):
@@ -370,7 +383,13 @@ class KnotLsp:
                 try:
                     if resolved.stat().st_size > MAX_MODULE_BYTES:
                         continue
-                    body = resolved.read_text(encoding="utf-8")
+                    # Prefer unsaved editor buffers so navigation and diagnostics
+                    # follow the same source as the compiler invocation.
+                    hit = next(
+                        (open_by_path[k] for k in exact_path_keys(str(resolved)) if k in open_by_path),
+                        None,
+                    )
+                    body = hit[1] if hit is not None else resolved.read_text(encoding="utf-8")
                 except (OSError, UnicodeDecodeError):
                     continue
                 seen.add(resolved)
@@ -506,11 +525,56 @@ class KnotLsp:
         path.write_text(text, encoding="utf-8", newline="\n")
         return path
 
-    def _check_args(self, source: pathlib.Path, uri: str | None = None) -> list[str]:
+    def _materialize_overlay(
+        self, uri: str, text: str
+    ) -> tuple[pathlib.Path | None, dict[str, tuple[str, str]]]:
+        """Stage unsaved open documents as a highest-priority module-path overlay."""
+        open_by_path = self._open_doc_by_path()
+        entries: list[tuple[str, str, str]] = []
+        queue: list[tuple[str, str]] = [(uri, text)]
+        visited: set[str] = {norm_path(uri)}
+        while queue and len(entries) < MAX_IMPORTED_MODULES:
+            cur_uri, cur_text = queue.pop(0)
+            for name, body, path in self._imported_sources(cur_uri, cur_text):
+                leaf = name if name.endswith(".knot") else name + ".knot"
+                hit = next(
+                    (open_by_path[k] for k in exact_path_keys(str(path)) if k in open_by_path),
+                    None,
+                )
+                target_uri = hit[0] if hit is not None else path.as_uri()
+                key = norm_path(target_uri)
+                if key in visited:
+                    continue
+                visited.add(key)
+                entries.append((leaf, hit[1] if hit is not None else body, target_uri))
+                if hit is not None and hit[0] in self.docs:
+                    queue.append((hit[0], hit[1]))
+        if not entries:
+            return None, {}
+        self._seq += 1
+        overlay = pathlib.Path(self._tmp.name) / f"{self._seq}-overlay"
+        overlay.mkdir(parents=True, exist_ok=True)
+        routes: dict[str, tuple[str, str]] = {}
+        for leaf, body, target_uri in entries:
+            safe = re.sub(r"[^A-Za-z0-9._-]", "_", leaf)
+            if not safe.endswith(".knot"):
+                safe += ".knot"
+            target = overlay / safe
+            target.write_text(body, encoding="utf-8", newline="\n")
+            entry = (target_uri, body)
+            for key in exact_path_keys(str(target)):
+                routes[key] = entry
+        return overlay, routes
+
+    def _check_args(
+        self, source: pathlib.Path, uri: str | None = None, overlay_dir: pathlib.Path | None = None
+    ) -> list[str]:
         args = ["check", str(source), "--target", self.target]
         doc_path = uri_to_path(uri) if uri is not None else None
         doc_dir = doc_path.parent if doc_path is not None and doc_path.parent.is_dir() else None
-        dirs = ([str(doc_dir)] if doc_dir is not None else []) + list(self.module_paths)
+        dirs = ([str(overlay_dir)] if overlay_dir is not None else []) + (
+            [str(doc_dir)] if doc_dir is not None else []
+        ) + list(self.module_paths)
         seen: set[str] = set()
         for directory in dirs:
             key = norm_path(directory)
@@ -523,7 +587,8 @@ class KnotLsp:
     def _diagnostics(self, uri: str, text: str) -> dict[str, list[dict]]:
         """Route diagnostics to the current document or its imported modules."""
         source = self._temp_source(uri, text)
-        _, payload, _ = self._run(self._check_args(source, uri))
+        overlay_dir, overlay_routes = self._materialize_overlay(uri, text)
+        _, payload, _ = self._run(self._check_args(source, uri, overlay_dir))
         by_uri: dict[str, list[dict]] = {uri: []}
         if payload is None:
             by_uri[uri] = [{
@@ -539,7 +604,7 @@ class KnotLsp:
         entry_keys: set[str] = set()
         for candidate in (source.name, str(source), uri):
             entry_keys |= exact_path_keys(candidate)
-        imported: dict[str, tuple[str, str]] = {}
+        imported: dict[str, tuple[str, str]] = dict(overlay_routes)
         by_basename: dict[str, list[tuple[str, str]]] = {}
         for name, body, path in self._imported_sources(uri, text):
             target_uri = path.as_uri()
@@ -598,8 +663,40 @@ class KnotLsp:
             })
         return by_uri
 
+    def _dependent_uris(self, uri: str) -> list[str]:
+        """Return open documents that import the given module URI."""
+        changed_path = uri_to_path(uri)
+        changed_keys = exact_path_keys(str(changed_path)) if changed_path is not None else set()
+        changed_leaf = norm_path(changed_path.name) if changed_path is not None else ""
+        deps: list[str] = []
+        for other_uri, other_text in self.docs.items():
+            if other_uri == uri:
+                continue
+            doc_path = uri_to_path(other_uri)
+            search_dirs: list[pathlib.Path] = []
+            if doc_path is not None:
+                search_dirs.append(doc_path.parent)
+            search_dirs.extend(pathlib.Path(p) for p in self.module_paths)
+            for name in IMPORT_RE.findall(other_text):
+                if "/" in name or "\\" in name or ".." in name:
+                    continue
+                leaf = name if name.endswith(".knot") else name + ".knot"
+                if norm_path(leaf) == changed_leaf and changed_leaf:
+                    deps.append(other_uri)
+                    break
+                if any(
+                    exact_path_keys(str((directory / leaf).resolve())) & changed_keys
+                    for directory in search_dirs
+                ):
+                    deps.append(other_uri)
+                    break
+        return deps
+
     def _publish(self, uri: str, text: str) -> None:
-        for target_uri, diagnostics in self._diagnostics(uri, text).items():
+        combined = self._diagnostics(uri, text)
+        for other_uri in self._dependent_uris(uri):
+            combined[other_uri] = self._diagnostics(other_uri, self.docs[other_uri]).get(other_uri, [])
+        for target_uri, diagnostics in combined.items():
             self.out.append({
                 "jsonrpc": "2.0",
                 "method": "textDocument/publishDiagnostics",
@@ -667,7 +764,7 @@ class KnotLsp:
 
         if method == "initialize":
             return reply({
-                "serverInfo": {"name": "knot-lsp", "version": "0.3.1"},
+                "serverInfo": {"name": "knot-lsp", "version": "0.3.2"},
                 "capabilities": {
                     "textDocumentSync": {"openClose": True, "change": 1, "save": {"includeText": False}},
                     "completionProvider": {"triggerCharacters": [".", ":"], "resolveProvider": False},
@@ -700,12 +797,17 @@ class KnotLsp:
         if method == "textDocument/didClose":
             uri = (params.get("textDocument") or {}).get("uri")
             if isinstance(uri, str):
+                deps = [dep for dep in self._dependent_uris(uri) if dep in self.docs]
                 self.docs.pop(uri, None)
-                self.out.append({
-                    "jsonrpc": "2.0",
-                    "method": "textDocument/publishDiagnostics",
-                    "params": {"uri": uri, "diagnostics": []},
-                })
+                combined = {uri: []}
+                for other_uri in deps:
+                    combined[other_uri] = self._diagnostics(other_uri, self.docs[other_uri]).get(other_uri, [])
+                for target_uri, diagnostics in combined.items():
+                    self.out.append({
+                        "jsonrpc": "2.0",
+                        "method": "textDocument/publishDiagnostics",
+                        "params": {"uri": target_uri, "diagnostics": diagnostics},
+                    })
             return None
         if method == "textDocument/formatting":
             uri = (params.get("textDocument") or {}).get("uri")
@@ -931,11 +1033,28 @@ def self_test() -> None:
                     helper_ok.replace("return x * 2;", 'return "bad";'),
                     encoding="utf-8",
                 )
+                # Open buffers are authoritative over stale disk content.
                 routed = mod_lsp._diagnostics(main_uri, main_text)
-                assert main_uri in routed and helper_uri in routed, routed
-                assert not any(d["code"] == "K301" for d in routed[main_uri]), routed
-                k301 = [d for d in routed[helper_uri] if d["code"] == "K301"]
-                assert k301 and k301[0]["range"]["start"]["line"] == 3, routed
+                assert not any(d["code"] == "K301" for d in routed.get(helper_uri, [])), routed
+
+                # Unsaved in-memory edits to an import are compiled and routed
+                # to the imported document, and dependent diagnostics are refreshed.
+                mod_lsp.docs[helper_uri] = helper_ok.replace("return x * 2;", 'return "bad";')
+                mod_lsp.out.clear()
+                mod_lsp._publish(main_uri, main_text)
+                published = {m["params"]["uri"]: m["params"]["diagnostics"] for m in mod_lsp.drain()
+                             if m.get("method") == "textDocument/publishDiagnostics"}
+                assert helper_uri in published and main_uri in published, published
+                k301 = [d for d in published[helper_uri] if d["code"] == "K301"]
+                assert k301 and k301[0]["range"]["start"]["line"] == 3, published
+
+                mod_lsp.docs[helper_uri] = helper_ok.replace("pub fn double", "pub fn triple")
+                mod_lsp.out.clear()
+                mod_lsp._publish(helper_uri, mod_lsp.docs[helper_uri])
+                published = {m["params"]["uri"]: m["params"]["diagnostics"] for m in mod_lsp.drain()
+                             if m.get("method") == "textDocument/publishDiagnostics"}
+                assert any(d["code"] == "K201" and "undefined function `double`" in d["message"]
+                           for d in published.get(main_uri, [])), published
             finally:
                 mod_lsp.close()
 
@@ -951,7 +1070,7 @@ def self_test() -> None:
         buf.seek(0)
         assert read_frame(buf) == {"jsonrpc": "2.0", "id": 8, "method": "initialize", "params": {}}
         assert read_frame(buf) is None
-        print("[PASS] knot-lsp: diagnostics, multi-module routing, formatting, semantic symbols/definition/signature/completion/hover, shutdown and framing OK")
+        print("[PASS] knot-lsp: diagnostics, multi-module routing, unsaved-buffer overlay and dependent refresh, formatting, semantic symbols/definition/signature/completion/hover, shutdown and framing OK")
     finally:
         lsp.close()
 
