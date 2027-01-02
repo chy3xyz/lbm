@@ -410,8 +410,8 @@ harmony_kind    ::= "material_symbol" | "symbol_meaning"
 harmony_item    ::= "mapping" string ";" | "condition" string ";"
 
 (* Functions and statements *)
-function_decl   ::= [visibility] "fn" ident "(" [param ("," param)*] ")" ["->" type_expr]
-                    "{" stmt* "}"
+function_decl   ::= [visibility] "fn" ident ["<" ident ("," ident)* ">"] (* ADR-039 *)
+                    "(" [param ("," param)*] ")" ["->" type_expr] "{" stmt* "}"
 param           ::= ident ":" type_expr
 stmt            ::= let_stmt | let_destructure_stmt | return_stmt | if_stmt | match_stmt
 let_stmt        ::= "let" ident [":" type_expr] "=" expr ";"
@@ -446,7 +446,8 @@ unary_expr      ::= "!" unary_expr | postfix_expr
 postfix_expr    ::= primary_expr ( "." (int | ident) | "[" expr "]" )*
 primary_expr    ::= int | float | string | bytes | "true" | "false"
                   | ident ( "::" ident ["(" expr ")"]           (* enum variant *)
-                          | "(" [expr ("," expr)*] ")"         (* call / builtin *)
+                          | ["<" type_expr ("," type_expr)* ">"] (* explicit type args, ADR-039 *)
+                            "(" [expr ("," expr)*] ")"         (* call / builtin *)
                           | "{" [field_init ("," field_init)*] "}" (* struct pack *)
                           | ε )
                   | "hash" "(" expr ")"
@@ -680,6 +681,23 @@ lowercase hex. Shift amounts `>= 64` trap with `SC-T008`, out-of-bounds
 above `MAX_BYTES_LEN = 65536` traps with `SC-T009`. These map to append-only
 `ScOp` opcodes `35..43`, `ScTrap` discriminants `8`/`9` and KSIR expression
 tags `20`/`21`; all existing canonical encodings are unchanged.
+
+### Generic functions and frontend monomorphization (ADR-039)
+
+Functions may declare up to 8 type parameters (`fn identity<T>(x: T) -> T`) and
+calls may supply explicit type arguments (`identity<u64>(7)`) or infer them from
+argument types (`identity(7)`). Type parameters may appear in composite
+parameter/return/local annotations (`Option<T>`, `Result<T, E>`, tuples, arrays,
+references). Monomorphization is **compiler-only**: KSIR contains only concrete
+functions named `name<T1, T2>` and appended in deterministic discovery order,
+so `ScType`, `ScOp`, V1–V9, the runtime and both binary formats are unchanged.
+Limits are 64 instances and 16 nesting levels; duplicate/unbound type
+parameters, explicit-argument arity mismatches, non-generic turbofish,
+recursive instantiation and non-executable substitutions all fail closed with
+`K301` naming `ADR-039`. User-defined generic `struct` / `enum` declarations
+and `Box<u64>`-style type applications remain `K301 DEFERRED` (only `Option<T>`
+and `Result<T, E>` are built in). Explicit `>>` token splitting in nested type
+arguments is a pre-existing lexer boundary and is not expanded by ADR-039.
 
 ### Compatibility boundary with 0.1
 

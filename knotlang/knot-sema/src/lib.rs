@@ -7,6 +7,7 @@
 //! KSIR from the AST, and invokes Harmony Sema on the resulting semantic graph.
 
 mod expr;
+mod generics;
 
 use std::collections::{HashMap, HashSet};
 
@@ -273,7 +274,7 @@ pub fn analyze_with_visibility(
     let mut meanings = Vec::new();
     let mut relations = Vec::new();
     let mut constraints = Vec::new();
-    let mut function_signatures: HashMap<String, (Vec<Type>, Vec<Type>)> = HashMap::new();
+    let mut mono = generics::Monomorphizer::new();
     let mut function_types: Vec<Option<(Vec<KsirParam>, Vec<Type>)>> =
         vec![None; module.items.len()];
 
@@ -502,6 +503,10 @@ pub fn analyze_with_visibility(
                 });
             }
             Item::Function(decl) => {
+                if !decl.type_params.is_empty() {
+                    mono.register(decl, index, &mut diagnostics);
+                    continue;
+                }
                 let mut params = Vec::new();
                 let mut param_types = Vec::new();
                 for param in &decl.params {
@@ -595,7 +600,7 @@ pub fn analyze_with_visibility(
                     }
                     (None, false) => Vec::new(),
                 };
-                function_signatures
+                mono.signatures
                     .insert(decl.name.text.clone(), (param_types, return_types.clone()));
                 function_types[index] = Some((params, return_types));
             }
@@ -609,13 +614,14 @@ pub fn analyze_with_visibility(
                 continue;
             };
             let mut checker = expr::FunctionChecker::new(
-                &function_signatures,
+                &mut mono,
                 &declared,
                 &capabilities,
                 effects,
                 config.target_abi,
                 visibility,
                 &mut diagnostics,
+                None,
             );
             let body = checker.check_body(&params, &decl.body, &returns, decl.span);
             let function_effects = checker.effects;
@@ -639,6 +645,49 @@ pub fn analyze_with_visibility(
                 span: decl.span,
             });
         }
+    }
+
+    // ADR-039: check monomorphized instance bodies in deterministic discovery order.
+    let mut instance_ordinal = 0usize;
+    while let Some(instance) = mono.pop_queue() {
+        let Item::Function(decl) = &module.items[instance.decl_index] else {
+            continue;
+        };
+        let type_params: HashSet<String> = instance.bindings.keys().cloned().collect();
+        mono.push_active(instance.name.clone());
+        let mut checker = expr::FunctionChecker::new(
+            &mut mono,
+            &declared,
+            &capabilities,
+            effects,
+            config.target_abi,
+            visibility,
+            &mut diagnostics,
+            Some((type_params, instance.bindings.clone())),
+        );
+        let body = checker.check_body(&instance.params, &decl.body, &instance.returns, decl.span);
+        let function_effects = checker.effects;
+        mono.pop_active();
+        if !effect_compatible(effects, function_effects) {
+            diagnostics.push(Diagnostic::error(
+                DiagnosticCode::K301,
+                format!(
+                    "function `{}` exercises effects not declared by the module",
+                    instance.name
+                ),
+                Some(decl.span),
+            ));
+        }
+        functions.push(KsirFunction {
+            id: FunctionId((module.items.len() + instance_ordinal) as u32),
+            name: instance.name,
+            params: instance.params,
+            returns: instance.returns,
+            effects: function_effects,
+            body,
+            span: decl.span,
+        });
+        instance_ordinal += 1;
     }
 
     let ksir = KsirModule {
@@ -955,7 +1004,7 @@ fn property_type(
     }
 }
 
-fn check_executable_type(
+pub(crate) fn check_executable_type(
     ty: &Type,
     span: Span,
     label: &str,

@@ -1600,3 +1600,36 @@ fn differential_adr038_cli_evidence_matches_lbm_sc_cli() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn differential_adr039_inferred_and_explicit_generic_functions_match_rust_reference() {
+    assert_differential(
+        "fn identity<T>(x: T) -> T { return x; }\n\
+         fn choose<T, U>(a: T, b: U) -> T { return a; }\n\
+         fn wrap<T>(x: T) -> Option<T> { return Option::Some(x); }\n\
+         fn main(a: u64, b: u64) -> u64 {\n    \
+             let x = identity(a);\n    \
+             let y = identity<u64>(b);\n    \
+             let z = choose<u64, bool>(a + b, true);\n    \
+             let o: Option<u64> = wrap(x);\n    \
+             let q = identity(o);\n    \
+             return y + z + payload_of(q, Option::Some);\n}",
+        |a, b| lbm_sc_core::ScValue::U64(2 * a + 2 * b),
+    );
+}
+
+#[test]
+fn differential_adr039_generic_match_and_cfg_inlining_match_rust_reference() {
+    assert_differential(
+        "fn unwrap_or<T>(o: Option<T>, fallback: T) -> T {\n    \
+             match o {\n        \
+                 Option::Some(v) => v,\n        \
+                 _ => fallback,\n    \
+             }\n}\n\
+         fn main(a: u64, b: u64) -> u64 {\n    \
+             let some: Option<u64> = Option::Some(a);\n    \
+             let none: Option<u64> = Option::None;\n    \
+             return unwrap_or(some, b) + unwrap_or(none, b);\n}",
+        |a, b| lbm_sc_core::ScValue::U64(a + b),
+    );
+}

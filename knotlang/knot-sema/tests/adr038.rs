@@ -59,6 +59,7 @@ fn module_with_return(expr: Expr, ret: &str) -> Module {
         },
         items: vec![Item::Function(FunctionDecl {
             name: word("main"),
+            type_params: Vec::new(),
             params: vec![param("x", "u64"), param("b", "bytes")],
             returns: type_expr(ret),
             body: vec![Stmt::Return {

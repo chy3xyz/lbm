@@ -493,6 +493,8 @@ pub struct ParamDecl {
 pub struct FunctionDecl {
     /// Function name.
     pub name: Word,
+    /// Optional generic type parameters (ADR-039); empty for monomorphic functions.
+    pub type_params: Vec<Word>,
     /// Typed parameters.
     pub params: Vec<ParamDecl>,
     /// Return type (defaults to `unit`).
@@ -761,6 +763,8 @@ pub enum Expr {
     Call {
         /// Callee function name.
         name: String,
+        /// Optional explicit generic type arguments (ADR-039); `None` for inferred calls.
+        type_args: Option<Vec<TypeExpression>>,
         /// Argument expressions.
         args: Vec<Expr>,
         /// Source span.

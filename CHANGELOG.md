@@ -10,6 +10,22 @@ with every entry.
 
 ### Added
 
+- **ADR-039 KnotLang generic functions with frontend monomorphization
+  (compiler-only, backward-compatible).** Function declarations may now carry
+  up to 8 type parameters (`fn identity<T>(x: T) -> T`) and calls may supply
+  explicit type arguments (`identity<u64>(7)`) or infer them from argument
+  types. Type parameters work in composite parameter/return/local annotations
+  including `Option<T>`, `Result<T, E>`, tuples and arrays; generic function
+  bodies may contain `match` and control flow. Monomorphization happens before
+  KSIR: only concrete `name<T1, T2>` instances in deterministic discovery order
+  reach lowering, with 64-instance / 16-depth limits and `K301` fail-closed
+  diagnostics naming `ADR-039`. User-defined generic `struct`/`enum` remains
+  `K301 DEFERRED`. Also fixes an existing Stage A expression-inlining variable
+  capture defect via alpha-renaming of callee parameters and locals. EBNF,
+  `docs/guide/TEST-CASES.md` (117 → 121 cases), parser/suite/governance tests
+  and independent Rust oracle differential tests are synchronized; 970 tests
+  passing. Both golden-vector digests, the pilot snapshot and
+  `pilot ready / production blocked` are unchanged.
 - **ADR-038 Stage A bitwise and `bytes` primitives (append-only).**
   Adds bitwise operators `&`, `|`, `^`, `<<`, `>>` and `bytes_len` /
   `bytes_get` / `bytes_slice` / `bytes_concat`, lowering to append-only

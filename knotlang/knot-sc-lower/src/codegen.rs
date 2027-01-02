@@ -104,6 +104,167 @@ fn sc_span(span: Span) -> Option<ScSpan> {
     })
 }
 
+/// Alpha-rename bound variable references in an inlined callee expression.
+///
+/// Callee parameters and locals are renamed to fresh `__inl{depth}_{name}`
+/// bindings so caller argument expressions retain their own runtime slot names
+/// without capture or self-referential expansion (ADR-039 differential suite).
+fn rename_bound_vars(expr: &KsirExpr, mapping: &BTreeMap<String, String>) -> KsirExpr {
+    use KsirExpr as E;
+    let rename = |name: &String| mapping.get(name).cloned().unwrap_or_else(|| name.clone());
+    match expr {
+        E::Int(_, _, _) | E::Bool(_, _, _) | E::Str(_, _, _) | E::Bytes(_, _, _) => expr.clone(),
+        E::Var(name, ty, span) => E::Var(rename(name), ty.clone(), *span),
+        E::Unary {
+            op,
+            expr: inner,
+            ty,
+            span,
+        } => E::Unary {
+            op: *op,
+            expr: Box::new(rename_bound_vars(inner, mapping)),
+            ty: ty.clone(),
+            span: *span,
+        },
+        E::Binary {
+            op,
+            lhs,
+            rhs,
+            ty,
+            span,
+        } => E::Binary {
+            op: *op,
+            lhs: Box::new(rename_bound_vars(lhs, mapping)),
+            rhs: Box::new(rename_bound_vars(rhs, mapping)),
+            ty: ty.clone(),
+            span: *span,
+        },
+        E::BitOp {
+            op,
+            lhs,
+            rhs,
+            ty,
+            span,
+        } => E::BitOp {
+            op: *op,
+            lhs: Box::new(rename_bound_vars(lhs, mapping)),
+            rhs: Box::new(rename_bound_vars(rhs, mapping)),
+            ty: ty.clone(),
+            span: *span,
+        },
+        E::Hash(inner, ty, span) => E::Hash(
+            Box::new(rename_bound_vars(inner, mapping)),
+            ty.clone(),
+            *span,
+        ),
+        E::CapCall {
+            index,
+            arg,
+            ty,
+            span,
+        } => E::CapCall {
+            index: *index,
+            arg: Box::new(rename_bound_vars(arg, mapping)),
+            ty: ty.clone(),
+            span: *span,
+        },
+        E::Call {
+            name,
+            args,
+            ty,
+            span,
+        } => E::Call {
+            name: name.clone(),
+            args: args
+                .iter()
+                .map(|arg| rename_bound_vars(arg, mapping))
+                .collect(),
+            ty: ty.clone(),
+            span: *span,
+        },
+        E::StructPack(name, fields, ty, span) => E::StructPack(
+            name.clone(),
+            fields
+                .iter()
+                .map(|(field, value)| (field.clone(), rename_bound_vars(value, mapping)))
+                .collect(),
+            ty.clone(),
+            *span,
+        ),
+        E::StructGet(inner, field, ty, span) => E::StructGet(
+            Box::new(rename_bound_vars(inner, mapping)),
+            field.clone(),
+            ty.clone(),
+            *span,
+        ),
+        E::EnumMake(name, variant, payload, ty, span) => E::EnumMake(
+            name.clone(),
+            variant.clone(),
+            payload
+                .as_ref()
+                .map(|inner| Box::new(rename_bound_vars(inner, mapping))),
+            ty.clone(),
+            *span,
+        ),
+        E::EnumCase(inner, ty, span) => E::EnumCase(
+            Box::new(rename_bound_vars(inner, mapping)),
+            ty.clone(),
+            *span,
+        ),
+        E::EnumPayload(inner, name, variant, ty, span) => E::EnumPayload(
+            Box::new(rename_bound_vars(inner, mapping)),
+            name.clone(),
+            variant.clone(),
+            ty.clone(),
+            *span,
+        ),
+        E::TuplePack(items, ty, span) => E::TuplePack(
+            items
+                .iter()
+                .map(|item| rename_bound_vars(item, mapping))
+                .collect(),
+            ty.clone(),
+            *span,
+        ),
+        E::TupleGet(inner, index, ty, span) => E::TupleGet(
+            Box::new(rename_bound_vars(inner, mapping)),
+            *index,
+            ty.clone(),
+            *span,
+        ),
+        E::ArrayNew(items, ty, span) => E::ArrayNew(
+            items
+                .iter()
+                .map(|item| rename_bound_vars(item, mapping))
+                .collect(),
+            ty.clone(),
+            *span,
+        ),
+        E::ArrayGet(array, index, ty, span) => E::ArrayGet(
+            Box::new(rename_bound_vars(array, mapping)),
+            Box::new(rename_bound_vars(index, mapping)),
+            ty.clone(),
+            *span,
+        ),
+        E::ArraySet(array, index, value, ty, span) => E::ArraySet(
+            Box::new(rename_bound_vars(array, mapping)),
+            Box::new(rename_bound_vars(index, mapping)),
+            Box::new(rename_bound_vars(value, mapping)),
+            ty.clone(),
+            *span,
+        ),
+        E::BytesBuiltin { op, args, ty, span } => E::BytesBuiltin {
+            op: *op,
+            args: args
+                .iter()
+                .map(|arg| rename_bound_vars(arg, mapping))
+                .collect(),
+            ty: ty.clone(),
+            span: *span,
+        },
+    }
+}
+
 fn always_returns(body: &[KsirStmt]) -> bool {
     body.last().is_some_and(|stmt| match stmt {
         KsirStmt::Return { .. } => true,
@@ -1319,16 +1480,26 @@ impl Lowerer {
         {
             return self.emit_cfg_call(&callee, args, env, builder, depth, span);
         }
+        let mut mapping: BTreeMap<String, String> = BTreeMap::new();
+        for param in &callee.params {
+            mapping.insert(param.name.clone(), format!("__inl{depth}_{}", param.name));
+        }
         let mut callee_env: BTreeMap<String, KsirExpr> = BTreeMap::new();
         for (param, arg) in callee.params.iter().zip(args.iter()) {
             let resolved = self.resolve_vars(arg, env, 0)?;
-            callee_env.insert(param.name.clone(), resolved);
+            let bound = mapping
+                .get(&param.name)
+                .cloned()
+                .unwrap_or_else(|| param.name.clone());
+            callee_env.insert(bound, resolved);
         }
         let mut let_bindings: Vec<(String, KsirExpr)> = Vec::new();
         for stmt in &callee.body {
             match stmt {
                 KsirStmt::Let { name, value, .. } => {
-                    let_bindings.push((name.clone(), value.clone()))
+                    let bound = format!("__inl{depth}_{name}");
+                    mapping.insert(name.clone(), bound.clone());
+                    let_bindings.push((bound, rename_bound_vars(value, &mapping)))
                 }
                 KsirStmt::Return {
                     value: Some(value), ..
@@ -1336,7 +1507,8 @@ impl Lowerer {
                     for (local, expr) in &let_bindings {
                         callee_env.insert(local.clone(), expr.clone());
                     }
-                    return self.emit_expr(value, &callee_env, builder, depth + 1);
+                    let renamed = rename_bound_vars(value, &mapping);
+                    return self.emit_expr(&renamed, &callee_env, builder, depth + 1);
                 }
                 _ => {
                     self.reject(

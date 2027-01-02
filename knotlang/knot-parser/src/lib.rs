@@ -1347,6 +1347,22 @@ impl Parser<'_> {
         let start = self.span();
         self.bump(); // fn
         let name = self.expect_ident("function name")?;
+        let type_params = if self.at_punct(Punct::Lt) {
+            self.bump(); // <
+            let mut params = Vec::new();
+            loop {
+                params.push(self.expect_ident("type parameter name")?);
+                if !self.eat_punct(Punct::Comma) {
+                    break;
+                }
+            }
+            if !self.expect_punct(Punct::Gt, ">") {
+                return None;
+            }
+            params
+        } else {
+            Vec::new()
+        };
         self.expect_punct(Punct::LParen, "(");
         let mut params = Vec::new();
         while !self.at_punct(Punct::RParen) && !matches!(self.kind(), TokenKind::Eof) {
@@ -1392,6 +1408,7 @@ impl Parser<'_> {
         self.expect_punct(Punct::RBrace, "}");
         Some(FunctionDecl {
             name,
+            type_params,
             params,
             returns,
             body,
@@ -2018,6 +2035,8 @@ impl Parser<'_> {
                 self.bump();
                 if self.at_punct(Punct::ColonColon) {
                     self.parse_enum_make(name, span)?
+                } else if self.at_punct(Punct::Lt) && self.at_generic_call_args() {
+                    self.parse_generic_call(name, span)?
                 } else if self.at_punct(Punct::LParen) {
                     self.parse_call_or_builtin(name, span)?
                 } else if self.at_punct(Punct::LBrace) && self.allow_struct_literal {
@@ -2151,6 +2170,76 @@ impl Parser<'_> {
         ))
     }
 
+    /// Conservative lookahead for `name<Type, ...>(` (ADR-039 D3).
+    ///
+    /// Only punctuation valid inside a type expression is allowed between `<`
+    /// and the matching `>`, and the closing `>` must be immediately followed by
+    /// `(`. This preserves `a < b` and `a < b && c > (d)` as comparisons.
+    fn at_generic_call_args(&self) -> bool {
+        let mut depth = 0usize;
+        let mut i = self.pos;
+        while i < self.tokens.len() && i < self.pos + 32 {
+            match &self.tokens[i].kind {
+                TokenKind::Punct(Punct::Lt) => depth += 1,
+                TokenKind::Punct(Punct::Gt) => {
+                    if depth == 0 {
+                        return false;
+                    }
+                    depth -= 1;
+                    if depth == 0 {
+                        return matches!(
+                            self.tokens.get(i + 1).map(|token| &token.kind),
+                            Some(TokenKind::Punct(Punct::LParen))
+                        );
+                    }
+                }
+                TokenKind::Punct(
+                    Punct::Comma
+                    | Punct::Semi
+                    | Punct::Amp
+                    | Punct::LParen
+                    | Punct::RParen
+                    | Punct::LBracket
+                    | Punct::RBracket,
+                )
+                | TokenKind::Ident(_)
+                | TokenKind::Int(_)
+                | TokenKind::Keyword(_) => {}
+                _ => return false,
+            }
+            i += 1;
+        }
+        false
+    }
+
+    fn parse_generic_call(&mut self, name: String, span: Span) -> Option<Expr> {
+        self.bump(); // <
+        let mut type_args = Vec::new();
+        loop {
+            type_args.push(self.parse_type_expression()?);
+            if !self.eat_punct(Punct::Comma) {
+                break;
+            }
+        }
+        if !self.expect_punct(Punct::Gt, ">") {
+            return None;
+        }
+        let mut expr = self.parse_call_or_builtin(name, span)?;
+        match &mut expr {
+            Expr::Call {
+                type_args: slot, ..
+            } => *slot = Some(type_args),
+            _ => {
+                self.error(
+                    "generic type arguments are only supported on user function calls",
+                    span,
+                );
+                return None;
+            }
+        }
+        Some(expr)
+    }
+
     fn parse_call_or_builtin(&mut self, name: String, span: Span) -> Option<Expr> {
         self.bump(); // (
         let mut args = Vec::new();
@@ -2248,6 +2337,7 @@ impl Parser<'_> {
             }
             _ => Some(Expr::Call {
                 name,
+                type_args: None,
                 args,
                 span: Span::new(self.source.id, span.start, self.span().end),
             }),

@@ -67,6 +67,7 @@ fn function(name: &str, params: Vec<ParamDecl>, ret: Option<&str>, body: Vec<Stm
     let explicit = ret.is_some();
     Item::Function(FunctionDecl {
         name: word(name),
+        type_params: Vec::new(),
         params,
         returns: legacy_type(ret.unwrap_or("unit")),
         body,

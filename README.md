@@ -101,7 +101,7 @@ ship AI-produced programs inside a real trust boundary.
   `gh attestation verify` for a tagged release; the release gate promotes a
   check only from valid evidence at threshold, and an external-review package
   plus pilot rollout playbook are ready (ADR-031).
-* 🧪 **Batteries included** — 956 tests, twelve cargo-fuzz targets, CI on
+* 🧪 **Batteries included** — 970 tests, twelve cargo-fuzz targets, CI on
   Linux/macOS/Windows × stable/1.85, audit/deny/SBOM gates.
 * ⚡ **Cheap to verify** — parse, verify and execute a module in single-digit
   µs; see the [honest performance vs productivity comparison](docs/guide/performance-productivity.md).
@@ -714,6 +714,8 @@ dependency to `lbm-verifier`, `lbm-ir` or `lbm-interpreter`.
 | `docs/decisions/ADR-035-bounded-loops-proposal.md` | proposed / NOT ADOPTED: evaluation of KnotLang bounded loops and mutable local state; keeps the pure functional rule kernel + host-driven frame loop |
 | `docs/decisions/ADR-036-module-visibility.md` | accepted (compiler-only, backward-compatible): `pub`/`private` soft keywords, `owner_module` export table and optional `--require-pub` strict mode |
 | `docs/decisions/ADR-037-arithmetic-overflow-trap.md` | accepted (Stage A semantic hardening, append-only): checked `u64` add/sub/mul with stable `SC-T007 ArithmeticOverflow` trap, no silent wrapping |
+| `docs/decisions/ADR-038-stage-a-bitwise-and-bytes-primitives.md` | accepted (Stage A expressiveness, append-only): bitwise and `bytes` opcodes `35..43`, `SC-T008 ShiftOverflow` and `SC-T009 BytesLimitExceeded`, specification v0.2.2 |
+| `docs/decisions/ADR-039-frontend-generic-function-monomorphization.md` | accepted (compiler-only, backward-compatible): generic function declarations and explicit/inferred type arguments with deterministic frontend monomorphization, zero ABI drift |
 | `docs/operations/KEY-MANAGEMENT.md` | trust-store rotation/overlap, revocation and host signing key procedure |
 
 ## Examples and checks
@@ -782,7 +784,7 @@ pure-Rust structural checks.
 
 ## Testing
 
-`cargo test --workspace` runs 956 tests: crate unit/integration tests (including
+`cargo test --workspace` runs 970 tests: crate unit/integration tests (including
 15 MCP protocol/round-trip tests, 4 KnotLang parser corpus tests, 18 Harmony H1–H7 tests, 11 KnotLang sema tests, KSIR codec
 round-trip/untrusted-input tests, Harmony Sema H1–H7 tests, KSIR→BSIR lowering
 rejection/determinism tests and `knot-cli` end-to-end tests) plus

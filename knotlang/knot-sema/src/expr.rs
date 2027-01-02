@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 use knot_ast::{
     BinOp, BitOp, BytesBuiltin, CapabilityRef, ExportKind, Expr, LetPattern, MatchArm,
-    MatchArmBody, MatchLiteral, MatchPattern, Stmt, TypeExpr, Word,
+    MatchArmBody, MatchLiteral, MatchPattern, Stmt, TypeExpr, TypeExpression, Word,
 };
 use knot_diagnostics::{Diagnostic, DiagnosticCode, Span};
 use knot_ksir::{
@@ -18,7 +18,10 @@ use knot_types::{
     types_compatible,
 };
 
-use crate::{VisibilityCheck, binary_op, resolve_type_expr_with, unary_op};
+use crate::{
+    VisibilityCheck, binary_op, generics::Monomorphizer, generics::substitute_type,
+    resolve_type_expr_with, unary_op,
+};
 
 /// Maximum recursion depth for expression checking (matches parser `MAX_DEPTH`).
 const MAX_SEMA_DEPTH: usize = 64;
@@ -30,7 +33,7 @@ const ADR_038_HINT: &str =
 
 /// Function-level type checker emitting typed KSIR statements.
 pub(crate) struct FunctionChecker<'a> {
-    signatures: &'a HashMap<String, (Vec<Type>, Vec<Type>)>,
+    monomorphizer: &'a mut Monomorphizer,
     declared: &'a HashMap<String, Type>,
     capabilities: &'a [CapabilitySpec],
     module_effects: u64,
@@ -52,6 +55,8 @@ pub(crate) struct FunctionChecker<'a> {
     /// Contextual expected type for uninferable Stage A `Option::None` /
     /// `Result::Ok` / `Result::Err` type parameters (consumed once).
     expected_sugar: Option<Type>,
+    /// Active type-parameter bindings when checking a monomorphized body (ADR-039).
+    type_bindings: Option<(HashSet<String>, HashMap<String, Type>)>,
     /// Union of effect bits exercised by the function body.
     pub effects: u64,
 }
@@ -59,16 +64,17 @@ pub(crate) struct FunctionChecker<'a> {
 impl<'a> FunctionChecker<'a> {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
-        signatures: &'a HashMap<String, (Vec<Type>, Vec<Type>)>,
+        monomorphizer: &'a mut Monomorphizer,
         declared: &'a HashMap<String, Type>,
         capabilities: &'a [CapabilitySpec],
         module_effects: u64,
         target_abi: u16,
         visibility: Option<&'a VisibilityCheck>,
         diagnostics: &'a mut Vec<Diagnostic>,
+        type_bindings: Option<(HashSet<String>, HashMap<String, Type>)>,
     ) -> Self {
         Self {
-            signatures,
+            monomorphizer,
             declared,
             capabilities,
             module_effects,
@@ -83,6 +89,7 @@ impl<'a> FunctionChecker<'a> {
             pending_prefixes: Vec::new(),
             current_returns: Vec::new(),
             expected_sugar: None,
+            type_bindings,
             effects: 0,
         }
     }
@@ -1083,6 +1090,25 @@ impl<'a> FunctionChecker<'a> {
     }
 
     fn resolve_local_type(&mut self, expr: &TypeExpr) -> Option<Type> {
+        if let Some((type_params, bindings)) = &self.type_bindings {
+            let structured = expr.structured.clone().unwrap_or(TypeExpression {
+                kind: knot_ast::StructuredType::Base(expr.name.clone()),
+                span: expr.span,
+            });
+            let mut ignored = Vec::new();
+            if let Some(ty) = substitute_type(
+                &structured.kind,
+                type_params,
+                bindings,
+                self.declared,
+                self.target_abi,
+                self.visibility,
+                expr.span,
+                &mut ignored,
+            ) {
+                return Some(ty);
+            }
+        }
         if self.target_abi == 2 {
             // Parser preserves the exact structured type expression so that
             // declared types inside composites (`[Receipt; 2]`, `Option<Point>`)
@@ -1427,11 +1453,95 @@ impl<'a> FunctionChecker<'a> {
                     span: *span,
                 }
             }
-            Expr::Call { name, args, span } => {
+            Expr::Call {
+                name,
+                type_args,
+                args,
+                span,
+            } => {
                 let checked_args: Vec<KsirExpr> =
                     args.iter().map(|arg| self.check_expr(arg)).collect();
                 self.check_visibility(name, ExportKind::Function, *span);
-                let Some((params, returns)) = self.signatures.get(name) else {
+                let actual: Vec<Type> = checked_args.iter().map(|arg| arg.ty().clone()).collect();
+                let explicit_type_args = type_args.as_ref().map(|args| {
+                    args.iter()
+                        .map(|arg| {
+                            if let Some((type_params, bindings)) = &self.type_bindings {
+                                let mut ignored = Vec::new();
+                                substitute_type(
+                                    &arg.kind,
+                                    type_params,
+                                    bindings,
+                                    self.declared,
+                                    self.target_abi,
+                                    self.visibility,
+                                    arg.span,
+                                    &mut ignored,
+                                )
+                                .unwrap_or_else(Type::unit)
+                            } else {
+                                resolve_type_expr_with(
+                                    arg,
+                                    self.declared,
+                                    self.target_abi,
+                                    self.visibility,
+                                    self.diagnostics,
+                                )
+                                .unwrap_or_else(Type::unit)
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                });
+                match self.monomorphizer.resolve_call(
+                    name,
+                    explicit_type_args.as_deref(),
+                    &actual,
+                    *span,
+                    self.declared,
+                    self.target_abi,
+                    self.visibility,
+                    self.diagnostics,
+                ) {
+                    Ok(Some(mangled)) => {
+                        let ty = self
+                            .monomorphizer
+                            .signatures
+                            .get(&mangled)
+                            .and_then(|(_, returns)| returns.first().cloned())
+                            .unwrap_or_else(Type::unit);
+                        return KsirExpr::Call {
+                            name: mangled,
+                            args: checked_args,
+                            ty,
+                            span: *span,
+                        };
+                    }
+                    Err(()) => {
+                        return KsirExpr::Call {
+                            name: name.clone(),
+                            args: checked_args,
+                            ty: Type::unit(),
+                            span: *span,
+                        };
+                    }
+                    Ok(None) => {
+                        if type_args.is_some() {
+                            self.error(
+                                DiagnosticCode::K301,
+                                format!("function `{name}` is not generic and does not accept type arguments (ADR-039)"),
+                                Some(*span),
+                            );
+                            return KsirExpr::Call {
+                                name: name.clone(),
+                                args: checked_args,
+                                ty: Type::unit(),
+                                span: *span,
+                            };
+                        }
+                    }
+                }
+                let Some((params, returns)) = self.monomorphizer.signatures.get(name).cloned()
+                else {
                     self.error(
                         DiagnosticCode::K201,
                         format!("undefined function `{name}`"),
@@ -2223,10 +2333,12 @@ fn substitute_var(expr: &Expr, name: &str, replacement: &Expr) -> Expr {
         },
         Expr::Call {
             name: callee,
+            type_args,
             args,
             span,
         } => Expr::Call {
             name: callee.clone(),
+            type_args: type_args.clone(),
             args: args
                 .iter()
                 .map(|arg| substitute_var(arg, name, replacement))

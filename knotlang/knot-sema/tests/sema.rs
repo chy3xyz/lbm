@@ -138,6 +138,7 @@ fn valid_module() -> Module {
             }),
             Item::Function(FunctionDecl {
                 name: word("main", span(510, 514)),
+                type_params: Vec::new(),
                 params: Vec::new(),
                 returns: legacy_type("u64", span(520, 523)),
                 body: vec![Stmt::Return {
