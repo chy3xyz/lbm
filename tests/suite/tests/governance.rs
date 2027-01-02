@@ -1627,7 +1627,7 @@ fn production_evidence_tooling_is_recorded() {
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("ADR-031"));
     assert!(roadmap.contains("Production validation evidence tooling (ADR-031)"));
-    assert!(roadmap.contains("887 passing"));
+    assert!(roadmap.contains("888 passing"));
     let gate_doc = read("docs/security/RELEASE-GATE.md");
     for needle in [
         "Optional evidence promotion",
@@ -1766,13 +1766,13 @@ fn trust_hardening_batch_is_recorded() {
 
     let readme = read("README.md");
     assert!(readme.contains("ADR-032"));
-    assert!(readme.contains("887 tests"));
+    assert!(readme.contains("888 tests"));
     let changelog = read("CHANGELOG.md");
     assert!(changelog.contains("0.1.1 trust-hardening batch (ADR-032)"));
     assert!(changelog.contains("431 total"));
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("0.1.1 trust-hardening batch (ADR-032)"));
-    assert!(roadmap.contains("887 passing"));
+    assert!(roadmap.contains("888 passing"));
 }
 
 #[test]
@@ -1860,13 +1860,13 @@ fn capability_demo_scenarios_and_sc_benchmark_gate() {
 
     let readme = read("README.md");
     assert!(readme.contains("docs/guide/DEMO-SCENARIOS.md"));
-    assert!(readme.contains("887 tests"));
+    assert!(readme.contains("888 tests"));
     assert!(readme.contains("./scripts/bench-sc.sh 2.0"));
     let changelog = read("CHANGELOG.md");
     assert!(changelog.contains("lbm-sc-bench"));
     assert!(changelog.contains("Stage A same-named and permuted helper parameters"));
     let roadmap = read("docs/ROADMAP-production.md");
-    assert!(roadmap.contains("887 passing"));
+    assert!(roadmap.contains("888 passing"));
     assert!(roadmap.contains("Capability demo scenarios"));
     assert!(
         read("docs/guide/KNOTLANG.md").contains("Capability demos and 0.2 performance baseline")
@@ -2378,6 +2378,12 @@ fn deterministic_formatter_standard_library_and_cfg_local_slot_isolation() {
             .contains("stage_a_inlined_callers_with_different_local_types_do_not_alias_slots")
     );
     assert!(read("docs/guide/TEST-CASES.md").contains("TC-DT-10"));
+    assert!(read("knotlang/knot-sema/src/expr.rs").contains("fn refine_sugar_type"));
+    assert!(
+        read("tests/suite/tests/knotlang_sc_differential.rs")
+            .contains("stage_a_option_none_and_result_variants_infer_contextual_type_parameters")
+    );
+    assert!(read("docs/guide/TEST-CASES.md").contains("TC-DT-11"));
     let lsp = read("scripts/knot-lsp.py");
     assert!(lsp.contains("def read_frame"));
     assert!(lsp.contains("def write_frame"));

@@ -26,7 +26,7 @@ with every entry.
   (`--stdio` / `--self-test`), a stdlib-only LSP 3.17 bridge for diagnostics,
   formatting, completion and hover delegated entirely to the `knot` CLI, with
   E10 in `scripts/examples.sh` and `docs/guide/LSP.md`. 14 new test cases
-  (99 → 105); 887 tests passing.
+  (99 → 106); 889 tests passing.
 - **Stage A CFG local-slot isolation fix.** `emit_cfg_call` now reserves the
   callee's entire local-slot range in the caller instead of rewinding to the
   parameter base, preventing V3 `conflicting local types` when a program
@@ -34,6 +34,11 @@ with every entry.
   Locked by `stage_a_inlined_callers_with_different_local_types_do_not_alias_slots`
   against an independent Rust oracle; frozen 0.1 protocol, both golden-vector
   digests and pilot snapshot unchanged.
+- **Contextual Stage A `Option::None` / `Result` type-parameter inference.**
+  `knot-sema` now threads the declared `let` type or `return` signature into
+  canonical `Option`/`Result` sugar so `Option::None` and `Result::Ok`/`Err`
+  infer uninferable type parameters instead of defaulting to `unit`. Both
+  golden-vector digests and the frozen 0.1 ABI are unchanged; 888 tests passing.
 
 - **Module visibility and deterministic export table (ADR-036, P0-1).**
   Positional soft keywords `pub` / `private` prefix top-level `fn`, `type`,

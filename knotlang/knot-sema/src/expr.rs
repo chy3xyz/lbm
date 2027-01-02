@@ -37,6 +37,9 @@ pub(crate) struct FunctionChecker<'a> {
     reserved_names: HashSet<String>,
     /// Monotonic counter for fresh `match` temporary bindings.
     match_counter: usize,
+    /// Contextual expected type for uninferable Stage A `Option::None` /
+    /// `Result::Ok` / `Result::Err` type parameters (consumed once).
+    expected_sugar: Option<Type>,
     /// Union of effect bits exercised by the function body.
     pub effects: u64,
 }
@@ -64,6 +67,7 @@ impl<'a> FunctionChecker<'a> {
             depth: 0,
             reserved_names: HashSet::new(),
             match_counter: 0,
+            expected_sugar: None,
             effects: 0,
         }
     }
@@ -110,9 +114,14 @@ impl<'a> FunctionChecker<'a> {
                 value,
                 span,
             } => {
-                let expression = self.check_expr(value);
-                let inferred = expression.ty().clone();
                 let declared = ty.as_ref().and_then(|expr| self.resolve_local_type(expr));
+                let saved_expected = self.expected_sugar.take();
+                if self.target_abi == 2 {
+                    self.expected_sugar = declared.clone();
+                }
+                let expression = self.check_expr(value);
+                self.expected_sugar = saved_expected;
+                let inferred = expression.ty().clone();
                 let final_ty = match declared {
                     Some(declared) => {
                         if !types_compatible(&declared, &inferred) {
@@ -153,16 +162,21 @@ impl<'a> FunctionChecker<'a> {
                 }]
             }
             Stmt::Return { value, span } => {
-                let checked_value = value.as_ref().map(|expr| self.check_expr(expr));
-                let actual = checked_value
-                    .as_ref()
-                    .map(|expr| vec![expr.ty().clone()])
-                    .unwrap_or_else(|| vec![Type::unit()]);
                 let expected: Vec<Type> = if expected_returns.is_empty() {
                     vec![Type::unit()]
                 } else {
                     expected_returns.to_vec()
                 };
+                let saved_expected = self.expected_sugar.take();
+                if self.target_abi == 2 {
+                    self.expected_sugar = expected.first().cloned();
+                }
+                let checked_value = value.as_ref().map(|expr| self.check_expr(expr));
+                self.expected_sugar = saved_expected;
+                let actual = checked_value
+                    .as_ref()
+                    .map(|expr| vec![expr.ty().clone()])
+                    .unwrap_or_else(|| vec![Type::unit()]);
                 let compatible = actual.len() == expected.len()
                     && actual
                         .iter()
@@ -523,6 +537,32 @@ impl<'a> FunctionChecker<'a> {
                 Box::new(payload.cloned().unwrap_or_else(Type::unit)),
             )),
             _ => None,
+        }
+    }
+
+    /// Refine canonical `Option::None` / `Result::Ok` / `Result::Err` sugar
+    /// with the contextual type of a `let` annotation or `return` signature.
+    /// The expected type is Stage-A-executable and must match the canonical
+    /// enum shape; otherwise the original canonical `unit` form is kept.
+    fn refine_sugar_type(&mut self, name: &str, variant: &str, canonical: &Type) -> Type {
+        let Some(expected) = self.expected_sugar.take() else {
+            return canonical.clone();
+        };
+        match (name, variant, &expected) {
+            ("Option", "None", Type::Option(inner)) if inner.is_stage_a_executable() => {
+                Type::Option(inner.clone())
+            }
+            ("Result", "Ok", Type::Result(ok, err))
+                if ok.is_stage_a_executable() && err.is_stage_a_executable() =>
+            {
+                Type::Result(ok.clone(), err.clone())
+            }
+            ("Result", "Err", Type::Result(ok, err))
+                if ok.is_stage_a_executable() && err.is_stage_a_executable() =>
+            {
+                Type::Result(ok.clone(), err.clone())
+            }
+            _ => canonical.clone(),
         }
     }
 
@@ -1153,6 +1193,7 @@ impl<'a> FunctionChecker<'a> {
         let payload_ty = checked_payload.as_ref().map(|expr| expr.ty());
 
         if let Some(ty) = self.sugar_type(name, variant, payload_ty) {
+            let ty = self.refine_sugar_type(name, variant, &ty);
             let (_, variants) = ty
                 .enum_variants()
                 .expect("canonical Option/Result sugar is an enum");

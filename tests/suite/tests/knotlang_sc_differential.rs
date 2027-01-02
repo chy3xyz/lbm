@@ -848,3 +848,37 @@ fn select_bool(flag: bool, a: u64, b: u64) -> u64 {
         }
     }
 }
+
+#[test]
+fn stage_a_option_none_and_result_variants_infer_contextual_type_parameters() {
+    use lbm_sc_core::{ScValue, parse_typed_inputs};
+
+    let source = program(
+        r#"fn none_u64() -> Option<u64> {
+    return Option::None;
+}
+
+fn err_u64() -> Result<u64, u64> {
+    return Result::Err(9);
+}
+
+fn main() -> u64 {
+    let o: Option<u64> = Option::None;
+    let ok: Result<u64, u64> = Result::Ok(5);
+    let err: Result<u64, u64> = Result::Err(3);
+    return case_of(o) * 100 + case_of(ok) * 10 + case_of(err)
+        + payload_of(ok, Result::Ok) + payload_of(err, Result::Err)
+        + case_of(none_u64()) + payload_of(err_u64(), Result::Err);
+}"#,
+    );
+    let config = config();
+    let artifact = compile(&source, &config).expect("contextual Option/Result sugar compiles");
+    let verified = verify(&artifact.binary, &sc_policy_from(&config.policy))
+        .expect("independent verifier accepts contextual sugar");
+    let inputs = parse_typed_inputs("[]", verified.module()).expect("empty typed inputs");
+    let mut host = DenyAllHost;
+    let outcome = run(&verified, &inputs, &mut host, policy_hash(&config));
+    assert_eq!(outcome.result.status, RunStatus::Returned);
+    // Option::None -> case 0; Result::Ok -> case 0 payload 5; Result::Err -> case 1 payload 3.
+    assert_eq!(outcome.result.outputs, vec![ScValue::U64(18)]);
+}

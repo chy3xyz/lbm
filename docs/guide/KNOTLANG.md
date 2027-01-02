@@ -551,6 +551,10 @@ fn main() -> u64 {
 * `==` / `!=` perform structural equality over any two compatible Stage A
   executable types (including `hash256`, `bytes`, structs, enums, tuples and
   arrays); ABI 1 keeps its frozen scalar equality rules.
+* `Option::None` and `Result::Ok` / `Result::Err` infer uninferable type
+  parameters from the enclosing `let` annotation or function `return` signature
+  (e.g. `let o: Option<u64> = Option::None;`), while standalone expressions keep
+  the canonical `unit` default.
 
 ### Typed JSON entry inputs
 

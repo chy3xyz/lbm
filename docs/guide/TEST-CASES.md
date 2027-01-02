@@ -111,6 +111,7 @@
 | TC-DT-08 | 异常 | 任意 CLI 命令传入非法输入或畸形二进制 | JSON envelope `ok:false` 且进程 `exit 1` | `knot-cli/tests/cli.rs::check_failure_returns_json_envelope_and_exit_one` 等 6 项；`scripts/examples.sh::expect_fail` | P0 |
 | TC-DT-09 | 异常 | 0.2 Stage A trap（`SC-T005`）分别以源码与二进制运行 | `ok:false ⇒ exit 1`、保留完整 evidence；源码路径输出 `trap_location` 含 `file`/`line`/`column`/`byte_range`，与二进制路径 `evidence_digest` 一致；`trap_span` 精确指向触发指令且不改变 trap 分类 | `knot-cli/tests/cli.rs::stage_a_trap_envelope_exits_nonzero_with_evidence`；`sc/lbm-sc-runtime/src/tests.rs::trap_span_reports_faulting_instruction_without_altering_evidence_digest` | P1 |
 | TC-DT-10 | 回归 | 同一 Stage A 程序内联调用类型不同的分支辅助函数（`bool`、`Option<u64>`、`u64`），复用任一局部槽曾触发 V3 冲突 | CFG 拼接为每次调用保留独立局部槽区间，独立 V3 验证器接受；6 组输入对照独立 Rust oracle | `tests/suite/tests/knotlang_sc_differential.rs::stage_a_inlined_callers_with_different_local_types_do_not_alias_slots`；`E9` | P0 |
+| TC-DT-11 | 正常/回归 | `let o: Option<u64> = Option::None;`、`let r: Result<u64, u64> = Result::Err(3);` 与对应 `return` 签名中的 `Option::None`/`Result::Ok`/`Result::Err` | 上下文类型补全无法从 payload 推断的类型参数，产出 `Option<u64>`/`Result<u64, u64>`；独立 V3 验证器接受且输出与 Rust oracle 一致；两套 golden vectors 摘要零漂移 | `tests/suite/tests/knotlang_sc_differential.rs::stage_a_option_none_and_result_variants_infer_contextual_type_parameters`；`knotlang/knot-sema/src/expr.rs::refine_sugar_type`；`scripts/check.sh` | P1 |
 
 ## F. LBM 0.1 冻结协议（TC-01）
 
@@ -167,7 +168,7 @@
 | TC-RG-03 | 正常 | `E6 snake-kernel`、`E7 branch-helpers` | 确定性回放 + 递归/缺返回拒绝 | `scripts/examples.sh` | P1 |
 | TC-RG-04 | 正常 | `S1 functional`、`S2 performance`、`S3 security` | 三场景能力 demo 全通过，产物留在 `target/demo-scenarios/` | `scripts/demo-scenarios.sh --scenario all` | P0 |
 | TC-RG-05 | 回归 | 双栈性能门禁与跨语言对比 | 0.1 12 项 + 0.2 6 项在 CI 10.0 因子内；`step(12345)=903711` 经 Rust oracle 校正 | `scripts/bench.sh 10.0`、`scripts/bench-sc.sh 10.0`、`scripts/bench-compare.sh --skip-competitors`；`tests/suite/tests/performance.rs` | P1 |
-| TC-RG-06 | 回归 | 治理断言与依赖策略 | `governance.rs` 全过（887 tests、19 KnotLang crates、12 fuzz targets / 11 campaign、17 评审 crate）、`cargo deny check` 通过 | `tests/suite/tests/governance.rs`；`./scripts/check.sh` | P0 |
+| TC-RG-06 | 回归 | 治理断言与依赖策略 | `governance.rs` 全过（889 tests、19 KnotLang crates、12 fuzz targets / 11 campaign、17 评审 crate）、`cargo deny check` 通过 | `tests/suite/tests/governance.rs`；`./scripts/check.sh` | P0 |
 | TC-RG-07 | 权限 | 生产放行外部证据（手工 / 组织流程） | 72h × 11 目标 campaign、17 crate 外部评审、真实五阶段 rollout 证据齐备；`pilot ready / production blocked` 仅在此后改变 | `scripts/fuzz-campaign.sh`、`crates/lbm-release-gate`、ADR-020/023/034 D9（手工核验，不得伪造） | P0 |
 | TC-RG-08 | 回归 | pilot 放行门禁快照 | digest `a21a745d…` 在未提交真实生产证据前保持不变 | `tests/suite/tests/release_gate.rs`；`lbm-release-gate --mode pilot` | P0 |
 | TC-RG-09 | 权限 | ADR-035 有界循环与可变局部赋值提案的治理边界；尝试在 KnotLang 层引入 `for`/`while` 或复用 `STORE_LOCAL` 槽可变赋值 | ADR-035 明确 `proposed / NOT ADOPTED`，本轮不引入有界循环与可变局部赋值，不扩展 `LBM02SC` 指令或 V3/V8 规则；维持纯函数式规则内核 + 宿主驱动帧循环（`06-snake-kernel`），0.1 冻结协议、Stage A 与 `pilot ready / production blocked` 门禁不变 | `docs/decisions/ADR-035-bounded-loops-proposal.md`；`tests/suite/tests/governance.rs::snake_kernel_example_and_stage_a_cfg_local_slot_repair`；`E6`；`sc/lbm-sc-verifier/src/tests.rs::v8_rejects_budgets_over_policy_and_core_ceilings`；`TC-02-12` | P0 |
