@@ -321,9 +321,9 @@ impl Machine<'_> {
                     return Err(ScTrap::TypeMismatch);
                 };
                 let result = match op {
-                    ScOp::AddU64 => a.wrapping_add(b),
-                    ScOp::SubU64 => a.wrapping_sub(b),
-                    ScOp::MulU64 => a.wrapping_mul(b),
+                    ScOp::AddU64 => a.checked_add(b).ok_or(ScTrap::ArithmeticOverflow)?,
+                    ScOp::SubU64 => a.checked_sub(b).ok_or(ScTrap::ArithmeticOverflow)?,
+                    ScOp::MulU64 => a.checked_mul(b).ok_or(ScTrap::ArithmeticOverflow)?,
                     ScOp::DivU64 => a.checked_div(b).ok_or(ScTrap::DivideByZero)?,
                     ScOp::RemU64 => a.checked_rem(b).ok_or(ScTrap::DivideByZero)?,
                     _ => return Err(ScTrap::TypeMismatch),

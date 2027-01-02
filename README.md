@@ -101,7 +101,7 @@ ship AI-produced programs inside a real trust boundary.
   `gh attestation verify` for a tagged release; the release gate promotes a
   check only from valid evidence at threshold, and an external-review package
   plus pilot rollout playbook are ready (ADR-031).
-* 🧪 **Batteries included** — 888 tests, twelve cargo-fuzz targets, CI on
+* 🧪 **Batteries included** — 895 tests, twelve cargo-fuzz targets, CI on
   Linux/macOS/Windows × stable/1.85, audit/deny/SBOM gates.
 * ⚡ **Cheap to verify** — parse, verify and execute a module in single-digit
   µs; see the [honest performance vs productivity comparison](docs/guide/performance-productivity.md).
@@ -626,7 +626,7 @@ dependency to `lbm-verifier`, `lbm-ir` or `lbm-interpreter`.
 | `docs/guide/HOST-STUBS.md` | generate Python/Rust host skeletons and evidence verifiers from 0.2 `entry_signature` / `input_template` (`scripts/gen-host-stub.py --self-test`) |
 | `docs/guide/STDLIB.md` | curated pure standard library modules (`stdlib/knotlang/`: `math`, `logic`, `option`, `result`, `array`) with target compatibility and `--require-pub` usage |
 | `docs/guide/FORMATTER.md` | deterministic whitespace-only, token- and comment-preserving `knot fmt` (`--check` / `--write`) |
-| `docs/guide/LSP.md` | stdlib-only LSP 3.17 bridge (`scripts/knot-lsp.py --stdio`): diagnostics, formatting, completion and hover backed by the `knot` CLI |
+| `docs/guide/LSP.md` | stdlib-only LSP 3.17 bridge (`scripts/knot-lsp.py --stdio`): diagnostics, formatting, document symbols, definition, signature help, symbol-aware completion and hover backed by the `knot` CLI |
 | `docs/guide/TEST-CASES.md` | 99-case KnotLang test table: capability × scenario matrix with concrete inputs, expected diagnostics/traps/hashes, priority and automated anchors |
 | `docs/guide/differential-oracle.md` | Stage 1 oracle: generated plan corpus, native/interpreter/WASM cross-checks and canonical/hash/verdict invariants |
 | `docs/security/RED-TEAM-CORPUS.md` | deterministic prompt-injection plan corpus: ten attack families, deny-all gateway rejection, benign control and triage |
@@ -713,6 +713,7 @@ dependency to `lbm-verifier`, `lbm-ir` or `lbm-interpreter`.
 | `docs/decisions/ADR-031-production-evidence-tooling.md` | production-validation evidence tooling: shadow gateway, soak harness, live release-trust capture, gate promotion rules and review/pilot documents |
 | `docs/decisions/ADR-035-bounded-loops-proposal.md` | proposed / NOT ADOPTED: evaluation of KnotLang bounded loops and mutable local state; keeps the pure functional rule kernel + host-driven frame loop |
 | `docs/decisions/ADR-036-module-visibility.md` | accepted (compiler-only, backward-compatible): `pub`/`private` soft keywords, `owner_module` export table and optional `--require-pub` strict mode |
+| `docs/decisions/ADR-037-arithmetic-overflow-trap.md` | accepted (Stage A semantic hardening, append-only): checked `u64` add/sub/mul with stable `SC-T007 ArithmeticOverflow` trap, no silent wrapping |
 | `docs/operations/KEY-MANAGEMENT.md` | trust-store rotation/overlap, revocation and host signing key procedure |
 
 ## Examples and checks
@@ -781,7 +782,7 @@ pure-Rust structural checks.
 
 ## Testing
 
-`cargo test --workspace` runs 888 tests: crate unit/integration tests (including
+`cargo test --workspace` runs 895 tests: crate unit/integration tests (including
 15 MCP protocol/round-trip tests, 4 KnotLang parser corpus tests, 18 Harmony H1–H7 tests, 11 KnotLang sema tests, KSIR codec
 round-trip/untrusted-input tests, Harmony Sema H1–H7 tests, KSIR→BSIR lowering
 rejection/determinism tests and `knot-cli` end-to-end tests) plus

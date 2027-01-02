@@ -2,8 +2,9 @@
 
 `scripts/knot-lsp.py` 提供仅依赖 Python 标准库的 LSP 3.17 子集实现，作为 `knot`
 CLI 的薄客户端：诊断来自 `knot check --json`，格式化来自 `knot fmt --json`，
-hover 诊断码说明来自 `knot explain --json`，补全来自语言关键字、内建与
-`stdlib/knotlang/` 导出函数。它不绕过编译器或验证器，也不引入独立语义实现。
+诊断码说明来自 `knot explain --json`。语义导航（文档符号、跳转定义、签名帮助、
+符号感知 hover/补全）仅从当前文档、`import` 的模块与 `stdlib/knotlang/` 目录
+静态推导；它不绕过编译器或验证器，也不引入独立语义实现。
 
 ## 启动
 
@@ -23,8 +24,15 @@ python3 scripts/knot-lsp.py --self-test
 | `textDocument/didOpen` / `didChange` / `didSave` | 维护内存文档并发布 `textDocument/publishDiagnostics` |
 | `textDocument/didClose` | 清除文档并发布空诊断 |
 | `textDocument/formatting` | 返回整篇 `TextEdit`；已规范格式时返回空数组 |
-| `textDocument/hover` | 诊断码 `K...` 返回目录说明；关键字、内建与类型返回简述 |
-| `textDocument/completion` | 关键字、内建、类型与标准库 `pub fn` 导出 |
+| `textDocument/documentSymbol` | 返回 `fn`、`struct`/`enum`/`type`、`let`、`capability` 符号及行列范围 |
+| `textDocument/definition` | 当前文档声明优先（取光标之前最近声明）；否则解析 `import "<name>";` 对应 `<name>.knot` 的 `pub` 声明并返回其 `file://` URI 与范围 |
+| `textDocument/signatureHelp` | 在 `name(...)` 调用内返回函数签名与 0-based `activeParameter`；覆盖本模块与已导入模块 |
+| `textDocument/hover` | 文档/导入符号签名优先，其次诊断码目录、关键字、内建与类型 |
+| `textDocument/completion` | 关键字、内建、类型、标准库 `pub fn`、当前文档与导入模块符号；在 `Enum::` 后仅返回该 enum 的变体补全 |
+
+`import` 解析只接受不含路径分隔符与 `..` 的简单模块名（与 `knot-compiler`
+的 `<module-path>/<name>.knot` 映射一致），最多 16 个模块、单模块 1 MiB；
+无法读取或解码时 fail-closed 地跳过，不伪造定义。
 
 诊断 range 由 `knot check --json` 的 `location`（`file:line:column`，1-based）
 映射到 LSP 0-based 行列；无位置的三源/Harmony 诊断落在 `(0,0)` 并保留完整消息
@@ -36,7 +44,8 @@ python3 scripts/knot-lsp.py --self-test
   失败关闭，不产出半条响应。
 - 未知请求返回 `-32601 Method not found`；通知不回包。
 - 源码保存在临时目录并逐份清理；LSP 不修改用户文件（`formatting` 只返回编辑）。
-- `scripts/examples.sh --example lsp`（E10）执行 9 项 `--self-test` 与真实
-  stdio 握手；编辑器可用性不替代生产放行门禁。
+- `scripts/examples.sh --example lsp`（E10）执行 `--self-test` 与真实 stdio
+  握手，覆盖能力声明、文档符号、本地与导入定义、签名帮助、语义补全、enum 变体
+  补全与语义 hover；编辑器可用性不替代生产放行门禁。
 
 参见 `docs/guide/FORMATTER.md`、`docs/guide/STDLIB.md` 与 `docs/guide/HOST-STUBS.md`。

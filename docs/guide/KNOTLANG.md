@@ -612,6 +612,7 @@ execution evidence status `TRAPPED(SC-T00N)` with empty `outputs`:
 | `SC-T004` | `TypeMismatch` |
 | `SC-T005` | `InvalidCase` (`payload_of` on a different variant) |
 | `SC-T006` | `DivideByZero` |
+| `SC-T007` | `ArithmeticOverflow` (`ADD_U64`, `SUB_U64`, `MUL_U64` are checked and never wrap silently; ADR-037) |
 
 ### Compatibility boundary with 0.1
 

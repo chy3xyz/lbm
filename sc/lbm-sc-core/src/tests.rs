@@ -558,6 +558,7 @@ fn trap_codes_and_budget_default() {
     assert_eq!(ScTrap::TypeMismatch.code(), "SC-T004");
     assert_eq!(ScTrap::InvalidCase.code(), "SC-T005");
     assert_eq!(ScTrap::DivideByZero.code(), "SC-T006");
+    assert_eq!(ScTrap::ArithmeticOverflow.code(), "SC-T007");
     assert_eq!(
         ScBudget::default(),
         ScBudget {

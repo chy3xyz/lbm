@@ -1741,3 +1741,58 @@ fn help_lists_fmt_command() {
     assert!(stdout.contains("fmt <file>"));
     assert!(stdout.contains("--check, --write"));
 }
+
+#[test]
+fn stage_a_arithmetic_overflow_traps_with_sc_t007_and_exact_location() {
+    let source = temp_file(
+        "stage-a-overflow.knot",
+        br#"module "knot.cli.stage_a.overflow";
+effect PURE;
+budget fuel 100000 memory 65536 timeout 1000 input 4096 output 4096 capcalls 0;
+material Counter { property value: u64; state Ready; effect PURE; }
+symbol CountView { representation Scalar; source Counter; }
+meaning Compute { intent "overflow"; scope Counter; priority 1; authority Declared; evidence PURE; condition "pure"; }
+harmony material_symbol Counter -> CountView { mapping "scalar"; }
+harmony symbol_meaning CountView -> Compute { condition "declared"; }
+harmony material_meaning Counter -> Compute { condition "pure"; }
+fn main(a: u64) -> u64 {
+    return a + 1;
+}
+"#,
+    );
+    let src = source.to_string_lossy().into_owned();
+    let (code, stdout, _) = run_with_code(&[
+        "run",
+        "--target",
+        "lbm02-sc",
+        "--json",
+        "--input",
+        "[18446744073709551615]",
+        &src,
+    ]);
+    assert_eq!(code, 1, "ok:false must imply exit code 1");
+    let json: serde_json::Value = serde_json::from_str(&stdout).expect("valid envelope");
+    assert_eq!(json["ok"], false);
+    assert_eq!(json["evidence"]["status"], "TRAPPED(SC-T007)");
+    assert_eq!(json["evidence"]["abi_version"], 2);
+    let location = &json["trap_location"];
+    assert_eq!(location["line"], 11);
+    assert!(location["file"].as_str().is_some());
+    assert_eq!(location["byte_range"].as_array().map(Vec::len), Some(2));
+
+    // Non-overflow boundary returns normally with deterministic evidence.
+    let (code, stdout, _) = run_with_code(&[
+        "run",
+        "--target",
+        "lbm02-sc",
+        "--json",
+        "--input",
+        "[18446744073709551614]",
+        &src,
+    ]);
+    assert_eq!(code, 0);
+    let ok_json: serde_json::Value = serde_json::from_str(&stdout).expect("valid envelope");
+    assert_eq!(ok_json["ok"], true);
+    assert_eq!(ok_json["evidence"]["status"], "RETURNED");
+    let _ = fs::remove_file(&source);
+}

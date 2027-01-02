@@ -10,6 +10,24 @@ with every entry.
 
 ### Added
 
+- **Checked Stage A arithmetic (ADR-037) and semantic LSP navigation.**
+  `ADD_U64` / `SUB_U64` / `MUL_U64` now use `checked_*` arithmetic and emit the
+  append-only stable trap `SC-T007 ArithmeticOverflow` instead of silently
+  wrapping, aligning `u64` arithmetic with `SC-T006` divide-by-zero fail-closed
+  behavior; traps halt with `TRAPPED(SC-T007)` evidence and no partial outputs,
+  while `trap_span` / `trap_location` identify the faulting instruction without
+  altering `evidence_digest`. The 0.2 specification is revised to v0.2.1
+  (binary format remains `0.2.0`); `LBM02SC` encoding, hashes, `SC-T001`–`SC-T006`,
+  frozen 0.1 protocol, both golden-vector digests and the pilot snapshot are
+  unchanged. `scripts/knot-lsp.py` gains `textDocument/documentSymbol`,
+  `textDocument/definition` (local + imported `pub` declarations),
+  `textDocument/signatureHelp`, symbol-aware completion (including `Enum::`
+  variants and imported exports) and semantic hover, still derived solely from
+  the open document and its imports without bypassing the compiler. Added
+  `docs/decisions/ADR-037-arithmetic-overflow-trap.md`; updated
+  `docs/guide/LSP.md`, `docs/guide/KNOTLANG.md`, `docs/guide/TEST-CASES.md`
+  (106 → 108 cases) and governance assertions; 895 tests passing.
+
 - **Deterministic formatter (`knot fmt`, P3) and standard library catalog (P1-2).**
   New `knotlang/knot-fmt` crate and seventh CLI command `fmt <file>` support
   `--check`, `--write` and `--json`: indentation, trailing whitespace, blank
@@ -26,7 +44,7 @@ with every entry.
   (`--stdio` / `--self-test`), a stdlib-only LSP 3.17 bridge for diagnostics,
   formatting, completion and hover delegated entirely to the `knot` CLI, with
   E10 in `scripts/examples.sh` and `docs/guide/LSP.md`. 14 new test cases
-  (99 → 106); 889 tests passing.
+  (99 → 106); 895 tests passing.
 - **Stage A CFG local-slot isolation fix.** `emit_cfg_call` now reserves the
   callee's entire local-slot range in the caller instead of rewinding to the
   parameter base, preventing V3 `conflicting local types` when a program

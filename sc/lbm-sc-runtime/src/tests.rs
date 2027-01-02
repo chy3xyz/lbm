@@ -346,6 +346,79 @@ fn divide_by_zero_traps_with_sc_t006() {
 }
 
 #[test]
+fn u64_arithmetic_overflow_traps_with_sc_t007_and_never_wraps() {
+    for (op, lhs, rhs) in [
+        (ScOp::AddU64, u64::MAX, 1),
+        (ScOp::SubU64, 0, 1),
+        (ScOp::MulU64, u64::MAX, 2),
+    ] {
+        let outcome = execute(
+            |m| {
+                m.constant_pool[0] = ScValue::U64(lhs);
+                m.constant_pool[1] = ScValue::U64(rhs);
+                m.functions[0].blocks[0].instructions = vec![
+                    instr(ScOp::Const { index: 0 }),
+                    instr(ScOp::Const { index: 1 }),
+                    instr(op),
+                    instr(ScOp::Return),
+                ];
+            },
+            &[],
+            &mut DenyAllHost,
+        );
+        assert_trap(&outcome, ScTrap::ArithmeticOverflow);
+        assert_eq!(outcome.evidence.status, "TRAPPED(SC-T007)");
+    }
+
+    for (op, lhs, rhs, expected) in [
+        (ScOp::AddU64, u64::MAX, 0, u64::MAX),
+        (ScOp::SubU64, 0, 0, 0),
+        (ScOp::MulU64, u64::MAX, 1, u64::MAX),
+    ] {
+        let outcome = execute(
+            |m| {
+                m.constant_pool[0] = ScValue::U64(lhs);
+                m.constant_pool[1] = ScValue::U64(rhs);
+                m.functions[0].blocks[0].instructions = vec![
+                    instr(ScOp::Const { index: 0 }),
+                    instr(ScOp::Const { index: 1 }),
+                    instr(op),
+                    instr(ScOp::Return),
+                ];
+            },
+            &[],
+            &mut DenyAllHost,
+        );
+        assert_eq!(outcome.result.status, RunStatus::Returned);
+        assert_eq!(outcome.result.outputs, vec![ScValue::U64(expected)]);
+    }
+}
+
+#[test]
+fn arithmetic_overflow_trap_span_points_to_faulting_instruction() {
+    let span = lbm_sc_core::ScSpan { start: 17, end: 23 };
+    let outcome = execute(
+        |m| {
+            m.constant_pool[0] = ScValue::U64(u64::MAX);
+            m.constant_pool[1] = ScValue::U64(1);
+            m.functions[0].blocks[0].instructions = vec![
+                instr(ScOp::Const { index: 0 }),
+                instr(ScOp::Const { index: 1 }),
+                ScInstr {
+                    op: ScOp::AddU64,
+                    span: Some(span),
+                },
+                instr(ScOp::Return),
+            ];
+        },
+        &[],
+        &mut DenyAllHost,
+    );
+    assert_trap(&outcome, ScTrap::ArithmeticOverflow);
+    assert_eq!(outcome.result.trap_span, Some(span));
+}
+
+#[test]
 fn trap_span_reports_faulting_instruction_without_altering_evidence_digest() {
     let span = lbm_sc_core::ScSpan { start: 42, end: 48 };
     let with_span = execute(

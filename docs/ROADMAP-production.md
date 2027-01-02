@@ -21,7 +21,7 @@ Effort figures are rough engineer-days (one engineer familiar with the code).
 | Area | State at snapshot |
 |------|-------------------|
 | Acceptance criteria | 26 rows in `LBM-0.1.md` §6: 23 MVP rows plus lifecycle (24, ADR-008), registry durability (25, ADR-009) and deterministic deadlines (26, ADR-010); security gate recorded in ADR-011 |
-| Tests | 888 passing, 0 failed (`cargo test --workspace`), green on stable and on MSRV Rust 1.85.0 |
+| Tests | 895 passing, 0 failed (`cargo test --workspace`), green on stable and on MSRV Rust 1.85.0 |
 | Quality gate | `./scripts/check.sh`: fmt, `clippy -D warnings`, workspace tests, 20k deterministic fuzz inputs, functional + security demo scenarios; CI also runs rustdoc (`docs`) and 0.1 + 0.2 benchmark regression (`bench`) jobs |
 | Pinned fixtures | 5 fixtures unchanged; pinned hashes in README |
 | Dependencies | `sha2` 0.10 (+ 0.11.0 pinned in `Cargo.lock` for the `ed25519-dalek` 3 chain), `serde`/`serde_json`, `thiserror`, `hex`, `ed25519-dalek` 3.0.0 (`curve25519-dalek` 5.1.0); no `unsafe` anywhere; `cargo audit` and `cargo deny check` clean |
@@ -151,7 +151,7 @@ additive `LBM02SC\0` / ABI 2 Stage A revision that unblocks the ARCH-003
 §5.1–§5.3 value-level structured types and §8.5 semantic fidelity previously
 marked DEFERRED (`K301`) under the frozen 0.1 ABI. Stage A covers `struct`,
 `enum`, tuple, fixed array, `Option<T>` and `Result<T, E>` with canonical tagged
-encoding, stable `SC-T001`–`SC-T006` traps and a KSIR-hash-pinned three-source
+encoding, stable `SC-T001`–`SC-T007` traps and a KSIR-hash-pinned three-source
 `SEMANTIC_CONTRACT` section; Stage B (additional integer widths, deterministic
 floats, executable `string`) and first-class `cap<E>` capability values stay
 separate (`capval` remains independent per ADR-030/033). Implemented in
@@ -248,8 +248,24 @@ V3's function-wide static local typing never aliases differently typed calls;
 a differential regression locks the fix. `scripts/knot-lsp.py --stdio` rounds
 out editor support with a stdlib-only LSP 3.17 bridge for diagnostics,
 formatting, completion and hover, all delegated to the `knot` CLI.
+The bridge now also derives document symbols, go-to-definition (current
+document and `import`ed `pub` declarations), signature help, symbol-aware
+completion (`Enum::` variants included) and semantic hover from the open
+document and its imports without bypassing the compiler or verifier.
 Both golden-vector digests, the frozen 0.1 protocol and the pilot snapshot are
 unchanged.
+
+### Checked Stage A arithmetic (ADR-037)
+
+ADR-037 replaces silent `wrapping_*` semantics for `ADD_U64` / `SUB_U64` /
+`MUL_U64` with `checked_*` arithmetic and an append-only stable trap
+`SC-T007 ArithmeticOverflow`, aligning `u64` arithmetic with `SC-T006`
+divide-by-zero fail-closed behavior. The trap halts execution with
+`TRAPPED(SC-T007)` evidence and no partial outputs, while `trap_span` /
+`trap_location` identify the faulting instruction without altering
+`evidence_digest`. `LBM02SC` encoding, section layout, `module_hash`,
+`semantic_contract_hash`, `SC-T001`–`SC-T006` and the frozen 0.1 protocol are
+unchanged; both golden-vector digests and the pilot snapshot remain identical.
 
 ## Milestones
 

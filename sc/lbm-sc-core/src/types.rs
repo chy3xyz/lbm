@@ -167,10 +167,12 @@ pub enum ScTrap {
     InvalidCase = 5,
     /// Division or remainder by zero.
     DivideByZero = 6,
+    /// `u64` addition, subtraction or multiplication overflow (ADR-037).
+    ArithmeticOverflow = 7,
 }
 
 impl ScTrap {
-    /// Stable diagnostic code (`SC-T001` .. `SC-T006`).
+    /// Stable diagnostic code (`SC-T001` .. `SC-T007`).
     pub fn code(self) -> &'static str {
         match self {
             Self::OutOfBounds => "SC-T001",
@@ -179,6 +181,7 @@ impl ScTrap {
             Self::TypeMismatch => "SC-T004",
             Self::InvalidCase => "SC-T005",
             Self::DivideByZero => "SC-T006",
+            Self::ArithmeticOverflow => "SC-T007",
         }
     }
 }

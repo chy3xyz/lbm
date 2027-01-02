@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Minimal Language Server Protocol (LSP 3.17) bridge for KnotLang.
+"""Language Server Protocol (LSP 3.17) bridge for KnotLang.
 
 The server is a thin, stdlib-only client of the `knot` CLI: diagnostics come
-from `knot check --json`, formatting from `knot fmt --json`, hover descriptions
-from `knot explain --json`, and completions from the language keywords plus the
-curated `stdlib/knotlang/` catalog. It never bypasses the compiler or verifier.
+from `knot check --json`, formatting from `knot fmt --json`, and diagnostic-code
+descriptions from `knot explain --json`. Semantic navigation (document symbols,
+go-to-definition, signature help, symbol-aware hover/completion) is derived
+purely from the open document, its `import`ed modules and the curated
+`stdlib/knotlang/` catalog. It never bypasses the compiler or verifier.
 
 Usage:
     python3 scripts/knot-lsp.py --stdio [--target lbm01|lbm02-sc]
@@ -22,6 +24,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import urllib.parse
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DEFAULT_KNOT_CANDIDATES = ("knot.exe", "knot")
@@ -43,6 +46,185 @@ BUILTINS = [
 TYPES = ["u64", "bool", "unit", "bytes", "hash256", "Option", "Result"]
 LOCATION_RE = re.compile(r"^(?P<file>.+?):(?P<line>\d+):(?P<col>\d+)$")
 WORD_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+FN_RE = re.compile(
+    r"^[ \t]*(?:(?:pub|private)[ \t]+)?fn[ \t]+([A-Za-z_]\w*)[ \t]*\(([^)]*)\)"
+    r"[ \t]*(?:->[ \t]*([^{;]+))?[ \t]*\{",
+    re.M,
+)
+TYPE_RE = re.compile(
+    r"^[ \t]*(?:(?:pub|private)[ \t]+)?(struct|enum|type)[ \t]+([A-Za-z_]\w*)",
+    re.M,
+)
+LET_RE = re.compile(r"\blet[ \t]+([A-Za-z_]\w*)[ \t]*(?::[ \t]*([^=;]+))?[ \t]*=")
+IMPORT_RE = re.compile(r'^[ \t]*import[ \t]+"([^"]+)"', re.M)
+CAPABILITY_RE = re.compile(r"^[ \t]*capability[ \t]+([A-Za-z_]\w*)", re.M)
+ENUM_BLOCK_RE = re.compile(
+    r"^[ \t]*(?:(?:pub|private)[ \t]+)?enum[ \t]+([A-Za-z_]\w*)[ \t]*\{([^{}]*)\}",
+    re.M,
+)
+ENUM_VARIANT_RE = re.compile(r"([A-Za-z_]\w*)[ \t]*(?:\([^)]*\))?")
+
+MAX_IMPORTED_MODULES = 16
+MAX_MODULE_BYTES = 1024 * 1024
+
+# LSP 3.17 SymbolKind values.
+SYMBOL_KIND = {
+    "module": 2,
+    "field": 8,
+    "enum": 10,
+    "function": 12,
+    "variable": 13,
+    "constant": 14,
+    "enum_member": 22,
+    "struct": 23,
+}
+
+
+def uri_to_path(uri: str) -> pathlib.Path | None:
+    """Convert a `file://` URI to a local path, or None for non-file URIs."""
+    parsed = urllib.parse.urlparse(uri)
+    if parsed.scheme != "file":
+        return None
+    path = urllib.parse.unquote(parsed.path)
+    if os.name == "nt" and re.match(r"^/[A-Za-z]:", path):
+        path = path[1:]
+    return pathlib.Path(path)
+
+
+def offset_to_line_col(text: str, offset: int) -> tuple[int, int]:
+    """Convert a UTF-8 codepoint offset to a 0-based (line, character) pair."""
+    prefix = text[:offset]
+    line = prefix.count("\n")
+    last_nl = prefix.rfind("\n")
+    return line, offset - last_nl - 1
+
+
+def word_at(text: str, line: int, character: int) -> tuple[str, int, int] | None:
+    """Return (word, start_char, end_char) at a 0-based LSP position."""
+    lines = text.splitlines()
+    if line < 0 or line >= len(lines):
+        return None
+    row = lines[line]
+    col = min(max(0, character), len(row))
+    start = col
+    while start > 0 and (row[start - 1].isalnum() or row[start - 1] == "_"):
+        start -= 1
+    end = col
+    while end < len(row) and (row[end].isalnum() or row[end] == "_"):
+        end += 1
+    word = row[start:end]
+    return (word, start, end) if word else None
+
+
+def active_parameter(text: str, line: int, character: int) -> tuple[str, int] | None:
+    """Find the enclosing call's callee name and 0-based active argument index."""
+    lines = text.splitlines()
+    if line < 0 or line >= len(lines):
+        return None
+    row = lines[line]
+    col = min(max(0, character), len(row))
+    depth = 0
+    commas = 0
+    for pos in range(col - 1, -1, -1):
+        ch = row[pos]
+        if ch == ")":
+            depth += 1
+        elif ch == "(":
+            if depth == 0:
+                match = re.search(r"([A-Za-z_]\w*)[ \t]*$", row[:pos])
+                return (match.group(1), commas) if match else None
+            depth -= 1
+        elif ch == "," and depth == 0:
+            commas += 1
+    return None
+
+
+def parse_symbols(text: str, *, exported_only: bool = False) -> list[dict]:
+    """Extract lightweight, deterministic top-level and local symbols."""
+    lines = text.splitlines()
+    symbols: list[dict] = []
+    for match in TYPE_RE.finditer(text):
+        prefix = text[match.start():match.start() + 20].lstrip()
+        if exported_only and not prefix.startswith("pub "):
+            continue
+        kind_name, name = match.group(1), match.group(2)
+        line, col = offset_to_line_col(text, match.start(2))
+        symbols.append({
+            "name": name,
+            "kind": SYMBOL_KIND["enum" if kind_name == "enum" else "struct"],
+            "detail": f"{kind_name} {name}",
+            "line": line,
+            "start": col,
+            "end": col + len(name),
+            "signature": f"{kind_name} {name}",
+            "params": [],
+            "exported": prefix.startswith("pub "),
+        })
+    for match in FN_RE.finditer(text):
+        prefix = text[match.start():match.start() + 20].lstrip()
+        if exported_only and not prefix.startswith("pub "):
+            continue
+        name, params, ret = match.group(1), match.group(2), match.group(3)
+        line, col = offset_to_line_col(text, match.start(1))
+        parsed_params = [p.strip() for p in params.split(",") if p.strip()]
+        signature = f"fn {name}({params}) -> {(ret or 'unit').strip()}"
+        symbols.append({
+            "name": name,
+            "kind": SYMBOL_KIND["function"],
+            "detail": signature,
+            "line": line,
+            "start": col,
+            "end": col + len(name),
+            "signature": signature,
+            "params": parsed_params,
+            "exported": prefix.startswith("pub "),
+        })
+    if not exported_only:
+        for match in LET_RE.finditer(text):
+            line, col = offset_to_line_col(text, match.start(1))
+            ty = (match.group(2) or "").strip()
+            name = match.group(1)
+            symbols.append({
+                "name": name,
+                "kind": SYMBOL_KIND["variable"],
+                "detail": f"let {name}" + (f": {ty}" if ty else ""),
+                "line": line,
+                "start": col,
+                "end": col + len(name),
+                "signature": f"let {name}: {ty or 'inferred'}",
+                "params": [],
+                "exported": False,
+            })
+        for match in CAPABILITY_RE.finditer(text):
+            line, col = offset_to_line_col(text, match.start(1))
+            name = match.group(1)
+            symbols.append({
+                "name": name,
+                "kind": SYMBOL_KIND["constant"],
+                "detail": f"capability {name}",
+                "line": line,
+                "start": col,
+                "end": col + len(name),
+                "signature": f"capability {name}",
+                "params": [],
+                "exported": False,
+            })
+    symbols.sort(key=lambda s: (s["line"], s["start"], s["name"]))
+    return symbols
+
+
+def parse_enum_variants(text: str) -> dict[str, list[str]]:
+    """Extract enum variant names for `Enum::` completion."""
+    result: dict[str, list[str]] = {}
+    for block in ENUM_BLOCK_RE.finditer(text):
+        variants = []
+        for item in block.group(2).split(";"):
+            match = ENUM_VARIANT_RE.search(item.strip())
+            if match:
+                variants.append(match.group(1))
+        if variants:
+            result[block.group(1)] = variants
+    return result
 
 
 def locate_knot() -> pathlib.Path:
@@ -152,6 +334,153 @@ class KnotLsp:
                         seen.add(name)
         return [{"label": label, "kind": kind, "detail": "KnotLang"} for label, kind in items]
 
+    def _imported_sources(self, uri: str, text: str) -> list[tuple[str, str, pathlib.Path]]:
+        """Resolve `import "name";` from the document directory and module paths."""
+        doc_path = uri_to_path(uri)
+        search_dirs: list[pathlib.Path] = []
+        if doc_path is not None:
+            search_dirs.append(doc_path.parent)
+        search_dirs.extend(pathlib.Path(p) for p in self.module_paths)
+        found: list[tuple[str, str, pathlib.Path]] = []
+        seen: set[pathlib.Path] = set()
+        for match in IMPORT_RE.finditer(text):
+            name = match.group(1)
+            if "/" in name or "\\" in name or ".." in name:
+                continue
+            leaf = name if name.endswith(".knot") else name + ".knot"
+            for directory in search_dirs:
+                resolved = (directory / leaf).resolve()
+                if resolved in seen or not resolved.is_file():
+                    continue
+                try:
+                    if resolved.stat().st_size > MAX_MODULE_BYTES:
+                        continue
+                    body = resolved.read_text(encoding="utf-8")
+                except (OSError, UnicodeDecodeError):
+                    continue
+                seen.add(resolved)
+                found.append((name, body, resolved))
+                break
+            if len(found) >= MAX_IMPORTED_MODULES:
+                break
+        return found
+
+    def _symbols(self, uri: str, text: str) -> list[dict]:
+        """Collect local symbols followed by exported symbols of imported modules."""
+        items = [{**symbol, "imported": False} for symbol in parse_symbols(text)]
+        for name, body, path in self._imported_sources(uri, text):
+            for symbol in parse_symbols(body, exported_only=True):
+                items.append({
+                    **symbol,
+                    "detail": f"{symbol['detail']} ({name})",
+                    "uri": path.as_uri(),
+                    "imported": True,
+                })
+        return items
+
+    def _document_symbols(self, uri: str, text: str) -> list[dict]:
+        return [{
+            "name": symbol["name"],
+            "kind": symbol["kind"],
+            "detail": symbol["detail"],
+            "range": {
+                "start": {"line": symbol["line"], "character": symbol["start"]},
+                "end": {"line": symbol["line"], "character": symbol["end"]},
+            },
+            "selectionRange": {
+                "start": {"line": symbol["line"], "character": symbol["start"]},
+                "end": {"line": symbol["line"], "character": symbol["end"]},
+            },
+        } for symbol in parse_symbols(text)]
+
+    def _definition(self, uri: str, line: int, character: int) -> dict | None:
+        text = self.docs.get(uri, "")
+        found = word_at(text, line, character)
+        if not found:
+            return None
+        word = found[0]
+        # Prefer the innermost (latest) local declaration before the cursor.
+        local_matches = [
+            s for s in parse_symbols(text)
+            if s["name"] == word and s["line"] <= line
+        ]
+        if local_matches:
+            best = local_matches[-1]
+            return {
+                "uri": uri,
+                "range": {
+                    "start": {"line": best["line"], "character": best["start"]},
+                    "end": {"line": best["line"], "character": best["end"]},
+                },
+            }
+        for _, body, path in self._imported_sources(uri, text):
+            for symbol in parse_symbols(body, exported_only=True):
+                if symbol["name"] == word:
+                    return {
+                        "uri": path.as_uri(),
+                        "range": {
+                            "start": {"line": symbol["line"], "character": symbol["start"]},
+                            "end": {"line": symbol["line"], "character": symbol["end"]},
+                        },
+                    }
+        return None
+
+    def _signature_help(self, uri: str, line: int, character: int) -> dict | None:
+        text = self.docs.get(uri, "")
+        call = active_parameter(text, line, character)
+        if not call:
+            return None
+        name, active = call
+        matches = [s for s in self._symbols(uri, text) if s["name"] == name and s["signature"].startswith("fn ")]
+        if not matches:
+            return None
+        sig = matches[0]["signature"]
+        parameters = [{"label": p} for p in matches[0]["params"]]
+        return {
+            "signatures": [{
+                "label": sig,
+                "documentation": "KnotLang function signature",
+                "parameters": parameters,
+            }],
+            "activeSignature": 0,
+            "activeParameter": min(active, max(0, len(parameters) - 1)),
+        }
+
+    def _semantic_completion(self, uri: str, text: str, line: int, character: int) -> list[dict]:
+        items = list(self.completion_items)
+        lines = text.splitlines()
+        row = lines[line] if 0 <= line < len(lines) else ""
+        prefix = row[:min(max(0, character), len(row))]
+        enum_prefix = re.search(r"([A-Za-z_]\w*)::([A-Za-z_]\w*)?$", prefix)
+        if enum_prefix:
+            variants = parse_enum_variants(text).get(enum_prefix.group(1), [])
+            for _, body, _ in self._imported_sources(uri, text):
+                variants.extend(parse_enum_variants(body).get(enum_prefix.group(1), []))
+            return [{
+                "label": f"{enum_prefix.group(1)}::{variant}",
+                "kind": SYMBOL_KIND["enum_member"],
+                "detail": "KnotLang enum variant",
+            } for variant in dict.fromkeys(variants)]
+        seen = {item["label"] for item in items}
+        for symbol in self._symbols(uri, text):
+            if symbol["name"] in seen:
+                continue
+            seen.add(symbol["name"])
+            items.append({
+                "label": symbol["name"],
+                "kind": symbol["kind"],
+                "detail": symbol["detail"],
+            })
+        return items
+
+    def _semantic_hover(self, uri: str, word: str) -> str | None:
+        text = self.docs.get(uri, "")
+        for symbol in self._symbols(uri, text):
+            if symbol["name"] == word:
+                origin = "imported" if symbol.get("imported") else "document"
+                return f"`{symbol['signature']}` — KnotLang {origin} symbol."
+        return None
+
     def _temp_source(self, uri: str, text: str) -> pathlib.Path:
         self._seq += 1
         base = pathlib.Path(uri).name or "document.knot"
@@ -234,33 +563,27 @@ class KnotLsp:
 
     def _hover(self, uri: str, line: int, character: int) -> dict | None:
         text = self.docs.get(uri, "")
-        lines = text.splitlines()
-        if line >= len(lines):
+        found = word_at(text, line, character)
+        if not found:
             return None
-        row = lines[line]
-        start = min(character, len(row))
-        left = row[:start]
-        match = re.search(r"([A-Za-z_][A-Za-z0-9_]*)$", left)
-        if not match:
-            return None
-        tail = re.match(r"[A-Za-z0-9_]*", row[start:])
-        word = match.group(1) + (tail.group(0) if tail else "")
-        contents: str | None = None
-        if word in self.catalog:
-            contents = self.catalog[word]
-        elif word in BUILTINS:
-            contents = f"`{word}` — KnotLang builtin / standard library function."
-        elif word in KEYWORDS:
-            contents = f"`{word}` — KnotLang keyword."
-        elif word in TYPES:
-            contents = f"`{word}` — KnotLang primitive or built-in type."
+        word, start, end = found
+        contents = self._semantic_hover(uri, word)
+        if contents is None:
+            if word in self.catalog:
+                contents = self.catalog[word]
+            elif word in BUILTINS:
+                contents = f"`{word}` — KnotLang builtin / standard library function."
+            elif word in KEYWORDS:
+                contents = f"`{word}` — KnotLang keyword."
+            elif word in TYPES:
+                contents = f"`{word}` — KnotLang primitive or built-in type."
         if contents is None:
             return None
         return {
             "contents": {"kind": "markdown", "value": contents},
             "range": {
-                "start": {"line": line, "character": match.start(1)},
-                "end": {"line": line, "character": match.start(1) + len(word)},
+                "start": {"line": line, "character": start},
+                "end": {"line": line, "character": end},
             },
         }
 
@@ -287,6 +610,9 @@ class KnotLsp:
                     "completionProvider": {"triggerCharacters": [".", ":"], "resolveProvider": False},
                     "hoverProvider": True,
                     "documentFormattingProvider": True,
+                    "documentSymbolProvider": True,
+                    "definitionProvider": True,
+                    "signatureHelpProvider": {"triggerCharacters": ["(", ","]},
                 },
             })
         if method == "initialized":
@@ -330,7 +656,33 @@ class KnotLsp:
                 return error(-32602, "unknown textDocument")
             return reply(self._hover(uri, int(pos.get("line", 0)), int(pos.get("character", 0))))
         if method == "textDocument/completion":
+            uri = (params.get("textDocument") or {}).get("uri")
+            pos = params.get("position") or {}
+            if isinstance(uri, str) and uri in self.docs and "line" in pos and "character" in pos:
+                return reply(self._semantic_completion(
+                    uri,
+                    self.docs[uri],
+                    int(pos["line"]),
+                    int(pos["character"]),
+                ))
             return reply(self.completion_items)
+        if method == "textDocument/documentSymbol":
+            uri = (params.get("textDocument") or {}).get("uri")
+            if not isinstance(uri, str) or uri not in self.docs:
+                return error(-32602, "unknown textDocument")
+            return reply(self._document_symbols(uri, self.docs[uri]))
+        if method == "textDocument/definition":
+            uri = (params.get("textDocument") or {}).get("uri")
+            pos = params.get("position") or {}
+            if not isinstance(uri, str) or uri not in self.docs:
+                return error(-32602, "unknown textDocument")
+            return reply(self._definition(uri, int(pos.get("line", 0)), int(pos.get("character", 0))))
+        if method == "textDocument/signatureHelp":
+            uri = (params.get("textDocument") or {}).get("uri")
+            pos = params.get("position") or {}
+            if not isinstance(uri, str) or uri not in self.docs:
+                return error(-32602, "unknown textDocument")
+            return reply(self._signature_help(uri, int(pos.get("line", 0)), int(pos.get("character", 0))))
         if method == "shutdown":
             self.shutdown_received = True
             return reply(None)
@@ -402,7 +754,97 @@ def self_test() -> None:
         assert hover and hover["result"] is not None, hover
         assert "K301" in hover["result"]["contents"]["value"]
 
-        unknown = lsp.handle({"jsonrpc": "2.0", "id": 6, "method": "textDocument/unknown", "params": {}})
+        semantic_lsp = KnotLsp(module_paths=[str(ROOT / "stdlib" / "knotlang")])
+        try:
+            caps = lsp.handle({"jsonrpc": "2.0", "id": 6, "method": "initialize", "params": {}})["result"]["capabilities"]
+            for key in ("documentSymbolProvider", "definitionProvider", "signatureHelpProvider"):
+                assert caps[key], key
+
+            sem_uri = "file:///tmp/semantic.knot"
+            sem_text = (
+                'module "semantic";\n'
+                'import "math";\n'
+                "effect PURE;\n"
+                "enum Status { Ok(u64); Rejected; }\n"
+                "fn helper(x: u64, y: u64) -> u64 {\n"
+                "    return x + y;\n"
+                "}\n"
+                "fn main() -> u64 {\n"
+                "    let s: u64 = helper(1, 2);\n"
+                "    return clamp(s, 0, 10);\n"
+                "}\n"
+            )
+            semantic_lsp.docs[sem_uri] = sem_text
+            symbols = semantic_lsp.handle({
+                "jsonrpc": "2.0", "id": 7, "method": "textDocument/documentSymbol",
+                "params": {"textDocument": {"uri": sem_uri}},
+            })["result"]
+            names = {s["name"] for s in symbols}
+            assert {"Status", "helper", "main", "s"} <= names, names
+
+            def_line = 8
+            def_call = semantic_lsp.handle({
+                "jsonrpc": "2.0", "id": 8, "method": "textDocument/definition",
+                "params": {"textDocument": {"uri": sem_uri}, "position": {"line": def_line, "character": 19}},
+            })["result"]
+            assert def_call["uri"] == sem_uri and def_call["range"]["start"]["line"] == 4, def_call
+
+            def_import = semantic_lsp.handle({
+                "jsonrpc": "2.0", "id": 9, "method": "textDocument/definition",
+                "params": {"textDocument": {"uri": sem_uri}, "position": {"line": 9, "character": 13}},
+            })["result"]
+            math_text = (ROOT / "stdlib" / "knotlang" / "math.knot").read_text(encoding="utf-8")
+            math_clamp_line = math_text[:math_text.index("pub fn clamp")].count("\n")
+            assert def_import["uri"].endswith("math.knot")
+            assert def_import["range"]["start"]["line"] == math_clamp_line, def_import
+
+            sig = semantic_lsp.handle({
+                "jsonrpc": "2.0", "id": 10, "method": "textDocument/signatureHelp",
+                "params": {"textDocument": {"uri": sem_uri}, "position": {"line": def_line, "character": 27}},
+            })["result"]
+            assert sig["signatures"][0]["label"] == "fn helper(x: u64, y: u64) -> u64", sig
+            assert sig["activeParameter"] == 1, sig
+
+            sig_import = semantic_lsp.handle({
+                "jsonrpc": "2.0", "id": 11, "method": "textDocument/signatureHelp",
+                "params": {"textDocument": {"uri": sem_uri}, "position": {"line": 9, "character": 20}},
+            })["result"]
+            assert sig_import["signatures"][0]["label"] == "fn clamp(v: u64, lo: u64, hi: u64) -> u64", sig_import
+
+            semantic_comp = semantic_lsp.handle({
+                "jsonrpc": "2.0", "id": 12, "method": "textDocument/completion",
+                "params": {
+                    "textDocument": {"uri": sem_uri},
+                    "position": {"line": def_line, "character": 10},
+                },
+            })["result"]
+            comp_labels = {item["label"] for item in semantic_comp}
+            assert {"helper", "clamp"} <= comp_labels, comp_labels
+
+            enum_uri = "file:///tmp/enum.knot"
+            enum_text = 'module "e";\nenum Status { Ok(u64); Rejected; }\nfn main() -> u64 { let x: Status = Status::; return 0; }\n'
+            semantic_lsp.docs[enum_uri] = enum_text
+            variants = semantic_lsp.handle({
+                "jsonrpc": "2.0", "id": 13, "method": "textDocument/completion",
+                "params": {
+                    "textDocument": {"uri": enum_uri},
+                    "position": {
+                        "line": 2,
+                        "character": enum_text.splitlines()[2].index("Status::;") + len("Status::"),
+                    },
+                },
+            })["result"]
+            assert {item["label"] for item in variants} == {"Status::Ok", "Status::Rejected"}, variants
+
+            hover = semantic_lsp.handle({
+                "jsonrpc": "2.0", "id": 14, "method": "textDocument/hover",
+                "params": {"textDocument": {"uri": sem_uri}, "position": {"line": def_line, "character": 19}},
+            })["result"]
+            assert hover and "fn helper(x: u64, y: u64) -> u64" in hover["contents"]["value"], hover
+        finally:
+            semantic_lsp.close()
+
+        unknown = lsp.handle({"jsonrpc": "2.0", "id": 15, "method": "textDocument/unknown", "params": {}})
         assert unknown["error"]["code"] == -32601
 
         assert lsp.handle({"jsonrpc": "2.0", "id": 7, "method": "shutdown", "params": {}}) == {"jsonrpc": "2.0", "id": 7, "result": None}
@@ -414,7 +856,7 @@ def self_test() -> None:
         buf.seek(0)
         assert read_frame(buf) == {"jsonrpc": "2.0", "id": 8, "method": "initialize", "params": {}}
         assert read_frame(buf) is None
-        print("[PASS] knot-lsp: diagnostics, formatting, completion, hover, shutdown and framing OK")
+        print("[PASS] knot-lsp: diagnostics, formatting, semantic symbols/definition/signature/completion/hover, shutdown and framing OK")
     finally:
         lsp.close()
 

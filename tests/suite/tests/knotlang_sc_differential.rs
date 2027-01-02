@@ -882,3 +882,67 @@ fn main() -> u64 {
     // Option::None -> case 0; Result::Ok -> case 0 payload 5; Result::Err -> case 1 payload 3.
     assert_eq!(outcome.result.outputs, vec![ScValue::U64(18)]);
 }
+
+#[test]
+fn differential_u64_arithmetic_overflow_matches_checked_rust_reference() {
+    use lbm_sc_core::{ScValue, parse_typed_inputs};
+
+    type CheckedOp = fn(u64, u64) -> Option<u64>;
+    let cases: [(&str, CheckedOp); 3] = [
+        (
+            "fn main(a: u64, b: u64) -> u64 { return a + b; }",
+            u64::checked_add,
+        ),
+        (
+            "fn main(a: u64, b: u64) -> u64 { return a - b; }",
+            u64::checked_sub,
+        ),
+        (
+            "fn main(a: u64, b: u64) -> u64 { return a * b; }",
+            u64::checked_mul,
+        ),
+    ];
+    let inputs = [
+        (0u64, 0u64),
+        (7, 3),
+        (u64::MAX, 0),
+        (u64::MAX, 1),
+        (0, 1),
+        (u64::MAX, 2),
+        (1u64 << 63, 2),
+    ];
+    let config = config();
+    let ph = policy_hash(&config);
+
+    for (body, oracle) in cases {
+        let source = program(body);
+        let artifact = compile(&source, &config).expect("arithmetic program compiles");
+        let verified = verify(&artifact.binary, &sc_policy_from(&config.policy))
+            .expect("independent verifier accepts arithmetic program");
+        for (a, b) in inputs {
+            let json = serde_json::json!([a, b]).to_string();
+            let parsed = parse_typed_inputs(&json, verified.module()).expect("typed inputs");
+            let outcome = run(&verified, &parsed, &mut DenyAllHost, ph);
+            match oracle(a, b) {
+                Some(expected) => {
+                    assert_eq!(outcome.result.status, RunStatus::Returned, "{body} {json}");
+                    assert_eq!(
+                        outcome.result.outputs,
+                        vec![ScValue::U64(expected)],
+                        "{body} {json}"
+                    );
+                    assert_eq!(outcome.evidence.status, "RETURNED");
+                }
+                None => {
+                    assert_eq!(
+                        outcome.result.status,
+                        RunStatus::Trapped(lbm_sc_core::ScTrap::ArithmeticOverflow),
+                        "{body} {json}"
+                    );
+                    assert_eq!(outcome.evidence.status, "TRAPPED(SC-T007)");
+                    assert!(outcome.result.outputs.is_empty());
+                }
+            }
+        }
+    }
+}

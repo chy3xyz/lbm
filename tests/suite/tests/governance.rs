@@ -1301,6 +1301,8 @@ fn capability_values_draft_is_recorded() {
         "Resolved design questions",
         "SC-T001",
         "SC-T006",
+        "SC-T007",
+        "ADR-037",
     ] {
         assert!(
             draft.contains(needle),
@@ -1627,7 +1629,7 @@ fn production_evidence_tooling_is_recorded() {
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("ADR-031"));
     assert!(roadmap.contains("Production validation evidence tooling (ADR-031)"));
-    assert!(roadmap.contains("888 passing"));
+    assert!(roadmap.contains("895 passing"));
     let gate_doc = read("docs/security/RELEASE-GATE.md");
     for needle in [
         "Optional evidence promotion",
@@ -1766,13 +1768,13 @@ fn trust_hardening_batch_is_recorded() {
 
     let readme = read("README.md");
     assert!(readme.contains("ADR-032"));
-    assert!(readme.contains("888 tests"));
+    assert!(readme.contains("895 tests"));
     let changelog = read("CHANGELOG.md");
     assert!(changelog.contains("0.1.1 trust-hardening batch (ADR-032)"));
     assert!(changelog.contains("431 total"));
     let roadmap = read("docs/ROADMAP-production.md");
     assert!(roadmap.contains("0.1.1 trust-hardening batch (ADR-032)"));
-    assert!(roadmap.contains("888 passing"));
+    assert!(roadmap.contains("895 passing"));
 }
 
 #[test]
@@ -1860,13 +1862,13 @@ fn capability_demo_scenarios_and_sc_benchmark_gate() {
 
     let readme = read("README.md");
     assert!(readme.contains("docs/guide/DEMO-SCENARIOS.md"));
-    assert!(readme.contains("888 tests"));
+    assert!(readme.contains("895 tests"));
     assert!(readme.contains("./scripts/bench-sc.sh 2.0"));
     let changelog = read("CHANGELOG.md");
     assert!(changelog.contains("lbm-sc-bench"));
     assert!(changelog.contains("Stage A same-named and permuted helper parameters"));
     let roadmap = read("docs/ROADMAP-production.md");
-    assert!(roadmap.contains("888 passing"));
+    assert!(roadmap.contains("895 passing"));
     assert!(roadmap.contains("Capability demo scenarios"));
     assert!(
         read("docs/guide/KNOTLANG.md").contains("Capability demos and 0.2 performance baseline")
@@ -2392,4 +2394,65 @@ fn deterministic_formatter_standard_library_and_cfg_local_slot_isolation() {
     assert!(read("docs/guide/LSP.md").contains("LSP 3.17"));
     assert!(read("docs/guide/TEST-CASES.md").contains("TC-RG-13"));
     assert!(read("README.md").contains("docs/guide/LSP.md"));
+}
+
+#[test]
+fn checked_stage_a_arithmetic_and_append_only_sc_t007() {
+    let adr = read("docs/decisions/ADR-037-arithmetic-overflow-trap.md");
+    assert!(adr.contains("Status: accepted"));
+    assert!(adr.contains("SC-T007"));
+    assert!(adr.contains("ArithmeticOverflow"));
+    assert!(read("docs/specification/LBM-0.2-SEMANTIC-CONTRACT-DRAFT.md").contains("SC-T007"));
+    assert!(read("docs/guide/KNOTLANG.md").contains("`SC-T007`"));
+    assert!(read("docs/guide/TEST-CASES.md").contains("TC-02-17"));
+    assert!(read("README.md").contains("ADR-037-arithmetic-overflow-trap.md"));
+
+    let core = read("sc/lbm-sc-core/src/types.rs");
+    assert!(core.contains("ArithmeticOverflow = 7"));
+    assert!(core.contains("Self::ArithmeticOverflow => \"SC-T007\""));
+    let interp = read("sc/lbm-sc-runtime/src/interp.rs");
+    assert!(interp.contains("a.checked_add(b).ok_or(ScTrap::ArithmeticOverflow)?"));
+    assert!(interp.contains("a.checked_sub(b).ok_or(ScTrap::ArithmeticOverflow)?"));
+    assert!(interp.contains("a.checked_mul(b).ok_or(ScTrap::ArithmeticOverflow)?"));
+    assert!(!interp.contains("wrapping_add"));
+    assert!(!interp.contains("wrapping_sub"));
+    assert!(!interp.contains("wrapping_mul"));
+    assert!(
+        read("sc/lbm-sc-runtime/src/tests.rs")
+            .contains("u64_arithmetic_overflow_traps_with_sc_t007_and_never_wraps")
+    );
+    assert!(
+        read("tests/suite/tests/knotlang_sc_differential.rs")
+            .contains("differential_u64_arithmetic_overflow_matches_checked_rust_reference")
+    );
+    assert!(
+        read("knotlang/knot-cli/tests/cli.rs")
+            .contains("stage_a_arithmetic_overflow_traps_with_sc_t007_and_exact_location")
+    );
+}
+
+#[test]
+fn semantic_lsp_navigation_and_import_resolution() {
+    let lsp = read("scripts/knot-lsp.py");
+    for needle in [
+        "documentSymbolProvider",
+        "definitionProvider",
+        "signatureHelpProvider",
+        "def parse_symbols",
+        "def parse_enum_variants",
+        "def word_at",
+        "def active_parameter",
+        "def _imported_sources",
+        "def _document_symbols",
+        "def _definition",
+        "def _signature_help",
+        "def _semantic_completion",
+        "MAX_IMPORTED_MODULES = 16",
+        "MAX_MODULE_BYTES = 1024 * 1024",
+    ] {
+        assert!(lsp.contains(needle), "knot-lsp.py must contain {needle:?}");
+    }
+    assert!(read("docs/guide/LSP.md").contains("textDocument/documentSymbol"));
+    assert!(read("docs/guide/TEST-CASES.md").contains("TC-RG-14"));
+    assert!(read("scripts/examples.sh").contains("semantic capabilities OK"));
 }

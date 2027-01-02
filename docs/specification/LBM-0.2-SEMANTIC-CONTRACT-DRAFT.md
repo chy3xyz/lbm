@@ -1,10 +1,11 @@
-# LBM 0.2 Semantic Contract — Stage A specification v0.2.0
+# LBM 0.2 Semantic Contract — Stage A specification v0.2.1
 
 **Document ID:** LBM-0.2-SEMANTIC-CONTRACT-DRAFT  
-**Version:** 0.2.0 (Stage A accepted)  
+**Version:** 0.2.1 (Stage A accepted; ADR-037 append-only trap revision; binary format remains `0.2.0`)  
 **Status:** Stage A **accepted** by ADR-034 on 2026-12-31 · normatively specifies
 the additive `LBM02SC` / ABI 2 format; production promotion is still blocked  
 **Related:** `docs/decisions/ADR-034-0.2-semantic-contract-proposal.md`,
+`docs/decisions/ADR-037-arithmetic-overflow-trap.md`,
 `docs/architecture/KNOT-LBM-ARCH-003.md` (§5, §6, §8, §9, §14),
 `docs/specification/KNOTLANG-0.1.md` (§5.1),
 `docs/specification/CAP-VALUES-0.2-DRAFT.md` (independent prototype)  
@@ -158,8 +159,13 @@ union of unrelated structured types. Structured values are freely duplicable
 (§10 Q1); `ARRAY_SET` returns a new array value (functional update, no
 in-place mutation). Stable Stage A trap codes: `SC-T001` out-of-bounds,
 `SC-T002` depth overflow, `SC-T003` budget exhaustion, `SC-T004` type/shape
-mismatch, `SC-T005` invalid enum case, `SC-T006` division by zero. Traps halt
-execution with `TRAPPED(SC-Txxx)` evidence and no partial outputs.
+mismatch, `SC-T005` invalid enum case, `SC-T006` division by zero, and
+`SC-T007` `u64` arithmetic overflow (`ADD_U64`, `SUB_U64`, `MUL_U64` are checked
+and never wrap silently; ADR-037). `SC-T007` is an append-only discriminant and
+diagnostic-code extension that leaves `LBM02SC` encoding, section layout,
+`module_hash`, `semantic_contract_hash` and `evidence_digest` computation
+unchanged. Traps halt execution with `TRAPPED(SC-Txxx)` evidence and no partial
+outputs.
 
 ## 5. Semantic Contract section
 
@@ -303,12 +309,14 @@ Independent 0.2 Verifier → Interpreter → Evidence`
    returns a new array value. Affine ownership and `cap<E>` capability values
    remain in the independent `lbm-capval` prototype (ADR-034 D5), avoiding
    overlap with ADR-030/033.
-2. **Trap code taxonomy (Q2): `SC-T001`–`SC-T006`.** Out-of-bounds, depth
-   overflow, budget exhaustion, type/shape mismatch, invalid enum case and
-   division by zero are stable runtime trap codes distinct from 0.1 `DiagCode`
-   values; they appear in execution evidence as `TRAPPED(SC-Txxx)` and never
-   fabricate outputs. Static type/shape mismatches are rejected by V3/V4
-   before execution.
+2. **Trap code taxonomy (Q2): `SC-T001`–`SC-T007`.** Out-of-bounds, depth
+   overflow, budget exhaustion, type/shape mismatch, invalid enum case,
+   division by zero and `u64` arithmetic overflow (ADR-037) are stable runtime
+   trap codes distinct from 0.1 `DiagCode` values; they appear in execution
+   evidence as `TRAPPED(SC-Txxx)` and never fabricate outputs. Static
+   type/shape mismatches are rejected by V3/V4 before execution. `SC-T007`
+   is append-only: `SC-T001`–`SC-T006` retain their numeric values and
+   triggering conditions.
 3. **Contract signing (Q3): deterministic hash pinning for Stage A.**
    `EVIDENCE_BINDING` pins `ksir_hash`, `semantic_contract_hash` and
    `module_hash`; Ed25519 signing via the ADR-012 trust store is deferred to a

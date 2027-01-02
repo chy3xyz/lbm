@@ -145,6 +145,7 @@
 | TC-02-14 | 正常 | V1–V9 验证与 V3 局部槽不动点 | 合法分支/join 通过，冲突或未初始化路径拒绝 | `sc/lbm-sc-verifier/src/tests.rs::v3_*`、`v4_*`、`v5_*`、`v6_*`、`v7_*`、`v8_*`、`v9_*`、`local_slot_fixpoint_propagates_through_branch_and_join` | P0 |
 | TC-02-15 | 回归 | 零分配值计量与单次编码绑定复用 | `value_encoded_len`/`canonical_eq_values` 与 `encode_value` 逐项等价；哈希不变 | `sc/lbm-sc-core/src/tests.rs::zero_allocation_length_and_canonical_equality_match_encoding`、`encode_module_with_binding_matches_separate_calls`；`governance.rs` | P2 |
 | TC-02-16 | 正常 | 贪吃蛇单步内核 `play.py --replay` | score 20、7 步、final_len 5、6 例负例、6 帧、`evidence_digest` 逐帧一致，独立 TCB 证据一致 | `E6`（`examples/knotlang/06-snake-kernel/play.py`） | P1 |
+| TC-02-17 | 异常/回归 | `ADD_U64`/`SUB_U64`/`MUL_U64` 溢出与非溢出边界（ADR-037） | 溢出 `TRAPPED(SC-T007)`、`ok:false ⇒ exit 1`、无部分输出、`trap_location` 指向触发指令；边界 `u64::MAX+0`、`0-0`、`u64::MAX*1` 正常返回；与 Rust `checked_*` oracle 逐项一致；既有向量摘要零漂移 | `sc/lbm-sc-runtime/src/tests.rs::u64_arithmetic_overflow_traps_with_sc_t007_and_never_wraps`、`arithmetic_overflow_trap_span_points_to_faulting_instruction`；`knotlang_sc_differential.rs::differential_u64_arithmetic_overflow_matches_checked_rust_reference`；`knot-cli/tests/cli.rs::stage_a_arithmetic_overflow_traps_with_sc_t007_and_exact_location`；`docs/decisions/ADR-037-arithmetic-overflow-trap.md` | P0 |
 
 ## H. 兼容性与 fail-closed（TC-CM）
 
@@ -168,7 +169,7 @@
 | TC-RG-03 | 正常 | `E6 snake-kernel`、`E7 branch-helpers` | 确定性回放 + 递归/缺返回拒绝 | `scripts/examples.sh` | P1 |
 | TC-RG-04 | 正常 | `S1 functional`、`S2 performance`、`S3 security` | 三场景能力 demo 全通过，产物留在 `target/demo-scenarios/` | `scripts/demo-scenarios.sh --scenario all` | P0 |
 | TC-RG-05 | 回归 | 双栈性能门禁与跨语言对比 | 0.1 12 项 + 0.2 6 项在 CI 10.0 因子内；`step(12345)=903711` 经 Rust oracle 校正 | `scripts/bench.sh 10.0`、`scripts/bench-sc.sh 10.0`、`scripts/bench-compare.sh --skip-competitors`；`tests/suite/tests/performance.rs` | P1 |
-| TC-RG-06 | 回归 | 治理断言与依赖策略 | `governance.rs` 全过（889 tests、19 KnotLang crates、12 fuzz targets / 11 campaign、17 评审 crate）、`cargo deny check` 通过 | `tests/suite/tests/governance.rs`；`./scripts/check.sh` | P0 |
+| TC-RG-06 | 回归 | 治理断言与依赖策略 | `governance.rs` 全过（895 tests、19 KnotLang crates、12 fuzz targets / 11 campaign、17 评审 crate）、`cargo deny check` 通过 | `tests/suite/tests/governance.rs`；`./scripts/check.sh` | P0 |
 | TC-RG-07 | 权限 | 生产放行外部证据（手工 / 组织流程） | 72h × 11 目标 campaign、17 crate 外部评审、真实五阶段 rollout 证据齐备；`pilot ready / production blocked` 仅在此后改变 | `scripts/fuzz-campaign.sh`、`crates/lbm-release-gate`、ADR-020/023/034 D9（手工核验，不得伪造） | P0 |
 | TC-RG-08 | 回归 | pilot 放行门禁快照 | digest `a21a745d…` 在未提交真实生产证据前保持不变 | `tests/suite/tests/release_gate.rs`；`lbm-release-gate --mode pilot` | P0 |
 | TC-RG-09 | 权限 | ADR-035 有界循环与可变局部赋值提案的治理边界；尝试在 KnotLang 层引入 `for`/`while` 或复用 `STORE_LOCAL` 槽可变赋值 | ADR-035 明确 `proposed / NOT ADOPTED`，本轮不引入有界循环与可变局部赋值，不扩展 `LBM02SC` 指令或 V3/V8 规则；维持纯函数式规则内核 + 宿主驱动帧循环（`06-snake-kernel`），0.1 冻结协议、Stage A 与 `pilot ready / production blocked` 门禁不变 | `docs/decisions/ADR-035-bounded-loops-proposal.md`；`tests/suite/tests/governance.rs::snake_kernel_example_and_stage_a_cfg_local_slot_repair`；`E6`；`sc/lbm-sc-verifier/src/tests.rs::v8_rejects_budgets_over_policy_and_core_ceilings`；`TC-02-12` | P0 |
@@ -176,6 +177,7 @@
 | TC-RG-11 | 正常/异常 | `E8 host-stubs`：`scripts/gen-host-stub.py --self-test`，基于 `entry_signature`/`input_template` 生成 Python/Rust 宿主骨架 | 10 项自检通过：默认输入运行、畸形输入拒绝、`TRAPPED(SC-T005)` envelope 处理、Rust stub 语法检查、4 类畸形 inspect envelope fail-closed；产物仅落临时目录 | `scripts/examples.sh`（`host-stubs`）；`scripts/gen-host-stub.py --self-test`；`docs/guide/HOST-STUBS.md` | P1 |
 | TC-RG-12 | 正常/异常 | `E9 stdlib`：五模块目录 + `knot fmt --check` + 6 组 typed JSON 输入 + 畸形输入 | 目录与示例符合规范格式；`entry_signature` 为 `["Option_u64","Result_u64_u64","u64"] -> u64`；6 组输出与独立 Python oracle 一致；两套 CLI 的 `outputs_digest`/`evidence_digest` 与 `module_hash`/`semantic_contract_hash` 一致；畸形输入 fail-closed | `scripts/examples.sh`（`stdlib`）；`tests/suite/tests/knotlang_stdlib.rs`；`docs/guide/STDLIB.md`、`docs/guide/FORMATTER.md` | P1 |
 | TC-RG-13 | 正常/异常 | `E10 lsp`：`scripts/knot-lsp.py --self-test` 与真实 stdio `initialize`/`shutdown`/`exit` | 合法文档零诊断、非法文档 `K301` 行列映射、格式化编辑与幂等、标准库补全、`K301` hover、未知方法 `-32601`、Content-Length 分帧与 stdio 握手全通过；畸形帧 fail-closed | `scripts/examples.sh`（`lsp`）；`scripts/knot-lsp.py --self-test`；`docs/guide/LSP.md` | P2 |
+| TC-RG-14 | 正常/异常 | LSP 语义导航：`documentSymbol`、`definition`（本模块 + `import` 模块）、`signatureHelp`、`Enum::` 变体补全、语义 hover、`import` 边界 | 本地声明优先、导入 `pub fn` 返回真实 `file://` URI 与行列；调用内 `activeParameter` 正确；`Enum::` 仅返回该枚举变体；非法路径/超 16 模块/超 1 MiB 的 `import` fail-closed 跳过；stdio `initialize` 声明全部新能力 | `scripts/knot-lsp.py --self-test`；`scripts/examples.sh`（`lsp`）；`docs/guide/LSP.md` | P2 |
 
 ---
 
