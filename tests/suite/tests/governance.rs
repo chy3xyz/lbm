@@ -2447,12 +2447,18 @@ fn semantic_lsp_navigation_and_import_resolution() {
         "def _definition",
         "def _signature_help",
         "def _semantic_completion",
+        "def norm_path",
+        "def _check_args(self, source: pathlib.Path, uri: str | None = None)",
+        "def _diagnostics(self, uri: str, text: str) -> dict[str, list[dict]]",
+        "Never misattribute an unresolvable location",
         "MAX_IMPORTED_MODULES = 16",
         "MAX_MODULE_BYTES = 1024 * 1024",
     ] {
         assert!(lsp.contains(needle), "knot-lsp.py must contain {needle:?}");
     }
     assert!(read("docs/guide/LSP.md").contains("textDocument/documentSymbol"));
+    assert!(read("docs/guide/LSP.md").contains("多模块诊断路由"));
     assert!(read("docs/guide/TEST-CASES.md").contains("TC-RG-14"));
-    assert!(read("scripts/examples.sh").contains("semantic capabilities OK"));
+    assert!(read("docs/guide/TEST-CASES.md").contains("TC-RG-15"));
+    assert!(read("scripts/examples.sh").contains("multi-module diagnostics routing OK"));
 }

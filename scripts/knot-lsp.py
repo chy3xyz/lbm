@@ -91,6 +91,11 @@ def uri_to_path(uri: str) -> pathlib.Path | None:
     return pathlib.Path(path)
 
 
+def norm_path(path: str) -> str:
+    """Normalize a path-like string for fail-closed diagnostic URI routing."""
+    return os.path.normcase(os.path.abspath(path))
+
+
 def offset_to_line_col(text: str, offset: int) -> tuple[int, int]:
     """Convert a UTF-8 codepoint offset to a 0-based (line, character) pair."""
     prefix = text[:offset]
@@ -491,40 +496,73 @@ class KnotLsp:
         path.write_text(text, encoding="utf-8", newline="\n")
         return path
 
-    def _check_args(self, source: pathlib.Path) -> list[str]:
+    def _check_args(self, source: pathlib.Path, uri: str | None = None) -> list[str]:
         args = ["check", str(source), "--target", self.target]
-        for directory in self.module_paths:
+        doc_path = uri_to_path(uri) if uri is not None else None
+        dirs = ([str(doc_path.parent)] if doc_path is not None else []) + list(self.module_paths)
+        seen: set[str] = set()
+        for directory in dirs:
+            key = norm_path(directory)
+            if key in seen:
+                continue
+            seen.add(key)
             args.extend(["--module-path", directory])
         return args
 
-    def _diagnostics(self, uri: str, text: str) -> list[dict]:
+    def _diagnostics(self, uri: str, text: str) -> dict[str, list[dict]]:
+        """Route diagnostics to the current document or its imported modules."""
         source = self._temp_source(uri, text)
-        _, payload, _ = self._run(self._check_args(source))
+        _, payload, _ = self._run(self._check_args(source, uri))
+        by_uri: dict[str, list[dict]] = {uri: []}
         if payload is None:
-            return [{
+            by_uri[uri] = [{
                 "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
                 "severity": 1,
                 "source": "knot",
                 "code": "K000",
                 "message": "knot check produced no diagnostics envelope",
             }]
-        out: list[dict] = []
-        lines = text.splitlines()
+            return by_uri
+        # Fail-closed routing: only the entry document and imports resolved from
+        # the document directory / configured module paths may receive diagnostics.
+        entry_names = {norm_path(source.name), norm_path(str(source)), norm_path(uri)}
+        imported: dict[str, tuple[str, str]] = {}
+        for name, body, path in self._imported_sources(uri, text):
+            target_uri = path.as_uri()
+            for open_uri in self.docs:
+                open_path = uri_to_path(open_uri)
+                if open_path is not None and open_path.resolve() == path:
+                    target_uri = open_uri
+                    break
+            imported.setdefault(norm_path(str(path)), (target_uri, body))
+            imported.setdefault(norm_path(path.name), (target_uri, body))
+            imported.setdefault(norm_path(name), (target_uri, body))
+        lines_by_uri = {uri: text.splitlines()}
         for item in payload.get("diagnostics", []):
             loc = item.get("location")
             match = LOCATION_RE.match(loc) if isinstance(loc, str) else None
             if match:
+                key = norm_path(match.group("file"))
+                if key in entry_names:
+                    target_uri = uri
+                elif key in imported:
+                    target_uri, body = imported[key]
+                    lines_by_uri.setdefault(target_uri, self.docs.get(target_uri, body).splitlines())
+                else:
+                    # Never misattribute an unresolvable location to the current file.
+                    continue
                 line = max(0, int(match.group("line")) - 1)
                 col = max(0, int(match.group("col")) - 1)
+                lines = lines_by_uri[target_uri]
                 line_len = len(lines[line]) if line < len(lines) else 0
                 end_col = min(line_len, col + 1)
             else:
-                line, col, end_col = 0, 0, 0
+                target_uri, line, col, end_col = uri, 0, 0, 0
             message = str(item.get("message", ""))
             help_text = item.get("help")
             if help_text:
                 message = f"{message}\nhelp: {help_text}"
-            out.append({
+            by_uri.setdefault(target_uri, []).append({
                 "range": {
                     "start": {"line": line, "character": col},
                     "end": {"line": line, "character": end_col},
@@ -534,14 +572,15 @@ class KnotLsp:
                 "code": item.get("code", "K000"),
                 "message": message,
             })
-        return out
+        return by_uri
 
     def _publish(self, uri: str, text: str) -> None:
-        self.out.append({
-            "jsonrpc": "2.0",
-            "method": "textDocument/publishDiagnostics",
-            "params": {"uri": uri, "diagnostics": self._diagnostics(uri, text)},
-        })
+        for target_uri, diagnostics in self._diagnostics(uri, text).items():
+            self.out.append({
+                "jsonrpc": "2.0",
+                "method": "textDocument/publishDiagnostics",
+                "params": {"uri": target_uri, "diagnostics": diagnostics},
+            })
 
     def _format(self, uri: str, text: str) -> list[dict]:
         source = self._temp_source(uri, text)
@@ -604,7 +643,7 @@ class KnotLsp:
 
         if method == "initialize":
             return reply({
-                "serverInfo": {"name": "knot-lsp", "version": "0.3.0"},
+                "serverInfo": {"name": "knot-lsp", "version": "0.3.1"},
                 "capabilities": {
                     "textDocumentSync": {"openClose": True, "change": 1, "save": {"includeText": False}},
                     "completionProvider": {"triggerCharacters": [".", ":"], "resolveProvider": False},
@@ -844,6 +883,38 @@ def self_test() -> None:
         finally:
             semantic_lsp.close()
 
+        # Multi-module diagnostics: imports resolve from the document directory,
+        # and imported-module diagnostics are routed to their own URI.
+        with tempfile.TemporaryDirectory(prefix="knot-lsp-modules-") as tmp:
+            mod_dir = pathlib.Path(tmp)
+            helper = mod_dir / "helper.knot"
+            main_path = mod_dir / "main.knot"
+            helper_ok = 'module "helper";\neffect PURE;\npub fn double(x: u64) -> u64 {\n    return x * 2;\n}\n'
+            main_text = 'module "app";\nimport "helper";\neffect PURE;\nfn main() -> u64 {\n    return double(21);\n}\n'
+            helper.write_text(helper_ok, encoding="utf-8")
+            main_path.write_text(main_text, encoding="utf-8")
+            main_uri = main_path.as_uri()
+            helper_uri = helper.as_uri()
+            mod_lsp = KnotLsp()
+            try:
+                mod_lsp.docs[helper_uri] = helper_ok
+                mod_lsp.docs[main_uri] = main_text
+                routed = mod_lsp._diagnostics(main_uri, main_text)
+                assert main_uri in routed and helper_uri not in routed, routed
+                assert not any(d["code"] == "K201" for d in routed[main_uri]), routed
+
+                helper.write_text(
+                    helper_ok.replace("return x * 2;", 'return "bad";'),
+                    encoding="utf-8",
+                )
+                routed = mod_lsp._diagnostics(main_uri, main_text)
+                assert main_uri in routed and helper_uri in routed, routed
+                assert not any(d["code"] == "K301" for d in routed[main_uri]), routed
+                k301 = [d for d in routed[helper_uri] if d["code"] == "K301"]
+                assert k301 and k301[0]["range"]["start"]["line"] == 3, routed
+            finally:
+                mod_lsp.close()
+
         unknown = lsp.handle({"jsonrpc": "2.0", "id": 15, "method": "textDocument/unknown", "params": {}})
         assert unknown["error"]["code"] == -32601
 
@@ -856,7 +927,7 @@ def self_test() -> None:
         buf.seek(0)
         assert read_frame(buf) == {"jsonrpc": "2.0", "id": 8, "method": "initialize", "params": {}}
         assert read_frame(buf) is None
-        print("[PASS] knot-lsp: diagnostics, formatting, semantic symbols/definition/signature/completion/hover, shutdown and framing OK")
+        print("[PASS] knot-lsp: diagnostics, multi-module routing, formatting, semantic symbols/definition/signature/completion/hover, shutdown and framing OK")
     finally:
         lsp.close()
 

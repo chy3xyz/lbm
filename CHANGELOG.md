@@ -8,6 +8,18 @@ with every entry.
 
 ## [Unreleased]
 
+### Fixed
+
+- **LSP multi-module diagnostics routing (`scripts/knot-lsp.py` 0.3.1).**
+  `knot check` runs on a temporary entry copy, so same-directory `import "helper";`
+  previously failed with `K201 unknown module` while semantic completion resolved
+  it; the document directory is now inserted first in `--module-path`. Diagnostics
+  are routed by `location` to the entry document or to an imported module's
+  opened `file://` URI (with exact line/column), and unattributable diagnostics
+  are dropped instead of being misreported on the current document. Updated
+  `docs/guide/LSP.md`, `docs/guide/TEST-CASES.md` (108 → 109 cases), E10 self-test
+  and governance assertions; no ABI, golden-vector or pilot-snapshot change.
+
 ### Added
 
 - **Checked Stage A arithmetic (ADR-037) and semantic LSP navigation.**

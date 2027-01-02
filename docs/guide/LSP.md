@@ -21,7 +21,7 @@ python3 scripts/knot-lsp.py --self-test
 | 方法 | 行为 |
 |---|---|
 | `initialize` / `initialized` / `shutdown` / `exit` | 标准生命周期；`exit` 在未 `shutdown` 时返回 1 |
-| `textDocument/didOpen` / `didChange` / `didSave` | 维护内存文档并发布 `textDocument/publishDiagnostics` |
+| `textDocument/didOpen` / `didChange` / `didSave` | 维护内存文档并发布 `textDocument/publishDiagnostics`（当前文档及其导入模块分别归属） |
 | `textDocument/didClose` | 清除文档并发布空诊断 |
 | `textDocument/formatting` | 返回整篇 `TextEdit`；已规范格式时返回空数组 |
 | `textDocument/documentSymbol` | 返回 `fn`、`struct`/`enum`/`type`、`let`、`capability` 符号及行列范围 |
@@ -38,6 +38,13 @@ python3 scripts/knot-lsp.py --self-test
 映射到 LSP 0-based 行列；无位置的三源/Harmony 诊断落在 `(0,0)` 并保留完整消息
 与 `help`。列偏移按源码字节近似，非 ASCII 行请按字节位置理解。
 
+多模块诊断路由：`knot check` 运行在临时副本上，桥接器会把当前文档所在目录
+插到 `--module-path` 最前面（与语义补全/定义解析顺序一致），避免同目录
+`import "helper";` 被误报为 `K201 unknown module`。诊断按 `location` 的文件
+部分归属到当前文档或已解析的导入模块 URI（优先命中编辑器已打开的文档 URI）；
+无法解析归属位置的诊断直接丢弃，不再错误挂到当前文档行号上。导入解析集合
+仍受上述路径干净性与大小上限约束，fail-closed。
+
 ## 边界与验收
 
 - 仅处理 `Content-Length` 分帧的 JSON-RPC 2.0；畸形帧、缺失长度或超长帧直接
@@ -46,6 +53,6 @@ python3 scripts/knot-lsp.py --self-test
 - 源码保存在临时目录并逐份清理；LSP 不修改用户文件（`formatting` 只返回编辑）。
 - `scripts/examples.sh --example lsp`（E10）执行 `--self-test` 与真实 stdio
   握手，覆盖能力声明、文档符号、本地与导入定义、签名帮助、语义补全、enum 变体
-  补全与语义 hover；编辑器可用性不替代生产放行门禁。
+  补全、语义 hover 与多模块诊断路由；编辑器可用性不替代生产放行门禁。
 
 参见 `docs/guide/FORMATTER.md`、`docs/guide/STDLIB.md` 与 `docs/guide/HOST-STUBS.md`。

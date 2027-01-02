@@ -178,6 +178,7 @@
 | TC-RG-12 | 正常/异常 | `E9 stdlib`：五模块目录 + `knot fmt --check` + 6 组 typed JSON 输入 + 畸形输入 | 目录与示例符合规范格式；`entry_signature` 为 `["Option_u64","Result_u64_u64","u64"] -> u64`；6 组输出与独立 Python oracle 一致；两套 CLI 的 `outputs_digest`/`evidence_digest` 与 `module_hash`/`semantic_contract_hash` 一致；畸形输入 fail-closed | `scripts/examples.sh`（`stdlib`）；`tests/suite/tests/knotlang_stdlib.rs`；`docs/guide/STDLIB.md`、`docs/guide/FORMATTER.md` | P1 |
 | TC-RG-13 | 正常/异常 | `E10 lsp`：`scripts/knot-lsp.py --self-test` 与真实 stdio `initialize`/`shutdown`/`exit` | 合法文档零诊断、非法文档 `K301` 行列映射、格式化编辑与幂等、标准库补全、`K301` hover、未知方法 `-32601`、Content-Length 分帧与 stdio 握手全通过；畸形帧 fail-closed | `scripts/examples.sh`（`lsp`）；`scripts/knot-lsp.py --self-test`；`docs/guide/LSP.md` | P2 |
 | TC-RG-14 | 正常/异常 | LSP 语义导航：`documentSymbol`、`definition`（本模块 + `import` 模块）、`signatureHelp`、`Enum::` 变体补全、语义 hover、`import` 边界 | 本地声明优先、导入 `pub fn` 返回真实 `file://` URI 与行列；调用内 `activeParameter` 正确；`Enum::` 仅返回该枚举变体；非法路径/超 16 模块/超 1 MiB 的 `import` fail-closed 跳过；stdio `initialize` 声明全部新能力 | `scripts/knot-lsp.py --self-test`；`scripts/examples.sh`（`lsp`）；`docs/guide/LSP.md` | P2 |
+| TC-RG-15 | 正常/异常 | LSP 多模块诊断路由：同目录 `import "helper";`、导入模块含 `K301`、无法归属的诊断 | 当前文档目录插入 `--module-path` 首位，同目录导入不再误报 `K201 unknown module`；导入模块 `K301` 归属到该模块已打开的 `file://` URI 与准确行号，不污染当前文档；无法解析位置的诊断丢弃，fail-closed | `scripts/knot-lsp.py --self-test`；`scripts/examples.sh`（`lsp`）；`docs/guide/LSP.md` | P2 |
 
 ---
 
